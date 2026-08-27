@@ -1,0 +1,93 @@
+from fastapi import FastAPI, Request, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from vietops.alerts.api import alerts_router
+from vietops.bff.api import bff_router
+from vietops.platform_kernel.database import get_db_session, get_session_factory
+from vietops.platform_kernel.errors import AuthenticationError, DomainError
+
+
+def create_app(session_factory: async_sessionmaker[AsyncSession] | None = None) -> FastAPI:
+    app = FastAPI(
+        title="VietOps API",
+        version="0.1.0",
+        description="VietOps AIOps Core Management and Ingestion API",
+    )
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    if session_factory is not None:
+        async def override_get_db_session():
+            async with session_factory() as session:
+                try:
+                    yield session
+                except Exception:
+                    await session.rollback()
+                    raise
+
+        app.dependency_overrides[get_db_session] = override_get_db_session
+
+    @app.exception_handler(AuthenticationError)
+    async def auth_exception_handler(request: Request, exc: AuthenticationError):
+        return JSONResponse(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            content={
+                "type": exc.error_type,
+                "title": "Unauthorized",
+                "status": 401,
+                "detail": exc.message,
+                "instance": str(request.url.path),
+            },
+        )
+
+    @app.exception_handler(DomainError)
+    async def domain_exception_handler(request: Request, exc: DomainError):
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "type": exc.error_type,
+                "title": "Domain Error",
+                "status": exc.status_code,
+                "detail": exc.message,
+                "instance": str(request.url.path),
+            },
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_exception_handler(request: Request, exc: RequestValidationError):
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            content={
+                "type": "https://errors.aiops.dev/validation-error",
+                "title": "Unprocessable Entity",
+                "status": 422,
+                "detail": str(exc),
+                "invalid_params": exc.errors(),
+                "instance": str(request.url.path),
+            },
+        )
+
+    @app.get("/health/live")
+    async def liveness():
+        return {"status": "ok", "component": "vietops-api"}
+
+    @app.get("/health/ready")
+    async def readiness():
+        return {"status": "ok", "component": "vietops-api"}
+
+    app.include_router(alerts_router)
+    app.include_router(bff_router)
+
+    return app
+
+
+app = create_app()
