@@ -1,1 +1,0 @@
-"""VietOps apps package."""

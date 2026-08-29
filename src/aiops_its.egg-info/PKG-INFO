@@ -1,7 +1,7 @@
 Metadata-Version: 2.4
 Name: aiops-its
 Version: 0.1.0
-Summary: VietOps AIOps Platform with ITS showcase
+Summary: aiops-its AIOps Platform with ITS showcase
 Requires-Python: >=3.10
 Requires-Dist: fastapi>=0.110.0
 Requires-Dist: uvicorn>=0.28.0

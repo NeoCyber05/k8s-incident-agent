@@ -1,7 +1,7 @@
 [project]
 name = "aiops-its"
 version = "0.1.0"
-description = "VietOps AIOps Platform with ITS showcase"
+description = "aiops-its AIOps Platform with ITS showcase"
 requires-python = ">=3.10"
 dependencies = [
     "fastapi>=0.110.0",
@@ -19,6 +19,7 @@ dependencies = [
     "opentelemetry-exporter-otlp-proto-http>=1.24.0",
     "httpx>=0.27.0",
     "litellm>=1.34.0",
+    "langgraph>=0.2.0",
     "PyYAML>=6.0",
 ]
 
