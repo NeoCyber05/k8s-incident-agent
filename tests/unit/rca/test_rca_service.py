@@ -1,0 +1,324 @@
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import pytest
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from aiops_its.alerts.domain import AlertRecord
+from aiops_its.alerts.repository import AlertRepository
+from aiops_its.notifications.repository import NotificationRepository
+from aiops_its.platform_kernel.config import settings
+from aiops_its.platform_kernel.database import Base, OutboxEventModel
+from aiops_its.rca.domain import EvidenceReference, RcaRun, RcaState
+from aiops_its.rca.evidence import EvidenceBundle, EvidenceItem
+from aiops_its.rca.providers import FakeLlmProvider
+from aiops_its.rca.repository import RcaRepository
+from aiops_its.rca.schemas import RcaAnalysisResult
+from aiops_its.rca.service import RcaService
+
+
+@pytest.fixture
+async def test_session_factory():
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    yield factory
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+    await engine.dispose()
+
+
+@pytest.fixture
+def valid_llm_json():
+    path = Path(__file__).parent.parent.parent / "fixtures" / "llm" / "valid_rca.json"
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+class MockEvidenceCollector:
+    def __init__(self, items=None, unavailable=None):
+        self.items = items or []
+        self.unavailable = unavailable or []
+
+    async def collect(self, alert):
+        return EvidenceBundle(
+            alert_id=alert.id,
+            window={"start": "2026-08-26T10:00:00Z", "end": "2026-08-26T10:10:00Z"},
+            items=self.items,
+            unavailable_sources=self.unavailable,
+        )
+
+
+@pytest.mark.asyncio
+async def test_rca_service_completed_flow(test_session_factory, valid_llm_json):
+    # Setup alert and run in DB
+    alert_id = "alert-test-1"
+    async with test_session_factory() as session:
+        alert = AlertRecord.raise_alert(
+            fingerprint="fp-test-1",
+            alert_name="HighErrorRate",
+            service="sample-service",
+            environment="development",
+            severity="critical",
+            starts_at=datetime.now(timezone.utc),
+        )
+        alert.id = alert_id
+        await AlertRepository(session).save(alert)
+
+        run = RcaRun.create(alert_id=alert_id, analysis_version=1)
+        await RcaRepository(session).save_run(run)
+        await session.commit()
+        run_id = run.id
+
+    evidence_item1 = EvidenceItem(
+        id="ev-metric-http_requests_5xx_rate",
+        type="METRIC",
+        query_template_id="http_requests_5xx_rate",
+        parameters={"service": "sample-service"},
+        time_range={"start": "2026-08-26T10:00:00Z", "end": "2026-08-26T10:10:00Z"},
+        checksum="chk-1",
+        redacted_excerpt="rate(5xx) = 0.35 req/s",
+    )
+    evidence_item2 = EvidenceItem(
+        id="ev-log-error_logs",
+        type="LOG",
+        query_template_id="error_logs",
+        parameters={"service": "sample-service"},
+        time_range={"start": "2026-08-26T10:00:00Z", "end": "2026-08-26T10:10:00Z"},
+        checksum="chk-2",
+        redacted_excerpt="Database connection pool timeout",
+    )
+
+    collector = MockEvidenceCollector(items=[evidence_item1, evidence_item2])
+    llm_provider = FakeLlmProvider(response_payload=valid_llm_json)
+
+    service = RcaService(
+        session_factory=test_session_factory,
+        evidence_collector=collector,
+        llm_provider=llm_provider,
+    )
+
+    result_run = await service.analyze_run(run_id)
+    assert result_run.state == RcaState.COMPLETED
+    assert result_run.report is not None
+    assert result_run.report.overall_confidence == 0.92
+
+    # The report and notification attempt are persisted directly.
+    async with test_session_factory() as session:
+        rca_repo = RcaRepository(session)
+        persisted_run = await rca_repo.get_run_by_id(run_id)
+        assert persisted_run.state == RcaState.COMPLETED
+        assert len(persisted_run.evidences) == 2
+
+
+@pytest.mark.asyncio
+async def test_rca_service_can_promote_langgraph_behind_opt_in_seam(
+    test_session_factory,
+    valid_llm_json,
+):
+    alert_id = "alert-langgraph-opt-in"
+    async with test_session_factory() as session:
+        alert = AlertRecord.raise_alert(
+            fingerprint="fp-langgraph-opt-in",
+            alert_name="HighErrorRate",
+            service="sample-service",
+            environment="development",
+            severity="critical",
+            starts_at=datetime.now(timezone.utc),
+        )
+        alert.id = alert_id
+        await AlertRepository(session).save(alert)
+        run = RcaRun.create(alert_id=alert_id, analysis_version=1)
+        await RcaRepository(session).save_run(run)
+        await session.commit()
+        run_id = run.id
+
+    evidence = EvidenceItem(
+        id="ev-langgraph-metric",
+        type="METRIC",
+        query_template_id="http_requests_5xx_rate",
+        parameters={"service": "sample-service"},
+        time_range={},
+        checksum="langgraph",
+        redacted_excerpt="5xx rate = 0.4",
+    )
+    collector = MockEvidenceCollector(items=[evidence])
+    provider = FakeLlmProvider(response_payload=valid_llm_json)
+    calls = []
+
+    async def graph_runner(alert, evidence_collector, llm_provider, **kwargs):
+        calls.append(
+            {
+                "alert": alert,
+                "collector": evidence_collector,
+                "provider": llm_provider,
+                **kwargs,
+            }
+        )
+        return {
+            "status": "completed",
+            "analysis_result": RcaAnalysisResult.model_validate(valid_llm_json),
+        }
+
+    service = RcaService(
+        session_factory=test_session_factory,
+        evidence_collector=collector,
+        llm_provider=provider,
+        use_langgraph=True,
+        graph_runner=graph_runner,
+    )
+
+    result_run = await service.analyze_run(run_id)
+
+    assert result_run.state == RcaState.COMPLETED
+    assert provider.calls == 0
+    assert len(calls) == 1
+    assert calls[0]["bundle"].items[0].id == "ev-langgraph-metric"
+
+
+@pytest.mark.asyncio
+async def test_rca_service_creates_independent_oncall_attempt_when_enabled(
+    test_session_factory,
+    valid_llm_json,
+    monkeypatch,
+):
+    monkeypatch.setattr(settings, "ONCALL_ENABLED", True)
+    alert_id = "alert-oncall-opt-in"
+    async with test_session_factory() as session:
+        alert = AlertRecord.raise_alert(
+            fingerprint="fp-oncall-opt-in",
+            alert_name="HighErrorRate",
+            service="sample-service",
+            environment="development",
+            severity="critical",
+            starts_at=datetime.now(timezone.utc),
+        )
+        alert.id = alert_id
+        await AlertRepository(session).save(alert)
+        run = RcaRun.create(alert_id=alert_id, analysis_version=1)
+        await RcaRepository(session).save_run(run)
+        await session.commit()
+        run_id = run.id
+
+    collector = MockEvidenceCollector(
+        items=[
+            EvidenceItem(
+                id="ev-oncall-opt-in",
+                type="METRIC",
+                query_template_id="http_requests_5xx_rate",
+                parameters={"service": "sample-service"},
+                time_range={},
+                checksum="oncall",
+                redacted_excerpt="5xx rate = 0.4",
+            )
+        ]
+    )
+    oncall_llm_json = json.loads(json.dumps(valid_llm_json))
+    for cause in oncall_llm_json.get("root_causes", []):
+        cause["evidence_ids"] = ["ev-oncall-opt-in"]
+    service = RcaService(
+        session_factory=test_session_factory,
+        evidence_collector=collector,
+        llm_provider=FakeLlmProvider(response_payload=oncall_llm_json),
+    )
+    result = await service.analyze_run(run_id)
+    assert result.state == RcaState.COMPLETED
+
+    async with test_session_factory() as session:
+        repo = NotificationRepository(session)
+        telegram = await repo.get_by_dedup_key(f"TELEGRAM:{alert_id}:{run_id}:v1")
+        oncall = await repo.get_by_dedup_key(f"ONCALL:{alert_id}:{run_id}:v1")
+        assert telegram is not None
+        assert oncall is not None
+
+
+@pytest.mark.asyncio
+async def test_rca_service_empty_evidence_leads_to_insufficient_data(test_session_factory):
+    alert_id = "alert-test-2"
+    async with test_session_factory() as session:
+        alert = AlertRecord.raise_alert(
+            fingerprint="fp-test-2",
+            alert_name="HighErrorRate",
+            service="sample-service",
+            environment="development",
+            severity="critical",
+            starts_at=datetime.now(timezone.utc),
+        )
+        alert.id = alert_id
+        await AlertRepository(session).save(alert)
+
+        run = RcaRun.create(alert_id=alert_id, analysis_version=1)
+        await RcaRepository(session).save_run(run)
+        await session.commit()
+        run_id = run.id
+
+    collector = MockEvidenceCollector(items=[], unavailable=["PROMETHEUS", "LOKI"])
+    llm_provider = FakeLlmProvider(response_payload={})
+
+    service = RcaService(
+        session_factory=test_session_factory,
+        evidence_collector=collector,
+        llm_provider=llm_provider,
+    )
+
+    result_run = await service.analyze_run(run_id)
+    assert result_run.state == RcaState.INSUFFICIENT_DATA
+    assert llm_provider.calls == 0  # LLM must not be called when evidence is empty
+
+
+@pytest.mark.asyncio
+async def test_same_run_evidence_is_updated_for_retry(test_session_factory):
+    async with test_session_factory() as session:
+        alert = AlertRecord.raise_alert(
+            fingerprint="fp-test-retry-evidence",
+            alert_name="HighErrorRate",
+            service="sample-service",
+            environment="development",
+            severity="critical",
+            starts_at=datetime.now(timezone.utc),
+        )
+        await AlertRepository(session).save(alert)
+        run = RcaRun.create(alert_id=alert.id)
+        await RcaRepository(session).save_run(run)
+        await session.commit()
+
+        repo = RcaRepository(session)
+        await repo.save_evidences(
+            [
+                EvidenceReference(
+                    id="ev-retry",
+                    run_id=run.id,
+                    type="LOG",
+                    query_template_id="error_logs",
+                    parameters={"attempt": 1},
+                    time_range={},
+                    checksum="old",
+                    redacted_excerpt="old evidence",
+                )
+            ]
+        )
+        await session.commit()
+
+        await repo.save_evidences(
+            [
+                EvidenceReference(
+                    id="ev-retry",
+                    run_id=run.id,
+                    type="LOG",
+                    query_template_id="error_logs",
+                    parameters={"attempt": 2},
+                    time_range={},
+                    checksum="new",
+                    redacted_excerpt="new evidence analyzed by the LLM",
+                )
+            ]
+        )
+        await session.commit()
+
+        refreshed = await repo.get_run_by_id(run.id)
+        assert refreshed.evidences[0].parameters == {"attempt": 2}
+        assert refreshed.evidences[0].checksum == "new"
+        assert refreshed.evidences[0].redacted_excerpt == "new evidence analyzed by the LLM"

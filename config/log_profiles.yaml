@@ -1,0 +1,71 @@
+profiles:
+  - log_type: application_json
+    parser: json
+    field_mapping:
+      timestamp: timestamp
+      severity: level
+      message: message
+      event_type: error_type
+    query_templates:
+      error_logs: '{service="{service}", environment="{environment}", log_type="{log_type}"} | json |~ "(?i)error|exception"'
+      timeout_logs: '{service="{service}", environment="{environment}", log_type="{log_type}"} | json |~ "(?i)timeout|latency"'
+
+  - log_type: nginx_access
+    parser: regexp
+    parser_expression: '^(?P<remote_addr>\S+) \S+ \S+ \[(?P<timestamp>[^\]]+)\] "(?P<message>[^"]+)" (?P<status>\d{3}) (?P<body_bytes>\d+)$'
+    field_mapping:
+      timestamp: timestamp
+      severity: status
+      message: message
+    severity_mapping:
+      "200": INFO
+      "201": INFO
+      "204": INFO
+      "400": WARN
+      "401": WARN
+      "403": WARN
+      "404": WARN
+      "500": ERROR
+      "502": ERROR
+      "503": ERROR
+    query_templates:
+      error_logs: '{service="{service}", environment="{environment}", log_type="{log_type}"} | regexp `^(?P<remote_addr>\S+) \S+ \S+ \[(?P<timestamp>[^\]]+)\] "(?P<message>[^"]+)" (?P<status>\d\d\d) (?P<body_bytes>\d+)$` |~ " [45][0-9][0-9] "'
+      timeout_logs: '{service="{service}", environment="{environment}", log_type="{log_type}"} | regexp `^(?P<remote_addr>\S+) \S+ \S+ \[(?P<timestamp>[^\]]+)\] "(?P<message>[^"]+)" (?P<status>\d\d\d) (?P<body_bytes>\d+)$` |~ "(?i)timeout"'
+
+  - log_type: raw_text
+    parser: raw
+    field_mapping: {}
+    query_templates:
+      error_logs: '{service="{service}", environment="{environment}", log_type="{log_type}"} | line_format `{{ __line__ }}` |~ "(?i)error|exception"'
+      timeout_logs: '{service="{service}", environment="{environment}", log_type="{log_type}"} | line_format `{{ __line__ }}` |~ "(?i)timeout|latency"'
+
+  # Common runtime profiles. They share the canonical semantic shape but
+  # remain independently bindable to a workload in service_catalog.yaml.
+  - log_type: go_logfmt
+    parser: logfmt
+    field_mapping:
+      timestamp: timestamp
+      severity: level
+      message: msg
+      event_type: error_type
+    query_templates:
+      error_logs: '{service="{service}", environment="{environment}", log_type="{log_type}"} | logfmt |~ "(?i)error|exception"'
+      timeout_logs: '{service="{service}", environment="{environment}", log_type="{log_type}"} | logfmt |~ "(?i)timeout|latency"'
+
+  - log_type: go_plain
+    parser: raw
+    field_mapping: {}
+    query_templates:
+      error_logs: '{service="{service}", environment="{environment}", log_type="{log_type}"} | line_format `{{ __line__ }}` |~ "(?i)error|exception"'
+      timeout_logs: '{service="{service}", environment="{environment}", log_type="{log_type}"} | line_format `{{ __line__ }}` |~ "(?i)timeout|latency"'
+
+  - log_type: syslog_rfc5424
+    parser: regexp
+    parser_expression: '^<(?P<severity>\d+)>1 (?P<timestamp>\S+) (?P<host>\S+) (?P<service>\S+) - - - (?P<message>.*)$'
+    field_mapping:
+      timestamp: timestamp
+      severity: severity
+      message: message
+    query_templates:
+      error_logs: '{service="{service}", environment="{environment}", log_type="{log_type}"} | regexp `^<(?P<severity>\d+)>1 (?P<timestamp>\S+) (?P<host>\S+) (?P<service>\S+) - - - (?P<message>.*)$` |~ "(?i)error|exception"'
+      timeout_logs: '{service="{service}", environment="{environment}", log_type="{log_type}"} | regexp `^<(?P<severity>\d+)>1 (?P<timestamp>\S+) (?P<host>\S+) (?P<service>\S+) - - - (?P<message>.*)$` |~ "(?i)timeout|latency"'

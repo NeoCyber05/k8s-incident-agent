@@ -1,0 +1,28 @@
+{
+  "summary": "Service sample-service is experiencing a severe increase in 500 error rates due to database connection pool timeouts.",
+  "root_causes": [
+    {
+      "rank": 1,
+      "title": "Database connection pool exhaustion",
+      "explanation": "High error rate metric spike correlates directly with connection timeout errors in logs.",
+      "confidence": 0.92,
+      "evidence_ids": ["ev-metric-http_requests_5xx_rate", "ev-log-error_logs"]
+    }
+  ],
+  "suggested_actions": [
+    {
+      "priority": 1,
+      "action": "Inspect active and waiting database connections in the connection pool",
+      "reason": "Confirms whether the pool size limit has been saturated",
+      "risk": "LOW"
+    },
+    {
+      "priority": 2,
+      "action": "Check database server load and slow queries",
+      "reason": "Identify if long running queries are holding connections open",
+      "risk": "LOW"
+    }
+  ],
+  "missing_data": [],
+  "overall_confidence": 0.92
+}

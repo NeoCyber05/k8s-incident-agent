@@ -1,0 +1,19 @@
+# Alert names are compatibility aliases. New rules should set signal_family
+# explicitly so evidence planning does not depend on alert names.
+default_signal_family: generic
+
+signal_families:
+  request_error_rate:
+    alerts: [HighErrorRate]
+    metric_templates: [http_requests_5xx_rate]
+    log_templates: [error_logs]
+    dependency_depth: 1
+  request_latency:
+    alerts: [HighRequestLatency]
+    metric_templates: [http_request_p95_latency]
+    log_templates: [timeout_logs]
+    dependency_depth: 1
+  generic:
+    metric_templates: [http_requests_5xx_rate]
+    log_templates: [error_logs]
+    dependency_depth: 0
