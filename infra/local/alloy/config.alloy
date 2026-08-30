@@ -1,0 +1,130 @@
+otelcol.receiver.otlp "default" {
+  http {
+    endpoint = "0.0.0.0:4318"
+  }
+  grpc {
+    endpoint = "0.0.0.0:4317"
+  }
+
+  output {
+    logs = [otelcol.processor.attributes.otlp_logs.input]
+  }
+}
+
+// Keep OTLP as a supported input while providing the bounded labels expected
+// by the RCA profile selector. Existing attributes are not overwritten.
+otelcol.processor.attributes "otlp_logs" {
+  action {
+    key    = "service"
+    action = "insert"
+    value  = "otel"
+  }
+
+  action {
+    key    = "environment"
+    action = "insert"
+    value  = "development"
+  }
+
+  action {
+    key    = "log_type"
+    action = "insert"
+    value  = "application_json"
+  }
+
+  action {
+    key    = "loki.attribute.labels"
+    action = "insert"
+    value  = "service, environment, log_type"
+  }
+
+  output {
+    logs = [otelcol.exporter.loki.default.input]
+  }
+}
+
+otelcol.exporter.loki "default" {
+  forward_to = [loki.write.default.receiver]
+}
+
+// Discover Docker's json-file logs, including the sample service's stdout.
+discovery.docker "containers" {
+  host             = "unix:///var/run/docker.sock"
+  refresh_interval = "5s"
+}
+
+discovery.relabel "docker_logs" {
+  // The rules are applied by loki.source.docker to each discovered target.
+  targets = []
+
+  rule {
+    target_label = "service"
+    replacement  = "docker"
+  }
+
+  rule {
+    target_label = "environment"
+    replacement  = "development"
+  }
+
+  rule {
+    target_label = "log_type"
+    replacement  = "raw_text"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_aiops_its_service"]
+    regex         = ".+"
+    target_label  = "service"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_aiops_its_environment"]
+    regex         = ".+"
+    target_label  = "environment"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_aiops_its_log_type"]
+    regex         = ".+"
+    target_label  = "log_type"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+}
+
+loki.source.docker "containers" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.containers.targets
+  labels        = {}
+  relabel_rules = discovery.relabel.docker_logs.rules
+  forward_to    = [loki.write.default.receiver]
+}
+
+// A deterministic mounted file source demonstrates nginx_access collection.
+local.file_match "aiops_its_files" {
+  path_targets = [
+    {
+      __path__     = "/var/log/aiops-its/*.log"
+      service      = "nginx"
+      environment  = "development"
+      log_type     = "nginx_access"
+      source       = "local-file"
+    },
+  ]
+}
+
+loki.source.file "aiops_its_files" {
+  targets    = local.file_match.aiops_its_files.targets
+  forward_to = [loki.write.default.receiver]
+}
+
+loki.write "default" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

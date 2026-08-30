@@ -1,0 +1,42 @@
+{
+  "version": "4",
+  "groupKey": "{}:{alertname=\"HighErrorRate\", service=\"sample-service\", environment=\"development\"}",
+  "truncatedAlerts": 0,
+  "status": "firing",
+  "receiver": "aiops-its-webhook",
+  "groupLabels": {
+    "alertname": "HighErrorRate",
+    "service": "sample-service",
+    "environment": "development"
+  },
+  "commonLabels": {
+    "alertname": "HighErrorRate",
+    "service": "sample-service",
+    "environment": "development",
+    "severity": "critical"
+  },
+  "commonAnnotations": {
+    "summary": "Sample service error rate is high",
+    "runbook_hint": "inspect_error_logs"
+  },
+  "externalURL": "http://alertmanager:9093",
+  "alerts": [
+    {
+      "status": "firing",
+      "labels": {
+        "alertname": "HighErrorRate",
+        "service": "sample-service",
+        "environment": "development",
+        "severity": "critical"
+      },
+      "annotations": {
+        "summary": "Sample service error rate is high",
+        "runbook_hint": "inspect_error_logs"
+      },
+      "startsAt": "2026-08-26T10:00:00.000Z",
+      "endsAt": "0001-01-01T00:00:00Z",
+      "generatorURL": "http://prometheus:9090/graph?g0.expr=...",
+      "fingerprint": "a1b2c3d4e5f60718"
+    }
+  ]
+}

@@ -1,0 +1,169 @@
+services:
+  sample-service:
+    build:
+      context: ../..
+      dockerfile: infra/local/Dockerfile.sample-service
+    container_name: aiops-its-sample-service
+    ports:
+      - "8001:8000"
+    environment:
+      - SERVICE_NAME=sample-service
+      - ENVIRONMENT=development
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://alloy:4318
+    labels:
+      aiops_its_service: sample-service
+      aiops_its_environment: development
+      aiops_its_log_type: application_json
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\""]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+
+  prometheus:
+    image: prom/prometheus:v2.50.1
+    container_name: aiops-its-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/rules.yml:/etc/prometheus/rules.yml:ro
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--web.enable-lifecycle"
+    depends_on:
+      sample-service:
+        condition: service_healthy
+
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    container_name: aiops-its-alertmanager
+    ports:
+      - "9093:9093"
+    volumes:
+      - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    command:
+      - "--config.file=/etc/alertmanager/alertmanager.yml"
+      - "--storage.path=/alertmanager"
+
+  loki:
+    image: grafana/loki:3.0.0
+    container_name: aiops-its-loki
+    ports:
+      - "3100:3100"
+    volumes:
+      - ./loki/loki.yml:/etc/loki/local-config.yaml:ro
+    command: -config.file=/etc/loki/local-config.yaml
+
+  alloy:
+    image: grafana/alloy:v1.0.0
+    container_name: aiops-its-alloy
+    ports:
+      - "4318:4318" # OTLP HTTP
+      - "4317:4317" # OTLP gRPC
+      - "12345:12345" # Alloy UI
+    volumes:
+      - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./logs:/var/log/aiops-its:ro
+    command:
+      - "run"
+      - "--server.http.listen-addr=0.0.0.0:12345"
+      - "/etc/alloy/config.alloy"
+    depends_on:
+      - loki
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: aiops-its-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-aiops_its}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aiops_its_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-aiops_its}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aiops_its -d aiops_its"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  aiops-its-api:
+    build:
+      context: ../..
+      dockerfile: infra/local/Dockerfile.backend
+    container_name: aiops-its-api
+    command: ["sh", "-c", "cd /app/src/backend && alembic upgrade head && cd /app && uvicorn aiops_its.apps.api:app --host 0.0.0.0 --port 8000"]
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
+      - PROMETHEUS_URL=http://prometheus:9090
+      - LOKI_URL=http://loki:3100
+      - LOG_PROFILES_PATH=/app/config/log_profiles.yaml
+      - METRIC_QUERIES_PATH=/app/config/metric_queries.yaml
+      - SERVICE_CATALOG_PATH=/app/config/service_catalog.yaml
+      - SIGNAL_FAMILIES_PATH=/app/config/signal_families.yaml
+      - WEBHOOK_SECRET=aiops-its-webhook-secret-local
+      - LLM_API_KEY=${LLM_API_KEY:-fake-key}
+      - LLM_MODEL=${LLM_MODEL:-gemini/gemini-2.0-flash}
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-fake-bot-token}
+      - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-fake-chat-id}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  aiops-its-rca-worker:
+    build:
+      context: ../..
+      dockerfile: infra/local/Dockerfile.backend
+    container_name: aiops-its-rca-worker
+    command: python -m aiops_its.apps.rca_worker
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
+      - PROMETHEUS_URL=http://prometheus:9090
+      - LOKI_URL=http://loki:3100
+      - LOG_PROFILES_PATH=/app/config/log_profiles.yaml
+      - METRIC_QUERIES_PATH=/app/config/metric_queries.yaml
+      - SERVICE_CATALOG_PATH=/app/config/service_catalog.yaml
+      - SIGNAL_FAMILIES_PATH=/app/config/signal_families.yaml
+      - RCA_USE_LANGGRAPH=${RCA_USE_LANGGRAPH:-false}
+      - ONCALL_ENABLED=${ONCALL_ENABLED:-false}
+      - LLM_API_KEY=${LLM_API_KEY:-fake-key}
+      - LLM_MODEL=${LLM_MODEL:-gemini/gemini-2.0-flash}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  aiops-its-notification-worker:
+    build:
+      context: ../..
+      dockerfile: infra/local/Dockerfile.backend
+    container_name: aiops-its-notification-worker
+    command: python -m aiops_its.apps.notification_worker
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-fake-bot-token}
+      - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-fake-chat-id}
+      - ONCALL_ENABLED=${ONCALL_ENABLED:-false}
+      - ONCALL_WEBHOOK_URL=${ONCALL_WEBHOOK_URL:-}
+      - ONCALL_TIMEOUT_SECONDS=${ONCALL_TIMEOUT_SECONDS:-5.0}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  aiops-its-web:
+    build:
+      context: ../..
+      dockerfile: infra/local/Dockerfile.web
+    container_name: aiops-its-web
+    ports:
+      - "3000:80"
+    depends_on:
+      - aiops-its-api
+
+volumes:
+  postgres_data:
