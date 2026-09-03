@@ -111,10 +111,10 @@ async def test_graph_runs_specialists_and_validates_citations():
     result = await run_incident_graph(_alert(), FakeCollector(_bundle()), provider)
 
     assert result["status"] == "completed"
-    assert [finding["agent"] for finding in result["findings"]] == [
-        "metric_investigator",
-        "log_investigator",
-    ]
+    finding_agents = [finding["agent"] for finding in result["findings"]]
+    assert "metric_investigator" in finding_agents
+    assert "log_investigator" in finding_agents
+    assert "search_runbooks" in finding_agents
     assert provider.calls == 1
     assert result["service_context"]["application_id"] == "test-app"
 
@@ -144,3 +144,21 @@ async def test_graph_surfaces_provider_failure_as_failed_run():
 
     assert result["status"] == "failed"
     assert "provider unavailable" in result["error"]
+
+
+@pytest.mark.asyncio
+async def test_graph_react_loop_incorporates_runbook_evidence():
+    # Verify that runbook evidence can be cited by the provider and passes validation
+    runbook_evidence_id = "ev-runbook-rb-k8s-crashloop-db-pool-01"
+    provider = FakeProvider(runbook_evidence_id)
+
+    result = await run_incident_graph(_alert(), FakeCollector(_bundle()), provider)
+
+    assert result["status"] == "completed"
+    bundle = result["bundle"]
+    # Verify runbook evidence item was collected into the bundle
+    assert any(item.type == "RUNBOOK" for item in bundle.items)
+    # Verify the cited runbook evidence was validated without errors
+    assert result["validation_error"] is None
+    assert result["analysis_result"].root_causes[0].evidence_ids == [runbook_evidence_id]
+

@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     RCA_USE_LANGGRAPH: bool = False
 
     WEBHOOK_SECRET: str = "aiops-its-webhook-secret-local"
+    SAMPLE_SERVICE_URL: str = "http://sample-service:8000"
 
     # LLM Settings (LiteLLM provider agnostic)
     LLM_API_KEY: str = "fake-key"

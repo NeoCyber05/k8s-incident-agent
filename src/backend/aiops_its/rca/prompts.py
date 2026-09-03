@@ -11,11 +11,14 @@ CRITICAL INSTRUCTIONS AND SAFETY RULES:
 4. Suggested actions are recommendations ONLY for human operators. You cannot execute commands and MUST NOT generate arbitrary shell scripts.
 5. If the evidence is insufficient or missing, state this clearly in `missing_data` or set low confidence.
 6. Provide output conforming strictly to the requested JSON schema.
+7. LANGUAGE REQUIREMENT: You MUST answer strictly in Vietnamese (Tiếng Việt) for all narrative text fields (`summary`, `root_causes.title`, `root_causes.explanation`, `suggested_actions.action`, `suggested_actions.reason`, and `missing_data`). Technical identifiers, service names, error types (e.g. 5xx, DBConnectionPoolTimeout), and metric names may remain in English where standard.
+8. RUNBOOK GROUNDING: If the Evidence Bundle contains RUNBOOK items, prioritize using the verified mitigation procedures and steps described in the Runbook to ground your `suggested_actions`.
 """
 
 
 def build_user_prompt(alert: AlertRecord, bundle: EvidenceBundle) -> str:
-    return f"""Please perform Root Cause Analysis for the following firing alert:
+    return f"""Please perform Root Cause Analysis for the following firing alert.
+QUAN TRỌNG: Hãy phân tích và trả lời tất cả các trường giải thích, tóm tắt và hành động khuyến nghị hoàn toàn bằng Tiếng Việt.
 
 ALERT METADATA:
 - Alert Name: {alert.alert_name}
@@ -30,12 +33,12 @@ ALERT METADATA:
 
 Generate a JSON object matching this schema:
 {{
-  "summary": "Executive summary of the issue",
+  "summary": "Tóm tắt sự cố bằng tiếng Việt",
   "root_causes": [
     {{
       "rank": 1,
-      "title": "Short hypothesis title",
-      "explanation": "Detailed explanation grounded in the evidence",
+      "title": "Tiêu đề ngắn gọn về nguyên nhân bằng tiếng Việt",
+      "explanation": "Giải thích chi tiết nguyên nhân gốc rễ dựa trên bằng chứng bằng tiếng Việt",
       "confidence": 0.85,
       "evidence_ids": ["ev-metric-...", "ev-log-..."]
     }}
@@ -43,12 +46,12 @@ Generate a JSON object matching this schema:
   "suggested_actions": [
     {{
       "priority": 1,
-      "action": "Concrete operational check or diagnostic recommendation",
-      "reason": "Why this action is needed",
+      "action": "Hành động khắc phục hoặc kiểm tra cụ thể bằng tiếng Việt",
+      "reason": "Lý do bằng tiếng Việt",
       "risk": "LOW"
     }}
   ],
-  "missing_data": ["Any unavailable telemetry or context"],
+  "missing_data": ["Dữ liệu còn thiếu bằng tiếng Việt (nếu có)"],
   "overall_confidence": 0.85
 }}
 """

@@ -1,4 +1,4 @@
-"""State contract for the production incident graph only."""
+"""State contract for the production incident graph with ReAct loop support."""
 
 from __future__ import annotations
 
@@ -21,6 +21,12 @@ class IncidentGraphState(TypedDict, total=False):
     bundle: Any
     unavailable_sources: list[str]
     findings: list[dict[str, Any]]
+
+    # ReAct Investigation Loop state
+    iteration: int
+    max_iterations: int
+    pending_tool_calls: list[dict[str, Any]]
+    agent_thoughts: list[str]
 
     # Synthesis/validation state.
     analysis_result: Any
