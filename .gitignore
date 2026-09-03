@@ -22,3 +22,11 @@ infra/local/logs/*
 # Local credentials and API-key material
 **/apikey*/
 **/api_key*/
+
+# Internal documentation excluded from git tracking
+docs/ROAD_MAP.md
+docs/road_map.md
+docs/TECH_STACK.md
+docs/tech_stack.md
+docs/BUSINESS_REQUIREMENTS.md
+docs/architecture/2026-08-30-langgraph-multi-agent-rca-design.md
