@@ -109,11 +109,11 @@ loki.source.docker "containers" {
 local.file_match "aiops_its_files" {
   path_targets = [
     {
-      __path__     = "/var/log/aiops-its/*.log"
-      service      = "nginx"
-      environment  = "development"
-      log_type     = "nginx_access"
-      source       = "local-file"
+      __path__     = "/var/log/aiops-its/*.log",
+      service      = "nginx",
+      environment  = "development",
+      log_type     = "nginx_access",
+      source       = "local-file",
     },
   ]
 }
