@@ -4,7 +4,7 @@
 
 ## 1. Project Identity
 
-**Project name**: VietOps — AIOps Platform for Intelligent Transport Systems
+**Project name**: aiops-its — AIOps Platform for Intelligent Transport Systems
 
 **Tagline**: "Từ hàng trăm alert → 1 incident có nguyên nhân, có giải pháp, có dự báo"
 
@@ -58,7 +58,7 @@ Không cần ML phức tạp — linear regression trên sliding window 7 ngày 
 
 ```
 ┌──────────────────────────────────────────────────────┐
-│  VietOps — Live Infrastructure Map                    │
+│  aiops-its — Live Infrastructure Map                    │
 │                                                       │
 │  [Bản đồ Hà Nội]                                     │
 │                                                       │
@@ -95,7 +95,7 @@ Features:
 SRE (Telegram):
   "Tình trạng tuyến Nguyễn Trãi?"
 
-VietOps Bot:
+aiops-its Bot:
   📊 Tuyến Nguyễn Trãi (km 3.0 - 8.5)
   ━━━━━━━━━━━━━━━━━━━━━━━━━━━
   ✅ 12/15 camera online (80%)
@@ -114,7 +114,7 @@ VietOps Bot:
 ```
 SRE: "Tại sao CAM-08 offline?"
 
-VietOps Bot:
+aiops-its Bot:
   🔍 Phân tích CAM-08 (Nguyễn Trãi km 6.2)
   ━━━━━━━━━━━━━━━━━━━━━━━━━━━
   ⏰ Offline từ: 11:17 AM (25 phút)
@@ -175,7 +175,7 @@ services:
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│                    VietOps Platform                          │
+│                    aiops-its Platform                          │
 │                                                              │
 │  ┌─────────────┐  ┌─────────────┐  ┌──────────────────┐    │
 │  │ AI Engine   │  │ Context     │  │ Correlation      │    │
@@ -296,7 +296,7 @@ services:
 | Câu hỏi | Trả lời |
 |---|---|
 | "Scale lên 10000 thiết bị thì sao?" | "Event Bus chuyển từ EventEmitter → Kafka. TimescaleDB tự scale. Kiến trúc module cho phép horizontal scale từng module." |
-| "So với Datadog/Dynatrace?" | "Datadog không hiểu domain ITS (intersection, corridor). Giá >$15/host/tháng. VietOps free, custom cho Viettel, dùng Ollama local — data không rời mạng." |
+| "So với Datadog/Dynatrace?" | "Datadog không hiểu domain ITS (intersection, corridor). Giá >$15/host/tháng. aiops-its free, custom cho Viettel, dùng Ollama local — data không rời mạng." |
 | "AI hallucinate thì sao?" | "AI chỉ gợi ý, không auto-fix. Mọi phân tích kèm confidence score + evidence (log lines, metrics). SRE quyết định cuối." |
 | "Chạy thật trên hạ tầng ITS?" | "Cần: RTSP URL thật + MQTT broker thật + API endpoint thật. Kiến trúc collector module cho phép swap simulator → real device không đổi code core." |
 | "Predictive accuracy?" | "Linear regression trên 7-day window. Không claim ML accuracy — chỉ trend detection. Sai → alert sớm hơn cần = acceptable (over-alert tốt hơn miss)." |
