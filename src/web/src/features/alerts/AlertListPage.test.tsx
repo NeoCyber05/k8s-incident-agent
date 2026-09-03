@@ -25,6 +25,9 @@ vi.mock('../../api/client', () => ({
     ],
     total: 1,
   }),
+  triggerSimulation: vi.fn().mockResolvedValue({ status: 'started', mode: 'instant', message: 'Ok' }),
+  fetchBenchmarkScenarios: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+  triggerBenchmarkSimulation: vi.fn().mockResolvedValue({ status: 'success', message: 'Ok', accepted: 1 }),
 }));
 
 describe('AlertListPage', () => {

@@ -85,3 +85,22 @@ export interface AlertListResponse {
   next_cursor?: string;
   total: number;
 }
+
+export interface BenchmarkScenario {
+  id: string;
+  name: string;
+  app: string;
+  problem_id: string;
+  service: string;
+  fault_type: string;
+  phase: string;
+  severity: Severity;
+  description: string;
+  expected_root_cause: string;
+}
+
+export interface BenchmarkScenariosResponse {
+  items: BenchmarkScenario[];
+  total: number;
+}
+

@@ -51,3 +51,46 @@ export async function reanalyzeAlert(alertId: string): Promise<{ status: string;
   }
   return res.json();
 }
+
+export async function triggerSimulation(mode: 'high_error' | 'high_latency' | 'instant'): Promise<{
+  status: string;
+  mode: string;
+  message: string;
+  alert_ids?: string[];
+}> {
+  const res = await fetch(`${API_BASE}/demo/simulate?mode=${mode}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to trigger simulation: ${res.statusText}`);
+  }
+  return res.json();
+}
+
+export async function fetchBenchmarkScenarios(): Promise<{ items: import('./types').BenchmarkScenario[]; total: number }> {
+  const res = await fetch(`${API_BASE}/demo/benchmark-scenarios`);
+  if (!res.ok) {
+    throw new Error(`Failed to fetch benchmark scenarios: ${res.statusText}`);
+  }
+  return res.json();
+}
+
+export async function triggerBenchmarkSimulation(scenarioId: string, environment = 'production'): Promise<{
+  status: string;
+  mode: string;
+  scenario: import('./types').BenchmarkScenario;
+  message: string;
+  accepted: number;
+}> {
+  const res = await fetch(`${API_BASE}/demo/simulate-benchmark?scenario_id=${encodeURIComponent(scenarioId)}&environment=${encodeURIComponent(environment)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+  });
+  if (!res.ok) {
+    const errorText = await res.text();
+    throw new Error(`Failed to trigger benchmark simulation: ${errorText || res.statusText}`);
+  }
+  return res.json();
+}
+
