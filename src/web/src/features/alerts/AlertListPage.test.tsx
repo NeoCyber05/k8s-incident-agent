@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter } from 'react-router-dom';
@@ -25,27 +25,67 @@ vi.mock('../../api/client', () => ({
     ],
     total: 1,
   }),
-  triggerSimulation: vi.fn().mockResolvedValue({ status: 'started', mode: 'instant', message: 'Ok' }),
-  fetchBenchmarkScenarios: vi.fn().mockResolvedValue({ items: [], total: 0 }),
-  triggerBenchmarkSimulation: vi.fn().mockResolvedValue({ status: 'success', message: 'Ok', accepted: 1 }),
 }));
 
 describe('AlertListPage', () => {
-  it('renders alert list title and alert items', async () => {
+  const renderComponent = () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
-
-    render(
+    return render(
       <QueryClientProvider client={queryClient}>
         <BrowserRouter>
           <AlertListPage />
         </BrowserRouter>
       </QueryClientProvider>
     );
+  };
 
-    expect(screen.getByText(/AIOps — Alert & RCA Workspace/i)).toBeInTheDocument();
+  it('renders operational summary and alert items', async () => {
+    renderComponent();
+
+    expect(screen.getByRole('region', { name: 'Tổng quan sự cố' })).toBeInTheDocument();
     expect(await screen.findByText('HighErrorRate')).toBeInTheDocument();
     expect(screen.getByText('sample-service')).toBeInTheDocument();
+  });
+
+  it('does not render legacy simulation hub or quick simulation actions', async () => {
+    renderComponent();
+
+    await screen.findByText('HighErrorRate');
+
+    expect(screen.queryByRole('button', { name: /bắn cảnh báo tức thì/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /mô phỏng lỗi sample/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /mở trung tâm mô phỏng/i })).not.toBeInTheDocument();
+  });
+
+  it('links to AIOpsLAB without owning simulation state', async () => {
+    renderComponent();
+
+    await screen.findByText('HighErrorRate');
+
+    const labLink = screen.getByRole('link', { name: /mở aiopslab/i });
+    expect(labLink).toBeInTheDocument();
+    expect(labLink).toHaveAttribute('href', '/lab');
+  });
+
+  it('presents backend alert states in clear Vietnamese', async () => {
+    renderComponent();
+
+    await screen.findByText('HighErrorRate');
+
+    expect(screen.getAllByText('Đang xảy ra').length).toBeGreaterThan(0);
+    expect(screen.queryByText('FIRING')).not.toBeInTheDocument();
+  });
+
+  it('groups the live incident totals in a named operational summary', async () => {
+    renderComponent();
+
+    await screen.findByText('HighErrorRate');
+    const summary = screen.getByRole('region', { name: 'Tổng quan sự cố' });
+
+    expect(within(summary).getByText('Đang xảy ra')).toBeInTheDocument();
+    expect(within(summary).getByText('Nghiêm trọng')).toBeInTheDocument();
+    expect(within(summary).getByText('Đã khôi phục')).toBeInTheDocument();
   });
 });

@@ -6,6 +6,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from aiops_its.alerts.api import alerts_router
 from aiops_its.bff.api import bff_router
+from aiops_its.lab.api import lab_router
+from aiops_its.lab.runner import load_configured_lab_catalog
 from aiops_its.platform_kernel.database import get_db_session, get_session_factory
 from aiops_its.platform_kernel.errors import AuthenticationError, DomainError
 
@@ -24,6 +26,7 @@ def create_app(session_factory: async_sessionmaker[AsyncSession] | None = None) 
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    app.state.lab_catalog = load_configured_lab_catalog()
 
     if session_factory is not None:
         async def override_get_db_session():
@@ -86,6 +89,7 @@ def create_app(session_factory: async_sessionmaker[AsyncSession] | None = None) 
 
     app.include_router(alerts_router)
     app.include_router(bff_router)
+    app.include_router(lab_router)
 
     return app
 

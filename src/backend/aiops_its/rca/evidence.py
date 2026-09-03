@@ -509,6 +509,7 @@ class EvidenceCollector:
         self,
         prom_client: Optional[Any] = None,
         loki_client: Optional[Any] = None,
+        benchmark_provider: Optional[Any] = None,
         registry: Optional[LogProfileRegistry] = None,
         service_defaults: Optional[Dict[str, str]] = None,
         service_registry: Optional[ServiceRegistry] = None,
@@ -522,6 +523,11 @@ class EvidenceCollector:
         self.signal_registry = signal_registry or load_configured_signal_families()
         self.metric_registry = metric_registry or load_configured_metric_queries()
         self.loki_client = loki_client or LokiEvidenceClient(registry=self.registry)
+        if benchmark_provider is None:
+            from aiops_its.lab.evidence import BenchmarkFixtureEvidenceProvider
+
+            benchmark_provider = BenchmarkFixtureEvidenceProvider()
+        self.benchmark_provider = benchmark_provider
         if isinstance(self.prom_client, PrometheusEvidenceClient):
             self.prom_client.registry = self.metric_registry
         if isinstance(self.loki_client, LokiEvidenceClient):
@@ -599,6 +605,13 @@ class EvidenceCollector:
         }
 
         bundle = EvidenceBundle(alert_id=alert.id, window=window)
+        try:
+            bundle.items.extend(
+                await self.benchmark_provider.collect(alert, start_time, end_time)
+            )
+        except Exception as ex:
+            logger.warning(f"Benchmark fixture collection failed: {ex}")
+            bundle.unavailable_sources.append("BENCHMARK_FIXTURE")
         params = {"service": alert.service, "environment": alert.environment}
         signal_family = alert.labels.get("signal_family")
         signal_plan = self.signal_registry.plan_for(signal_family, alert.alert_name)

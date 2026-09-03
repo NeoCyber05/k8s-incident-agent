@@ -6,11 +6,13 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from aiops_its.alerts.domain import AlertRecord
 from aiops_its.alerts.repository import AlertRepository
+from aiops_its.lab.evidence import BenchmarkFixtureEvidenceProvider
+from aiops_its.lab.runner import LabRunner, load_configured_lab_catalog
 from aiops_its.notifications.repository import NotificationRepository
 from aiops_its.platform_kernel.config import settings
 from aiops_its.platform_kernel.database import Base, OutboxEventModel
 from aiops_its.rca.domain import EvidenceReference, RcaRun, RcaState
-from aiops_its.rca.evidence import EvidenceBundle, EvidenceItem
+from aiops_its.rca.evidence import EvidenceBundle, EvidenceCollector, EvidenceItem
 from aiops_its.rca.providers import FakeLlmProvider
 from aiops_its.rca.repository import RcaRepository
 from aiops_its.rca.schemas import RcaAnalysisResult
@@ -50,6 +52,98 @@ class MockEvidenceCollector:
             items=self.items,
             unavailable_sources=self.unavailable,
         )
+
+
+class EmptyLiveEvidenceClient:
+    async def query(self, *args, **kwargs):
+        return []
+
+
+class EvidenceAwareLlmProvider:
+    model = "fake/evidence-aware"
+
+    def __init__(self):
+        self.calls = 0
+
+    async def analyze(self, alert, bundle, feedback=None):
+        self.calls += 1
+        evidence_id = bundle.items[0].id
+        return RcaAnalysisResult.model_validate({
+            "summary": "Fixture evidence was analyzed.",
+            "root_causes": [{
+                "rank": 1,
+                "title": "Observed fixture failure",
+                "explanation": "The supplied observations show a failure.",
+                "confidence": 0.8,
+                "evidence_ids": [evidence_id],
+            }],
+            "suggested_actions": [{
+                "priority": 1,
+                "action": "Inspect the affected service configuration.",
+                "reason": "Confirm the observed failure source.",
+                "risk": "LOW",
+            }],
+            "missing_data": [],
+            "overall_confidence": 0.8,
+        })
+
+
+@pytest.mark.asyncio
+async def test_fixture_backed_alert_reaches_llm_instead_of_insufficient_data(
+    test_session_factory,
+):
+    catalog = load_configured_lab_catalog()
+    scenario = catalog.get_scenario("aiopslab", "misconfig_app_hotel_res")
+    async with test_session_factory() as session:
+        receipt = await LabRunner().start(session, scenario)
+        alert, _, _ = await AlertRepository(session).list_alerts(limit=1)
+        run = await RcaRepository(session).get_latest_run_for_alert(alert[0].id)
+
+    live = EmptyLiveEvidenceClient()
+    provider = EvidenceAwareLlmProvider()
+    collector = EvidenceCollector(
+        prom_client=live,
+        loki_client=live,
+        benchmark_provider=BenchmarkFixtureEvidenceProvider(catalog),
+    )
+    result = await RcaService(
+        session_factory=test_session_factory,
+        evidence_collector=collector,
+        llm_provider=provider,
+    ).analyze_run(run.id)
+
+    assert receipt.accepted == 1
+    assert provider.calls == 1
+    assert result.state == RcaState.COMPLETED
+    assert result.report.summary == "Fixture evidence was analyzed."
+
+
+@pytest.mark.asyncio
+async def test_default_evidence_collector_loads_configured_fixture_provider(
+    test_session_factory,
+):
+    catalog = load_configured_lab_catalog()
+    scenario = catalog.get_scenario("aiopslab", "misconfig_app_hotel_res")
+    async with test_session_factory() as session:
+        await LabRunner().start(session, scenario)
+        alerts, _, _ = await AlertRepository(session).list_alerts(limit=1)
+        run = await RcaRepository(session).get_latest_run_for_alert(alerts[0].id)
+
+    live = EmptyLiveEvidenceClient()
+    provider = EvidenceAwareLlmProvider()
+    result = await RcaService(
+        session_factory=test_session_factory,
+        evidence_collector=EvidenceCollector(prom_client=live, loki_client=live),
+        llm_provider=provider,
+    ).analyze_run(run.id)
+
+    assert provider.calls == 1
+    assert result.state == RcaState.COMPLETED
+    async with test_session_factory() as session:
+        persisted = await RcaRepository(session).get_run_by_id(run.id)
+    assert persisted.evidences
+    assert all("private" not in evidence.redacted_excerpt.casefold() for evidence in persisted.evidences)
+    assert all(evidence.checksum for evidence in persisted.evidences)
 
 
 @pytest.mark.asyncio

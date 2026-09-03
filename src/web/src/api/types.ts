@@ -86,21 +86,54 @@ export interface AlertListResponse {
   total: number;
 }
 
-export interface BenchmarkScenario {
-  id: string;
+export interface LabSuite {
+  suite_id: string;
   name: string;
-  app: string;
-  problem_id: string;
-  service: string;
-  fault_type: string;
-  phase: string;
-  severity: Severity;
   description: string;
-  expected_root_cause: string;
+  scenario_count: number;
 }
 
-export interface BenchmarkScenariosResponse {
-  items: BenchmarkScenario[];
+export interface LabScenarioMetadata {
+  name: string;
+  application: string;
+  problem_id: string;
+  service: string;
+  environment: string;
+  severity: Severity;
+  description: string;
+  fault_type: string;
+  phase: string;
+}
+
+export interface LabScenario {
+  suite_id: string;
+  scenario_id: string;
+  public_metadata: LabScenarioMetadata;
+  execution_mode: 'fixture' | 'telemetry';
+  signal_family: string;
+  log_type?: string | null;
+}
+
+export interface LabSuitesResponse {
+  items: LabSuite[];
   total: number;
+}
+
+export interface LabScenariosResponse {
+  items: LabScenario[];
+  total: number;
+}
+
+export interface LabRunReceipt {
+  run_id: string;
+  accepted: number;
+  execution_mode: string;
+  message: string;
+}
+
+export interface StartLabRunRequest {
+  suite_id: string;
+  scenario_id: string;
+  environment?: string;
 }
 
