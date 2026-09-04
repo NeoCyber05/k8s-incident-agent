@@ -14,6 +14,7 @@ from aiops_its.rca.log_profiles import (
     default_log_profiles_path,
     load_log_profiles,
 )
+from aiops_its.rca.miner import LogPatternAnalyzer
 from aiops_its.rca.service_registry import (
     LogBinding,
     MetricQueryRegistry,
@@ -254,6 +255,12 @@ def sanitize_evidence_item(item: "EvidenceItem") -> "EvidenceItem":
     must not rely on the Loki client having enforced these limits.
     """
     original_excerpt = str(item.redacted_excerpt or "")
+    pattern_header = ""
+    if original_excerpt.startswith("=== PATTERN NOVELTY & SPIKE ANALYSIS ==="):
+        header_end = original_excerpt.find("========================================")
+        if header_end != -1:
+            pattern_header = original_excerpt[: header_end + len("========================================")]
+
     if str(item.type).upper() == "LOG":
         parsed = [value for value in (item.parsed or []) if isinstance(value, dict)]
         if parsed:
@@ -261,6 +268,11 @@ def sanitize_evidence_item(item: "EvidenceItem") -> "EvidenceItem":
         else:
             item.redacted_excerpt = _bound_redacted_excerpt(item.redacted_excerpt)
             item.parsed = []
+
+        if pattern_header:
+            current_content = str(item.redacted_excerpt or "").strip()
+            if not current_content.startswith("=== PATTERN NOVELTY & SPIKE ANALYSIS ==="):
+                item.redacted_excerpt = f"{pattern_header}\n{current_content}" if current_content else pattern_header
     else:
         item.redacted_excerpt = _bounded_utf8(
             redact_sensitive_text(str(item.redacted_excerpt or "")),
@@ -515,6 +527,7 @@ class EvidenceCollector:
         service_registry: Optional[ServiceRegistry] = None,
         signal_registry: Optional[SignalFamilyRegistry] = None,
         metric_registry: Optional[MetricQueryRegistry] = None,
+        pattern_analyzer: Optional[LogPatternAnalyzer] = None,
     ):
         self.prom_client = prom_client or PrometheusEvidenceClient()
         self.registry = registry or load_configured_log_profiles()
@@ -522,6 +535,7 @@ class EvidenceCollector:
         self.service_registry = service_registry or load_configured_service_registry()
         self.signal_registry = signal_registry or load_configured_signal_families()
         self.metric_registry = metric_registry or load_configured_metric_queries()
+        self.pattern_analyzer = pattern_analyzer or LogPatternAnalyzer()
         self.loki_client = loki_client or LokiEvidenceClient(registry=self.registry)
         if benchmark_provider is None:
             from aiops_its.lab.evidence import BenchmarkFixtureEvidenceProvider
@@ -596,8 +610,15 @@ class EvidenceCollector:
 
     async def collect(self, alert: AlertRecord) -> EvidenceBundle:
         now = datetime.now(timezone.utc)
-        start_time = alert.starts_at - timedelta(minutes=10)
-        end_time = (alert.ends_at or now) + timedelta(minutes=2)
+        raw_start = alert.starts_at or now
+        if raw_start.tzinfo is None:
+            raw_start = raw_start.replace(tzinfo=timezone.utc)
+        start_time = raw_start - timedelta(minutes=10)
+
+        raw_end = alert.ends_at or now
+        if raw_end.tzinfo is None:
+            raw_end = raw_end.replace(tzinfo=timezone.utc)
+        end_time = raw_end + timedelta(minutes=2)
 
         window = {
             "start": start_time.isoformat(),
@@ -689,5 +710,14 @@ class EvidenceCollector:
                 logger.warning(f"Loki query failed for {t_id}: {ex}")
                 if "LOKI" not in bundle.unavailable_sources:
                     bundle.unavailable_sources.append("LOKI")
+
+        window_minutes = max((end_time - start_time).total_seconds() / 60.0, 1.0)
+        for item in bundle.items:
+            if str(getattr(item, "type", "")).upper() == "LOG":
+                self.pattern_analyzer.analyze_evidence_item(
+                    item,
+                    service=alert.service,
+                    window_minutes=window_minutes,
+                )
 
         return bundle

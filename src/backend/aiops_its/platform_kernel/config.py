@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     PROMETHEUS_URL: str = "http://localhost:9090"
     LOKI_URL: str = "http://localhost:3100"
     LOG_PROFILES_PATH: str | None = None
+    LOG_PATTERNS_PATH: str | None = None
     LAB_SUITES_PATH: str | None = None
     METRIC_QUERIES_PATH: str | None = None
     SERVICE_CATALOG_PATH: str | None = None

@@ -1,0 +1,55 @@
+{
+  "version": "1.0",
+  "patterns": {
+    "sample-service": [
+      {
+        "pattern_id": "pat-sample-health",
+        "template": "Health check ping received from <*>",
+        "service": "sample-service",
+        "first_seen": "2026-08-01T00:00:00Z",
+        "last_seen": "2026-09-01T00:00:00Z",
+        "total_count": 50000,
+        "baseline_rate": 60.0,
+        "baseline_spread": 5.0,
+        "known": true
+      },
+      {
+        "pattern_id": "pat-sample-http",
+        "template": "Handled HTTP <*> in <*>",
+        "service": "sample-service",
+        "first_seen": "2026-08-01T00:00:00Z",
+        "last_seen": "2026-09-01T00:00:00Z",
+        "total_count": 120000,
+        "baseline_rate": 120.0,
+        "baseline_spread": 10.0,
+        "known": true
+      }
+    ],
+    "hotel-geo-service": [
+      {
+        "pattern_id": "pat-geo-heartbeat",
+        "template": "Heartbeat ok for geo service instance <*>",
+        "service": "hotel-geo-service",
+        "first_seen": "2026-08-01T00:00:00Z",
+        "last_seen": "2026-09-01T00:00:00Z",
+        "total_count": 40000,
+        "baseline_rate": 30.0,
+        "baseline_spread": 2.0,
+        "known": true
+      }
+    ],
+    "user-service": [
+      {
+        "pattern_id": "pat-user-session",
+        "template": "Validated session token for user <*>",
+        "service": "user-service",
+        "first_seen": "2026-08-01T00:00:00Z",
+        "last_seen": "2026-09-01T00:00:00Z",
+        "total_count": 80000,
+        "baseline_rate": 100.0,
+        "baseline_spread": 8.0,
+        "known": true
+      }
+    ]
+  }
+}
