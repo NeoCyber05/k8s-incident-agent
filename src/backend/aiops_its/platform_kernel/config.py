@@ -13,13 +13,20 @@ class Settings(BaseSettings):
     LOG_PROFILES_PATH: str | None = None
     LOG_PATTERNS_PATH: str | None = None
     LAB_SUITES_PATH: str | None = None
+    LAB_APPLICATIONS_PATH: str | None = None
+    TELEMETRY_SOURCES_PATH: str | None = None
     METRIC_QUERIES_PATH: str | None = None
     SERVICE_CATALOG_PATH: str | None = None
     SIGNAL_FAMILIES_PATH: str | None = None
     RCA_USE_LANGGRAPH: bool = False
+    INTEGRATION_MARKETPLACE_ENABLED: bool = False
+    PROVIDER_GATEWAY_ENABLED: bool = False
+    PROVIDER_RUNNER_TOKEN: str = "aiops-its-provider-runner-local"
 
     WEBHOOK_SECRET: str = "aiops-its-webhook-secret-local"
+    INTEGRATIONS_ADMIN_TOKEN: str = "aiops-its-integrations-admin-local"
     SAMPLE_SERVICE_URL: str = "http://sample-service:8000"
+    AIOPSLAB_RUNTIME_URL: str = "http://aiopslab-runtime:1818"
 
     # LLM Settings (LiteLLM provider agnostic)
     LLM_API_KEY: str = "fake-key"
