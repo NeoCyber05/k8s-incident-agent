@@ -36,9 +36,31 @@ export interface Evidence {
   id: string;
   type: string;
   query_template_id: string;
+  parameters?: Record<string, unknown>;
+  time_range?: Record<string, unknown>;
   checksum: string;
   redacted_excerpt: string;
+  parsed?: LogEntry[];
+  metadata?: Record<string, unknown>;
   freshness: string;
+}
+
+export interface LogEntry {
+  timestamp?: string | null;
+  severity?: string;
+  message?: string;
+  event_type?: string;
+  service?: string;
+  environment?: string;
+  attributes?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface ToolCall {
+  tool: string;
+  args?: Record<string, any>;
+  status: string;
+  summary: string;
 }
 
 export interface RcaReport {
@@ -48,6 +70,8 @@ export interface RcaReport {
   suggested_actions: SuggestedAction[];
   missing_data: string[];
   overall_confidence: number;
+  agent_thoughts?: string[];
+  tool_calls?: ToolCall[];
   created_at: string;
 }
 
@@ -66,7 +90,7 @@ export interface RcaRun {
 
 export interface NotificationStatusInfo {
   id: string;
-  channel: 'TELEGRAM';
+  channel: 'TELEGRAM' | 'ONCALL';
   state: 'PENDING' | 'SENDING' | 'SENT' | 'RETRYING' | 'FAILED';
   attempt: number;
   provider_message_id?: string;
@@ -77,7 +101,123 @@ export interface NotificationStatusInfo {
 
 export interface AlertDetail extends Alert {
   latest_rca?: RcaRun;
-  notification?: NotificationStatusInfo;
+  notifications: NotificationStatusInfo[];
+}
+
+export type ProviderCapability =
+  | 'health.check'
+  | 'metrics.query_range'
+  | 'logs.query_range'
+  | 'notify.telegram.send'
+  | 'notify.oncall.send';
+
+export interface IntegrationCatalogEntry {
+  provider_id: string;
+  version: string;
+  display_name: string;
+  protocol_version: string;
+  artifact_digest: string;
+  capabilities: ProviderCapability[];
+  configuration_schema: Record<string, unknown>;
+  secret_fields: string[];
+}
+
+export interface IntegrationCatalogResponse {
+  items: IntegrationCatalogEntry[];
+  total: number;
+}
+
+export type IntegrationConnectionStatus = 'UNKNOWN' | 'HEALTHY' | 'UNHEALTHY' | 'DISABLED';
+
+export interface IntegrationConnection {
+  connection_id: string;
+  provider_id: string;
+  display_name: string;
+  enabled: boolean;
+  status: IntegrationConnectionStatus | string;
+  parameters: Record<string, unknown>;
+  secrets: Record<string, Record<string, unknown>>;
+  last_tested_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface IntegrationConnectionRequest {
+  connection_id: string;
+  provider_id: string;
+  display_name: string;
+  enabled?: boolean;
+  parameters?: Record<string, unknown>;
+  encrypted_secrets?: Record<string, EncryptedSecretPayload>;
+}
+
+export interface IntegrationConnectionUpdateRequest {
+  display_name?: string;
+  enabled?: boolean;
+  parameters?: Record<string, unknown>;
+  encrypted_secrets?: Record<string, EncryptedSecretPayload>;
+}
+
+export interface EncryptedSecretPayload {
+  key_version: string;
+  algorithm: 'AES-256-GCM' | string;
+  nonce: string;
+  ciphertext: string;
+  tag: string;
+}
+
+export interface IntegrationBinding {
+  capability: ProviderCapability;
+  provider_id: string;
+  connection_id: string;
+  active: boolean;
+  updated_at: string;
+}
+
+export type IntegrationOperationType = 'INSTALL' | 'UPGRADE' | 'ROLLBACK' | 'DISABLE' | 'TEST_CONNECTION';
+export type IntegrationOperationStatus = 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED';
+
+export interface IntegrationOperationAccepted {
+  operation_id: string;
+  operation_type: IntegrationOperationType;
+  status: IntegrationOperationStatus;
+}
+
+export interface IntegrationOperation extends IntegrationOperationAccepted {
+  provider_id: string;
+  connection_id: string | null;
+  target_version: string | null;
+  result_metadata: Record<string, unknown>;
+  error_code: string | null;
+  error_message: string | null;
+  created_at: string;
+  updated_at: string;
+  started_at: string | null;
+  completed_at: string | null;
+}
+
+export interface IntegrationHealth {
+  status: 'healthy' | 'degraded' | 'disabled' | string;
+  queued_operations: number;
+  installed_providers: number;
+  enabled_connections: number;
+}
+
+export interface IntegrationAuditEvent {
+  event_id: string;
+  actor: string;
+  action: string;
+  resource_type: string;
+  resource_id: string;
+  operation_id: string | null;
+  outcome: string;
+  details: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface IntegrationCollection<T> {
+  items: T[];
+  total: number;
 }
 
 export interface AlertListResponse {
@@ -112,6 +252,23 @@ export interface LabScenario {
   execution_mode: 'fixture' | 'telemetry';
   signal_family: string;
   log_type?: string | null;
+  application_id?: string | null;
+}
+
+export interface LabApplication {
+  application_id: string;
+  display_name: string;
+  namespace: string;
+  telemetry_source: string;
+  frontend: { service: string; port: number };
+  services: { service_id: string; aliases: string[] }[];
+  signals: Record<string, string>;
+  log_type: string;
+}
+
+export interface LabApplicationsResponse {
+  items: LabApplication[];
+  total: number;
 }
 
 export interface LabSuitesResponse {
@@ -124,6 +281,84 @@ export interface LabScenariosResponse {
   total: number;
 }
 
+export interface GoldenSignals {
+  request_rate_rps: number;
+  error_rate_percent: number;
+  p95_latency_ms: number;
+  resident_memory_mb: number;
+}
+
+export interface ScrapeTarget {
+  instance: string;
+  job: string;
+  health: string;
+  scrape_url: string;
+  last_scrape: string;
+  last_duration_ms: number;
+}
+
+export interface MonitoredService {
+  name: string;
+  type: string;
+  port: number;
+  status: 'UP' | 'DOWN';
+  scrape_job?: string;
+  endpoint: string;
+  streams_count?: number;
+}
+
+export interface DashboardOverviewResponse {
+  timestamp: string;
+  telemetry_source?: string;
+  application_id?: string | null;
+  golden_signals: GoldenSignals;
+  targets: {
+    up_count: number;
+    total_count: number;
+    items: ScrapeTarget[];
+  };
+  loki: {
+    status: string;
+    active_services: string[];
+    stream_count: number;
+  };
+  services: MonitoredService[];
+  alerts_summary: {
+    total: number;
+    firing: number;
+    critical: number;
+    warning: number;
+  };
+}
+
+export interface MetricSeries {
+  metric: Record<string, string>;
+  values: [number, string][];
+}
+
+export interface TelemetryQueryRangeResponse {
+  status: string;
+  query: string;
+  start: number;
+  end: number;
+  step: string;
+  result: MetricSeries[];
+}
+
+export interface TelemetryLogEntry {
+  timestamp: string;
+  line: string;
+  stream: Record<string, string>;
+}
+
+export interface TelemetryLogsResponse {
+  status: string;
+  query: string;
+  count: number;
+  items: TelemetryLogEntry[];
+}
+
+
 export interface LabRunReceipt {
   run_id: string;
   accepted: number;
@@ -131,9 +366,27 @@ export interface LabRunReceipt {
   message: string;
 }
 
+export interface LabRun {
+  run_id: string;
+  suite_id: string;
+  scenario_id: string;
+  application_id: string;
+  namespace: string;
+  telemetry_source: string;
+  environment: string;
+  execution_mode: string;
+  state: string;
+  recovery_status: string;
+  failure_code?: string | null;
+  alert_id?: string | null;
+  rca_run_id?: string | null;
+  created_at: string;
+  updated_at: string;
+  transitions: { state: string; at: string }[];
+}
+
 export interface StartLabRunRequest {
   suite_id: string;
   scenario_id: string;
   environment?: string;
 }
-

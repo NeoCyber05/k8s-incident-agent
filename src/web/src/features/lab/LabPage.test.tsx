@@ -9,6 +9,13 @@ vi.mock('./api', () => ({
   fetchLabSuites: vi.fn(),
   fetchLabScenarios: vi.fn(),
   startLabRun: vi.fn(),
+  fetchLabRun: vi.fn(),
+  cancelLabRun: vi.fn(),
+  fetchLabApplications: vi.fn(),
+  fetchServiceStatus: vi.fn(),
+  setServiceFailureMode: vi.fn(),
+  generateServiceWorkload: vi.fn(),
+  fetchPrometheusMetrics: vi.fn(),
 }));
 
 const mockSuites = {
@@ -70,11 +77,24 @@ describe('LabPage', () => {
     vi.clearAllMocks();
     vi.mocked(labApi.fetchLabSuites).mockResolvedValue(mockSuites);
     vi.mocked(labApi.fetchLabScenarios).mockResolvedValue(mockScenarios);
+    vi.mocked(labApi.fetchServiceStatus).mockResolvedValue({
+      service: 'sample-service',
+      sample_service: { connected: true, url: 'http://localhost:8001', mode: 'normal' },
+      prometheus: { connected: true, url: 'http://localhost:9090' },
+    });
     vi.mocked(labApi.startLabRun).mockResolvedValue({
       run_id: 'run-uuid-1234',
       accepted: 1,
       execution_mode: 'fixture',
       message: "Lab scenario 'misconfig_app_hotel_res' was accepted for RCA analysis.",
+    });
+    vi.mocked(labApi.fetchLabRun).mockResolvedValue({
+      run_id: 'run-uuid-1234', suite_id: 'aiopslab', scenario_id: 'cpu_hog_social_network',
+      application_id: 'social-network', namespace: 'test-social-network',
+      telemetry_source: 'aiopslab-cluster', environment: 'production', execution_mode: 'telemetry',
+      state: 'RECOVERING', recovery_status: 'PENDING', failure_code: null, alert_id: 'alert-1',
+      rca_run_id: 'rca-1', created_at: '2026-09-04T00:00:00Z', updated_at: '2026-09-04T00:01:00Z',
+      transitions: [{ state: 'QUEUED', at: '2026-09-04T00:00:00Z' }, { state: 'RECOVERING', at: '2026-09-04T00:01:00Z' }],
     });
   });
 
@@ -94,7 +114,9 @@ describe('LabPage', () => {
   it('renders benchmark workspace header, suites and scenarios', async () => {
     renderComponent();
 
-    expect(screen.getByText(/AIOpsLAB Benchmark Hub/i)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Trung tâm mô phỏng' })).toBeInTheDocument();
+    expect(await screen.findByRole('combobox', { name: 'Chọn bộ mô phỏng' })).toHaveValue('aiopslab');
+    expect(screen.getByRole('option', { name: 'AIOpsLab Suite (2)' })).toBeInTheDocument();
     expect(await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /Social Network CPU Saturation/i })).toBeInTheDocument();
     expect(screen.getByText('hotel-res-1 · misconfiguration')).toBeInTheDocument();
@@ -157,6 +179,18 @@ describe('LabPage', () => {
     fireEvent.click(runButton);
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Environment format invalid');
+  });
+
+  it('shows the persisted lifecycle for a real telemetry run', async () => {
+    vi.mocked(labApi.startLabRun).mockResolvedValueOnce({
+      run_id: 'run-uuid-1234', accepted: 1, execution_mode: 'telemetry', message: 'Queued.',
+    });
+    renderComponent();
+    await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
+    fireEvent.click(screen.getByRole('tab', { name: /Social Network CPU Saturation/i }));
+    fireEvent.click(screen.getByRole('button', { name: /kích hoạt benchmark/i }));
+    expect(await screen.findByRole('heading', { name: 'RECOVERING' })).toBeInTheDocument();
+    expect(screen.getByText('Recovery: PENDING')).toBeInTheDocument();
   });
 
   it('renders loading and error states for catalogue fetch', async () => {

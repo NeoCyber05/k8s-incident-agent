@@ -11,7 +11,7 @@ import {
   Play,
   RotateCw,
 } from 'lucide-react';
-import { fetchLabScenarios, fetchLabSuites, startLabRun } from './api';
+import { fetchLabRun, fetchLabScenarios, fetchLabSuites, startLabRun } from './api';
 import { LabRunReceipt, LabScenario } from '../../api/types';
 
 export const LabPage: React.FC = () => {
@@ -22,6 +22,15 @@ export const LabPage: React.FC = () => {
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [runReceipt, setRunReceipt] = useState<LabRunReceipt | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
+  const { data: activeRun } = useQuery({
+    queryKey: ['lab-run', runReceipt?.run_id],
+    queryFn: () => fetchLabRun(runReceipt!.run_id),
+    enabled: Boolean(runReceipt?.run_id && runReceipt.execution_mode === 'telemetry'),
+    refetchInterval: (query) => {
+      const state = query.state.data?.state;
+      return state && ['COMPLETED', 'FAILED', 'TIMED_OUT', 'CANCELLED'].includes(state) ? false : 1500;
+    },
+  });
 
   const {
     data: suitesData,
@@ -104,15 +113,15 @@ export const LabPage: React.FC = () => {
     <div className="lab-workspace">
       <section className="triage-strip" aria-labelledby="lab-triage-title">
         <div className="triage-lead">
-          <p className="eyebrow">Không gian thử nghiệm độc lập</p>
-          <h2 id="lab-triage-title">AIOpsLAB Benchmark Hub</h2>
+          <p className="eyebrow">Catalogue thử nghiệm có kiểm soát</p>
+          <h2 id="lab-triage-title">Trung tâm mô phỏng</h2>
           <p>
             Môi trường kiểm thử có kiểm soát cho hệ thống AIOps. Sinh chứng cứ đo kiểm chuẩn hóa,
             hỗ trợ nhiều bộ benchmark và định dạng log mà không ảnh hưởng tới incident production.
           </p>
         </div>
         <div className="metric" data-tone="info">
-          <span className="metric-label">Benchmark Suites</span>
+          <span className="metric-label">Bộ mô phỏng</span>
           <strong className="metric-value">{suites.length}</strong>
         </div>
         <div className="metric" data-tone="warning">
@@ -140,6 +149,29 @@ export const LabPage: React.FC = () => {
         </div>
       )}
 
+      {activeRun && (
+        <section className="data-panel" aria-label="Tiến trình benchmark">
+          <div className="section-title-row">
+            <div><p className="eyebrow">Real telemetry lifecycle</p><h3>{activeRun.state}</h3></div>
+            <span className="badge badge-square" data-tone={activeRun.failure_code ? 'danger' : 'info'}>
+              Recovery: {activeRun.recovery_status}
+            </span>
+          </div>
+          <div className="scenario-facts">
+            {activeRun.transitions.map((transition) => (
+              <div className="fact" key={`${transition.state}-${transition.at}`}>
+                <b>{transition.state}</b>
+                <span className="mono">{new Date(transition.at).toLocaleTimeString()}</span>
+              </div>
+            ))}
+          </div>
+          {activeRun.failure_code && <div className="error-panel">{activeRun.failure_code}</div>}
+          <Link className="button button-ghost button-sm" to={`/dashboard?application_id=${activeRun.application_id}&source_id=${activeRun.telemetry_source}`}>
+            Mở dashboard đã lọc <ArrowRight size={13} />
+          </Link>
+        </section>
+      )}
+
       {runError && (
         <div className="error-panel" role="alert">
           <AlertTriangle size={16} />
@@ -147,15 +179,15 @@ export const LabPage: React.FC = () => {
         </div>
       )}
 
-      <section className="data-panel" aria-label="Danh mục kịch bản AIOpsLAB">
+      <section className="data-panel" aria-label="Danh mục kịch bản mô phỏng">
         <div className="toolbar">
           <div className="filters">
-            {suites.length > 1 && (
+            {suites.length > 0 && (
               <>
-                <span className="filter-label"><Layers size={14} /> Suite</span>
+                <span className="filter-label"><Layers size={14} /> Bộ mô phỏng</span>
                 <select
                   className="select"
-                  aria-label="Chọn suite benchmark"
+                  aria-label="Chọn bộ mô phỏng"
                   value={selectedSuiteId}
                   onChange={(e) => {
                     setSelectedSuiteId(e.target.value);
@@ -196,7 +228,7 @@ export const LabPage: React.FC = () => {
         {isLoading && (
           <div className="state-panel">
             <RotateCw size={22} className="is-spinning" />
-            <strong>Đang tải catalogue AIOpsLAB…</strong>
+            <strong>Đang tải danh mục mô phỏng…</strong>
             <p>Đang nạp danh mục kịch bản và cấu hình benchmark.</p>
           </div>
         )}
@@ -232,7 +264,7 @@ export const LabPage: React.FC = () => {
                           className="badge badge-square"
                           data-tone={scenario.execution_mode === 'fixture' ? 'info' : 'warning'}
                         >
-                          {scenario.execution_mode}
+                          {scenario.execution_mode === 'fixture' ? 'Offline fixture' : 'Real telemetry'}
                         </span>
                       </div>
                       <span>
@@ -327,6 +359,9 @@ export const LabPage: React.FC = () => {
                         <span>{isSubmitting ? 'Đang kích hoạt…' : 'Kích hoạt benchmark'}</span>
                       </button>
                     </div>
+                    <div style={{ marginTop: '8px', fontSize: '11px', color: 'var(--subtle)' }}>
+                      💡 <em>Khi kích hoạt, hệ thống sẽ tự động phát luồng logs thật sự vào Loki (<code>/loki/api/v1/push</code>) để AI Agent và RCA Worker thu thập chứng cứ bằng LogQL thực tế.</em>
+                    </div>
                   </div>
                 </>
               ) : (
@@ -339,6 +374,7 @@ export const LabPage: React.FC = () => {
           </div>
         )}
       </section>
+
     </div>
   );
 };

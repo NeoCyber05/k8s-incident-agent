@@ -104,7 +104,7 @@ export const AlertListPage: React.FC = () => {
           <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
             <Link to="/lab" className="button button-primary">
               <FlaskConical size={14} />
-              <span>Mở AIOpsLAB</span>
+              <span>Mở mô phỏng</span>
             </Link>
             <button
               className="button button-icon"
@@ -152,7 +152,7 @@ export const AlertListPage: React.FC = () => {
                         <ShieldAlert size={25} />
                         <strong>Không có tín hiệu phù hợp</strong>
                         <p>
-                          Điều chỉnh bộ lọc hoặc <Link to="/lab">mở AIOpsLAB</Link> để tạo một kịch bản thử nghiệm.
+                          Điều chỉnh bộ lọc hoặc <Link to="/lab">mở mô phỏng</Link> để tạo một kịch bản thử nghiệm.
                         </p>
                       </div>
                     </td>

@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { AlertOctagon, AlertTriangle, BrainCircuit, Check, Clipboard, FileCode2, RotateCw, X } from 'lucide-react';
 import { Evidence, RcaRun } from '../../api/types';
+import { AgentReasoningView } from './AgentReasoningView';
+import { IncidentLogViewer } from './IncidentLogViewer';
 
 interface Props { rcaRun?: RcaRun; onReanalyze?: () => void; isReanalyzing?: boolean; }
 
@@ -28,7 +30,7 @@ export const RcaResult: React.FC<Props> = ({ rcaRun, onReanalyze, isReanalyzing 
       <header className="panel-header">
         <div className="panel-title">
           <BrainCircuit size={17} />
-          <div><h3 id="rca-title">Phân tích nguyên nhân gốc · v{rcaRun.analysis_version}</h3><div className="panel-subtitle">{rcaRun.model || 'LLM Agent'} · bắt đầu {new Date(rcaRun.started_at).toLocaleTimeString()}</div></div>
+          <div><h3 id="rca-title">Phân tích sự cố · v{rcaRun.analysis_version}</h3><div className="panel-subtitle">{rcaRun.model || 'LLM Agent'} · bắt đầu {new Date(rcaRun.started_at).toLocaleTimeString()}</div></div>
         </div>
         <div className="masthead-actions">
           <span className="badge badge-square" data-tone={stateTone(rcaRun.state)}>{rcaRun.state}</span>
@@ -39,15 +41,23 @@ export const RcaResult: React.FC<Props> = ({ rcaRun, onReanalyze, isReanalyzing 
       <div className="panel-body section-stack">
         {rcaRun.state === 'QUEUED' && <div className="progress-state"><RotateCw size={16} className="is-spinning" /><span>Phân tích đang chờ worker tiếp nhận.</span></div>}
         {rcaRun.state === 'COLLECTING_CONTEXT' && <div className="progress-state"><RotateCw size={16} className="is-spinning" /><span>Đang truy vấn telemetry trong cửa sổ sự cố bằng PromQL và LogQL.</span></div>}
-        {rcaRun.state === 'ANALYZING' && <div className="progress-state"><BrainCircuit size={16} /><span>Đã thu thập chứng cứ. LLM đang tổng hợp nguyên nhân gốc có cấu trúc.</span></div>}
+        {rcaRun.state === 'ANALYZING' && <div className="progress-state"><BrainCircuit size={16} /><span>Đã thu thập chứng cứ. LLM đang tổng hợp và phân tích nguyên nhân sự cố.</span></div>}
         {rcaRun.state === 'INSUFFICIENT_DATA' && <div className="progress-state" data-tone="warning"><AlertTriangle size={16} /><span><strong>Dữ liệu chưa đủ.</strong> Không có đủ telemetry dị biệt để đưa ra kết luận đáng tin cậy.</span></div>}
         {rcaRun.state === 'FAILED' && <div className="progress-state" data-tone="danger"><AlertOctagon size={16} /><span><strong>Phân tích thất bại.</strong> {rcaRun.error_code || 'Pipeline suy luận gặp lỗi không xác định.'}</span></div>}
 
         {report && <>
           <div className="summary-block">
-            <div className="summary-top"><p className="section-heading">Kết luận điều hành</p><div className="confidence"><span>Độ tin cậy</span><div className="confidence-track"><div className="confidence-fill" style={{ width: `${Math.round(report.overall_confidence * 100)}%` }} /></div><strong>{Math.round(report.overall_confidence * 100)}%</strong></div></div>
+            <div className="summary-top"><p className="section-heading">Tóm tắt sự cố</p><div className="confidence"><span>Độ tin cậy</span><div className="confidence-track"><div className="confidence-fill" style={{ width: `${Math.round(report.overall_confidence * 100)}%` }} /></div><strong>{Math.round(report.overall_confidence * 100)}%</strong></div></div>
             <p>{report.summary}</p>
           </div>
+
+          <AgentReasoningView
+            agentThoughts={report.agent_thoughts}
+            toolCalls={report.tool_calls}
+            model={rcaRun.model}
+          />
+
+          <IncidentLogViewer evidences={rcaRun.evidences} />
 
           <section>
             <h4 className="section-heading">Nguyên nhân khả dĩ · xếp theo chứng cứ</h4>

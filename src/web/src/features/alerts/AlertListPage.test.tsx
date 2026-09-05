@@ -59,14 +59,14 @@ describe('AlertListPage', () => {
     expect(screen.queryByRole('button', { name: /mở trung tâm mô phỏng/i })).not.toBeInTheDocument();
   });
 
-  it('links to AIOpsLAB without owning simulation state', async () => {
+  it('links to the simulation workspace without naming one suite as the product', async () => {
     renderComponent();
 
     await screen.findByText('HighErrorRate');
 
-    const labLink = screen.getByRole('link', { name: /mở aiopslab/i });
-    expect(labLink).toBeInTheDocument();
-    expect(labLink).toHaveAttribute('href', '/lab');
+    const simulationLink = screen.getByRole('link', { name: /mở mô phỏng/i });
+    expect(simulationLink).toBeInTheDocument();
+    expect(simulationLink).toHaveAttribute('href', '/lab');
   });
 
   it('presents backend alert states in clear Vietnamese', async () => {

@@ -1,6 +1,6 @@
 import React from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
-import { Bell, FlaskConical } from 'lucide-react';
+import { Activity, Bell, FlaskConical, PlugZap } from 'lucide-react';
 
 export const AppLayout: React.FC = () => {
   return (
@@ -11,7 +11,7 @@ export const AppLayout: React.FC = () => {
             <div className="brand-mark" aria-hidden="true"><span /><span /><span /></div>
             <div className="brand-copy">
               <h1>AIOps — Alert &amp; RCA Workspace</h1>
-              <p>VietOps signal desk · Điều phối sự cố dựa trên chứng cứ</p>
+              <p>AIOps signal desk · Điều phối sự cố dựa trên chứng cứ</p>
             </div>
           </div>
           <nav className="product-nav" aria-label="Điều hướng chính">
@@ -24,11 +24,25 @@ export const AppLayout: React.FC = () => {
               <span>Sự cố</span>
             </NavLink>
             <NavLink
+              to="/dashboard"
+              className={({ isActive }) => `nav-link ${isActive ? 'is-active' : ''}`}
+            >
+              <Activity size={14} />
+              <span>Dashboard</span>
+            </NavLink>
+            <NavLink
               to="/lab"
               className={({ isActive }) => `nav-link ${isActive ? 'is-active' : ''}`}
             >
               <FlaskConical size={14} />
               <span>AIOpsLAB</span>
+            </NavLink>
+            <NavLink
+              to="/integrations"
+              className={({ isActive }) => `nav-link ${isActive ? 'is-active' : ''}`}
+            >
+              <PlugZap size={14} />
+              <span>Integrations</span>
             </NavLink>
           </nav>
           <div className="masthead-actions">

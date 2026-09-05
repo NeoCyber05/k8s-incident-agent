@@ -1,11 +1,12 @@
 import React from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
-import { AlertTriangle, ArrowLeft, FileText, RotateCw, Server, Tag } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, RotateCw, Server } from 'lucide-react';
 import { fetchAlertDetail, reanalyzeAlert } from '../../api/client';
 import { useEventStream } from '../../api/sse';
 import { NotificationStatus } from './NotificationStatus';
 import { RcaResult } from './RcaResult';
+import { IncidentMetricsViewer } from './IncidentMetricsViewer';
 import { alertStatusLabel, severityLabel } from './presentation';
 
 export const AlertDetailPage: React.FC = () => {
@@ -42,7 +43,7 @@ export const AlertDetailPage: React.FC = () => {
         <div className="incident-meta-line">
           <span className="badge badge-dot" data-tone={tone}>{alertStatusLabel(alert.status)}</span>
           <span className="badge badge-square" data-tone={severityTone}>{severityLabel(alert.severity)}</span>
-          {isBenchmark && <span className="badge badge-square" data-tone="info">AIOpsLab</span>}
+          {isBenchmark && <span className="badge badge-square" data-tone="info">Mô phỏng · AIOpsLAB</span>}
           <span>Dịch vụ <b className="mono">{alert.service}</b></span>
           <span>Fingerprint <b className="mono">{alert.fingerprint}</b></span>
         </div>
@@ -51,9 +52,16 @@ export const AlertDetailPage: React.FC = () => {
     </section>
 
     <div className="detail-grid">
-      <RcaResult rcaRun={alert.latest_rca} onReanalyze={() => reanalyzeMutation.mutate()} isReanalyzing={reanalyzeMutation.isPending} />
+      <div className="detail-main-stack">
+        <IncidentMetricsViewer
+          service={alert.service}
+          startsAt={alert.starts_at}
+          endsAt={alert.ends_at}
+        />
+        <RcaResult rcaRun={alert.latest_rca} onReanalyze={() => reanalyzeMutation.mutate()} isReanalyzing={reanalyzeMutation.isPending} />
+      </div>
       <aside className="side-rail" aria-label="Thông tin hỗ trợ">
-        <NotificationStatus notification={alert.notification} />
+        <NotificationStatus notifications={alert.notifications} />
         <section className="panel" aria-labelledby="incident-info-title">
           <div className="panel-header"><div className="panel-title"><Server size={16} /><h3 id="incident-info-title">Hồ sơ sự cố</h3></div></div>
           <div className="panel-body section-stack">
@@ -61,10 +69,23 @@ export const AlertDetailPage: React.FC = () => {
               <div className="meta-row"><dt>Bắt đầu</dt><dd>{new Date(alert.starts_at).toLocaleString()}</dd></div>
               {alert.ends_at && <div className="meta-row"><dt>Khắc phục</dt><dd>{new Date(alert.ends_at).toLocaleString()}</dd></div>}
               <div className="meta-row"><dt>Tiếp nhận</dt><dd>{new Date(alert.received_at).toLocaleString()}</dd></div>
-              <div className="meta-row"><dt>Phiên bản</dt><dd className="mono">v{alert.version}</dd></div>
             </dl>
-            <section><h4 className="section-heading"><Tag size={11} /> Prometheus labels</h4><div className="tag-cloud">{Object.entries(alert.labels).map(([key, value]) => <span className="tag" key={key}>{key}=<b>{value}</b></span>)}</div></section>
-            {Object.keys(alert.annotations).length > 0 && <section><h4 className="section-heading"><FileText size={11} /> Annotations</h4><div className="annotation-list">{Object.entries(alert.annotations).map(([key, value]) => <div className="annotation" key={key}><b>{key}</b><span>{value}</span></div>)}</div></section>}
+            {(alert.annotations.summary || alert.annotations.runbook_hint) && (
+              <div className="annotation-list">
+                {alert.annotations.summary && (
+                  <div className="annotation">
+                    <b>Tóm tắt cảnh báo</b>
+                    <span>{alert.annotations.summary}</span>
+                  </div>
+                )}
+                {alert.annotations.runbook_hint && (
+                  <div className="annotation">
+                    <b>Runbook gợi ý</b>
+                    <span className="mono">{alert.annotations.runbook_hint}</span>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </section>
       </aside>
