@@ -1,0 +1,25 @@
+application_id: social-network
+display_name: Social Network
+runtime: aiopslab_kubernetes
+namespace: test-social-network
+telemetry_source: aiopslab-cluster
+frontend:
+  service: nginx-thrift
+  port: 8080
+services:
+  - service_id: nginx-thrift
+  - service_id: user-service
+  - service_id: compose-post-service
+  - service_id: post-storage-service
+  - service_id: user-timeline-service
+  - service_id: home-timeline-service
+  - service_id: social-graph-service
+  - service_id: url-shorten-service
+  - service_id: media-service
+  - service_id: text-service
+signals:
+  traffic: app:http_requests:rate1m
+  errors: app:http_errors:ratio1m
+  latency_p95: app:http_request_duration:p95
+  saturation: app:container_cpu:ratio
+log_type: application_json

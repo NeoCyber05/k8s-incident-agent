@@ -8,6 +8,7 @@ from aiops_its.apps.api import create_app
 from aiops_its.platform_kernel.database import Base
 from aiops_its.platform_kernel.config import settings
 from aiops_its.rca.persistence import RcaRunModel
+from aiops_its.lab.models import LabRunModel
 
 
 @pytest.fixture
@@ -36,7 +37,7 @@ def test_lab_catalog_routes_are_public_and_private_fields_stay_private(lab_clien
 
 
 @pytest.mark.asyncio
-async def test_start_lab_run_returns_public_receipt_and_persists_queued_rca(lab_client_and_factory) -> None:
+async def test_start_lab_run_returns_public_receipt_and_persists_queued_lab_run(lab_client_and_factory) -> None:
     client, factory = lab_client_and_factory
     response = client.post(
         "/api/v1/lab/runs",
@@ -51,15 +52,21 @@ async def test_start_lab_run_returns_public_receipt_and_persists_queued_rca(lab_
     body = response.json()
     assert set(body) == {"run_id", "accepted", "execution_mode", "message"}
     assert body["accepted"] == 1
-    assert body["execution_mode"] == "fixture"
+    assert body["execution_mode"] == "telemetry"
     assert "expected_root_cause" not in str(body)
 
     async with factory() as session:
-        alert = (await session.execute(select(AlertRecordModel))).scalar_one()
-        run = (await session.execute(select(RcaRunModel))).scalar_one()
-    assert alert.labels["benchmark_run_id"] == body["run_id"]
-    assert run.alert_id == alert.id
+        alerts = (await session.execute(select(AlertRecordModel))).scalars().all()
+        rca_runs = (await session.execute(select(RcaRunModel))).scalars().all()
+        run = (await session.execute(select(LabRunModel))).scalar_one()
+    assert alerts == []
+    assert rca_runs == []
+    assert run.id == body["run_id"]
     assert run.state == "QUEUED"
+
+    status_response = client.get(f"/api/v1/lab/runs/{body['run_id']}")
+    assert status_response.status_code == 200
+    assert status_response.json()["application_id"] == "hotel-reservation"
 
 
 @pytest.mark.parametrize(

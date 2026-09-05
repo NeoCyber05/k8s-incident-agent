@@ -75,7 +75,7 @@ async def get_alert_detail(
         raise NotFoundError(f"Alert {alert_id} not found")
 
     latest_run = await rca_repo.get_latest_run_for_alert(alert_id)
-    notif = await notif_repo.get_by_alert_id(alert_id)
+    notifications = await notif_repo.list_by_alert_id(alert_id)
 
     latest_rca_data = None
     if latest_run:
@@ -88,6 +88,8 @@ async def get_alert_detail(
                 "suggested_actions": latest_run.report.suggested_actions,
                 "missing_data": latest_run.report.missing_data,
                 "overall_confidence": latest_run.report.overall_confidence,
+                "agent_thoughts": getattr(latest_run.report, "agent_thoughts", []) or [],
+                "tool_calls": getattr(latest_run.report, "tool_calls", []) or [],
                 "created_at": latest_run.report.created_at.isoformat(),
             }
 
@@ -118,9 +120,8 @@ async def get_alert_detail(
             ],
         }
 
-    notif_data = None
-    if notif:
-        notif_data = {
+    notifications_data = [
+        {
             "id": notif.id,
             "channel": notif.channel.value,
             "state": notif.state.value,
@@ -130,6 +131,8 @@ async def get_alert_detail(
             "created_at": notif.created_at.isoformat(),
             "updated_at": notif.updated_at.isoformat(),
         }
+        for notif in notifications
+    ]
 
     return {
         "id": alert.id,
@@ -146,7 +149,9 @@ async def get_alert_detail(
         "received_at": alert.received_at.isoformat(),
         "version": alert.version,
         "latest_rca": latest_rca_data,
-        "notification": notif_data,
+        "notifications": notifications_data,
+        # Compatibility alias for clients that have not migrated yet.
+        "notification": notifications_data[0] if notifications_data else None,
     }
 
 
@@ -279,3 +284,107 @@ async def stream_events(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@bff_router.get("/dashboard/overview")
+async def get_dashboard_overview(
+    source_id: Optional[str] = Query(None, description="Validated telemetry source identifier"),
+    application_id: Optional[str] = Query(None, description="Validated application identifier"),
+    session: AsyncSession = Depends(get_db_session),
+):
+    """Aggregated SRE Observability overview: Golden Signals, Scrape Targets, Services Matrix."""
+    from aiops_its.bff.telemetry import get_system_telemetry_snapshot
+    telemetry = await get_system_telemetry_snapshot(
+        source_id=source_id, application_id=application_id
+    )
+
+    alert_repo = AlertRepository(session)
+    alerts, _, total_count = await alert_repo.list_alerts(limit=100)
+
+    firing_count = sum(1 for a in alerts if getattr(a, "status", "") == "FIRING")
+    critical_count = sum(1 for a in alerts if str(getattr(a, "severity", "")).lower() == "critical")
+    warning_count = sum(1 for a in alerts if str(getattr(a, "severity", "")).lower() == "warning")
+
+    return {
+        **telemetry,
+        "alerts_summary": {
+            "total": total_count,
+            "firing": firing_count,
+            "critical": critical_count,
+            "warning": warning_count,
+        },
+    }
+
+
+@bff_router.get("/telemetry/signals/{signal}/query_range")
+async def get_canonical_signal_range(
+    signal: str,
+    application_id: str = Query(...),
+    start: float = Query(...),
+    end: float = Query(...),
+    step: str = Query("15s"),
+    source_id: Optional[str] = Query(None),
+):
+    from aiops_its.bff.telemetry import query_prometheus_range
+    from aiops_its.lab.application_catalog import load_configured_application_catalog
+
+    application = load_configured_application_catalog().get(application_id)
+    signal_map = {
+        "traffic": application.signals.traffic,
+        "errors": application.signals.errors,
+        "latency_p95": application.signals.latency_p95,
+        "saturation": application.signals.saturation,
+    }
+    if signal not in signal_map:
+        raise NotFoundError(f"Canonical signal {signal} not found")
+    query = f'{signal_map[signal]}{{application="{application.application_id}"}}'
+    result = await query_prometheus_range(
+        query, start, end, step, source_id or application.telemetry_source
+    )
+    return {"status": "success", "signal": signal, "start": start, "end": end,
+            "step": step, "result": result or []}
+
+
+@bff_router.get("/telemetry/query_range")
+async def get_telemetry_query_range(
+    query: str = Query(..., description="PromQL range query expression"),
+    start: float = Query(..., description="Start timestamp epoch seconds"),
+    end: float = Query(..., description="End timestamp epoch seconds"),
+    step: str = Query("15s", description="Prometheus step duration"),
+    source_id: Optional[str] = Query(None, description="Validated telemetry source identifier"),
+):
+    """Proxy PromQL range query to Prometheus time-series database."""
+    from aiops_its.bff.telemetry import query_prometheus_range
+    series = await query_prometheus_range(
+        query=query,
+        start=start,
+        end=end,
+        step=step,
+        source_id=source_id,
+    )
+    return {
+        "status": "success",
+        "query": query,
+        "start": start,
+        "end": end,
+        "step": step,
+        "result": series or [],
+    }
+
+
+@bff_router.get("/telemetry/logs")
+async def get_telemetry_logs(
+    query: str = Query(default='{service=~".+"}', description="LogQL query"),
+    limit: int = Query(default=50, ge=1, le=200),
+    start: Optional[int] = Query(None, description="Start time nanoseconds"),
+    end: Optional[int] = Query(None, description="End time nanoseconds"),
+):
+    """Proxy LogQL query to Loki log aggregation engine."""
+    from aiops_its.bff.telemetry import query_loki_logs_range
+    logs = await query_loki_logs_range(query=query, start_ns=start, end_ns=end, limit=limit)
+    return {
+        "status": "success",
+        "query": query,
+        "count": len(logs),
+        "items": logs,
+    }

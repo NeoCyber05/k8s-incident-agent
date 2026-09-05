@@ -12,6 +12,8 @@ from aiops_its.notifications.service import NotificationService
 from aiops_its.platform_kernel.database import Base
 from aiops_its.rca.domain import RcaReport, RcaRun, RcaState
 from aiops_its.rca.repository import RcaRepository
+from aiops_its.platform_kernel.config import settings
+from aiops_its.providers.contracts import ProviderError, ProviderErrorCode
 
 
 class FakeOnCallClient:
@@ -21,6 +23,16 @@ class FakeOnCallClient:
     async def send_incident(self, alert, report) -> OnCallDeliveryReceipt:
         self.calls.append((alert, report))
         return OnCallDeliveryReceipt(event_id="oncall-event-1", status="SENT")
+
+
+class RetryableGateway:
+    async def invoke(self, capability, operation, input, context):
+        raise ProviderError(
+            provider_id="oncall",
+            code=ProviderErrorCode.UNAVAILABLE,
+            message="gateway unavailable",
+            retryable=True,
+        )
 
 
 @pytest.fixture
@@ -111,3 +123,22 @@ async def test_oncall_payload_is_structured_and_vendor_neutral(session_factory):
     assert payload["alert"]["service"] == "checkout-api"
     assert payload["rca"]["root_causes"][0]["title"] == "DB pool exhaustion"
     assert payload["links"]["details"].endswith(f"/alerts/{alert_id}")
+
+
+@pytest.mark.asyncio
+async def test_gateway_retryable_error_keeps_notification_retrying(session_factory, monkeypatch):
+    monkeypatch.setattr(settings, "PROVIDER_GATEWAY_ENABLED", True)
+    alert_id, run_id = await _seed_completed_run(session_factory)
+    service = NotificationService(
+        session_factory=session_factory,
+        provider_gateway=RetryableGateway(),
+    )
+
+    attempt = await service.dispatch_notification(
+        alert_id=alert_id,
+        run_id=run_id,
+        channel=NotificationChannel.ONCALL,
+    )
+
+    assert attempt.state == NotificationState.RETRYING
+    assert attempt.last_error == "gateway unavailable"

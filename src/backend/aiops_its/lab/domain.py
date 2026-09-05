@@ -81,6 +81,10 @@ class LabScenario(FrozenModel):
         default_factory=FixtureObservations, exclude=True
     )
     expected_root_cause: NonBlankString = Field(exclude=True, repr=False)
+    application_id: IdentifierString | None = None
+    baseline_timeout_seconds: int = Field(default=300, ge=10, le=3600)
+    alert_timeout_seconds: int = Field(default=300, ge=10, le=3600)
+    recovery_timeout_seconds: int = Field(default=300, ge=10, le=3600)
 
     @model_validator(mode="after")
     def fixture_mode_requires_observations(self) -> "LabScenario":

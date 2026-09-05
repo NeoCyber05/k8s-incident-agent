@@ -103,6 +103,8 @@ class RcaReportModel(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
     )
+    agent_thoughts: Mapped[Optional[List[str]]] = mapped_column(JSON, default=list, nullable=True)
+    tool_calls: Mapped[Optional[List[Dict[str, Any]]]] = mapped_column(JSON, default=list, nullable=True)
 
     run: Mapped[RcaRunModel] = relationship("RcaRunModel", back_populates="report")
 
@@ -117,4 +119,6 @@ class RcaReportModel(Base):
             overall_confidence=self.overall_confidence,
             schema_version=self.schema_version,
             created_at=self.created_at,
+            agent_thoughts=self.agent_thoughts or [],
+            tool_calls=self.tool_calls or [],
         )

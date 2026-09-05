@@ -26,6 +26,7 @@ class RcaAnalysisResult(BaseModel):
     suggested_actions: List[SuggestedAction] = Field(default_factory=list, description="Recommended actions (max 5)")
     missing_data: List[str] = Field(default_factory=list, description="Unavailable context or unobserved telemetry")
     overall_confidence: float = Field(..., ge=0.0, le=1.0, description="Aggregated confidence metric")
+    reasoning_steps: List[str] = Field(default_factory=list, description="Agent chain of thought reasoning steps in Vietnamese")
 
     @field_validator("root_causes")
     @classmethod
@@ -60,6 +61,8 @@ class RcaReportSchema(BaseModel):
     overall_confidence: float
     schema_version: str = "1.0"
     created_at: datetime
+    agent_thoughts: List[str] = Field(default_factory=list)
+    tool_calls: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class RcaRunDetailSchema(BaseModel):

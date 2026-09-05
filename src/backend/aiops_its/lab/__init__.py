@@ -10,6 +10,7 @@ from aiops_its.lab.evidence import (
     BenchmarkEvidenceConfigurationError,
     BenchmarkFixtureEvidenceProvider,
 )
+from aiops_its.lab.log_streamer import LogStreamReceipt, LokiLogStreamer
 from aiops_its.lab.runner import LabProviderConfigurationError, LabRunner, LabRunReceipt
 
 __all__ = [
@@ -23,4 +24,6 @@ __all__ = [
     "LabProviderConfigurationError",
     "BenchmarkEvidenceConfigurationError",
     "BenchmarkFixtureEvidenceProvider",
+    "LokiLogStreamer",
+    "LogStreamReceipt",
 ]

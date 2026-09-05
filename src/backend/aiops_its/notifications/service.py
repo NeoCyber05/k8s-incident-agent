@@ -1,4 +1,6 @@
-from typing import Optional
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Any, Optional
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from aiops_its.alerts.repository import AlertRepository
@@ -9,10 +11,11 @@ from aiops_its.notifications.telegram import (
     TelegramDeliveryReceipt,
     format_telegram_message,
 )
-from aiops_its.notifications.oncall import OnCallClient, OnCallDeliveryReceipt
+from aiops_its.notifications.oncall import OnCallClient, OnCallDeliveryReceipt, format_oncall_payload
 from aiops_its.platform_kernel.config import settings
 from aiops_its.platform_kernel.database import get_session_factory
 from aiops_its.platform_kernel.observability import get_logger
+from aiops_its.providers.contracts import InvocationContext, ProviderCapability, ProviderError
 from aiops_its.rca.domain import RcaState
 from aiops_its.rca.repository import RcaRepository
 
@@ -21,16 +24,25 @@ logger = get_logger("aiops_its.notifications.service")
 MAX_DELIVERY_ATTEMPTS = 3
 
 
+@dataclass
+class _GatewayReceipt:
+    provider_message_id: Optional[str]
+    status: str
+    error: Optional[str] = None
+
+
 class NotificationService:
     def __init__(
         self,
         session_factory: Optional[async_sessionmaker[AsyncSession]] = None,
         telegram_client: Optional[TelegramClient] = None,
         oncall_client: Optional[OnCallClient] = None,
+        provider_gateway: Optional[Any] = None,
     ):
         self.session_factory = session_factory or get_session_factory()
         self.telegram_client = telegram_client or TelegramClient()
         self.oncall_client = oncall_client or OnCallClient()
+        self.provider_gateway = provider_gateway
 
     async def dispatch_notification(
         self,
@@ -135,13 +147,54 @@ class NotificationService:
                 return attempt
 
         try:
-            if attempt.channel == NotificationChannel.TELEGRAM:
+            if self.provider_gateway is not None and getattr(settings, "PROVIDER_GATEWAY_ENABLED", False):
+                capability = (
+                    ProviderCapability.NOTIFY_TELEGRAM_SEND
+                    if attempt.channel == NotificationChannel.TELEGRAM
+                    else ProviderCapability.NOTIFY_ONCALL_SEND
+                )
+                payload = (
+                    {"chat_id": target_chat_id, "text": message_text or ""}
+                    if attempt.channel == NotificationChannel.TELEGRAM
+                    else format_oncall_payload(alert, report)
+                )
+                context = InvocationContext(
+                    invocation_id=f"notification-{attempt.id}",
+                    correlation_id=f"rca-{attempt.run_id}",
+                    deadline_at=datetime.now(timezone.utc)
+                    + timedelta(seconds=10),
+                )
+                result = await self.provider_gateway.invoke(
+                    capability,
+                    "send",
+                    payload,
+                    context,
+                )
+                value = result.value if isinstance(result.value, dict) else {}
+                receipt = _GatewayReceipt(
+                    provider_message_id=str(
+                        value.get("message_id")
+                        or value.get("event_id")
+                        or value.get("id")
+                        or "accepted"
+                    ),
+                    status=str(value.get("status", "SENT")).upper(),
+                    error=value.get("error"),
+                )
+            elif attempt.channel == NotificationChannel.TELEGRAM:
                 receipt = await self.telegram_client.send_message(
                     chat_id=target_chat_id,
                     text=message_text or "",
                 )
             else:
                 receipt = await self.oncall_client.send_incident(alert, report)
+        except ProviderError as ex:
+            logger.error(f"{attempt.channel.value} provider error: {ex}")
+            receipt = _GatewayReceipt(
+                provider_message_id=None,
+                status="RETRYING" if ex.retryable else "FAILED",
+                error=str(ex),
+            )
         except Exception as ex:
             logger.error(f"{attempt.channel.value} network error: {ex}")
             if attempt.channel == NotificationChannel.TELEGRAM:
@@ -166,7 +219,11 @@ class NotificationService:
             if attempt_to_update.state in (NotificationState.SENT, NotificationState.FAILED):
                 return attempt_to_update
 
-            receipt_id = getattr(receipt, "message_id", None) or getattr(receipt, "event_id", None)
+            receipt_id = (
+                getattr(receipt, "provider_message_id", None)
+                or getattr(receipt, "message_id", None)
+                or getattr(receipt, "event_id", None)
+            )
             if receipt.status == "SENT":
                 attempt_to_update.mark_sent(receipt_id or "accepted")
             elif receipt.status == "FAILED":

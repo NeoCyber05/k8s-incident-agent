@@ -93,7 +93,7 @@ async def test_fixture_backed_alert_reaches_llm_instead_of_insufficient_data(
     test_session_factory,
 ):
     catalog = load_configured_lab_catalog()
-    scenario = catalog.get_scenario("aiopslab", "misconfig_app_hotel_res")
+    scenario = catalog.get_scenario("aiopslab", "revoke_auth_mongodb")
     async with test_session_factory() as session:
         receipt = await LabRunner().start(session, scenario)
         alert, _, _ = await AlertRepository(session).list_alerts(limit=1)
@@ -123,7 +123,7 @@ async def test_default_evidence_collector_loads_configured_fixture_provider(
     test_session_factory,
 ):
     catalog = load_configured_lab_catalog()
-    scenario = catalog.get_scenario("aiopslab", "misconfig_app_hotel_res")
+    scenario = catalog.get_scenario("aiopslab", "revoke_auth_mongodb")
     async with test_session_factory() as session:
         await LabRunner().start(session, scenario)
         alerts, _, _ = await AlertRepository(session).list_alerts(limit=1)
@@ -133,7 +133,11 @@ async def test_default_evidence_collector_loads_configured_fixture_provider(
     provider = EvidenceAwareLlmProvider()
     result = await RcaService(
         session_factory=test_session_factory,
-        evidence_collector=EvidenceCollector(prom_client=live, loki_client=live),
+        evidence_collector=EvidenceCollector(
+            prom_client=live,
+            loki_client=live,
+            benchmark_provider=BenchmarkFixtureEvidenceProvider(catalog),
+        ),
         llm_provider=provider,
     ).analyze_run(run.id)
 

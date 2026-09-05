@@ -11,6 +11,8 @@ from aiops_its.platform_kernel.database import Base
 import aiops_its.alerts.persistence  # noqa: F401
 import aiops_its.rca.persistence  # noqa: F401
 import aiops_its.notifications.persistence  # noqa: F401
+import aiops_its.lab.models  # noqa: F401
+import aiops_its.integrations.models  # noqa: F401
 
 config = context.config
 if config.config_file_name is not None:

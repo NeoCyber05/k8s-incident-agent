@@ -30,6 +30,16 @@ class NotificationRepository:
         model = result.scalar_one_or_none()
         return model.to_domain() if model else None
 
+    async def list_by_alert_id(self, alert_id: str) -> list[NotificationAttempt]:
+        """Return every channel receipt for an alert, newest first."""
+        stmt = (
+            select(NotificationAttemptModel)
+            .where(NotificationAttemptModel.alert_id == alert_id)
+            .order_by(NotificationAttemptModel.created_at.desc(), NotificationAttemptModel.id.desc())
+        )
+        result = await self.session.execute(stmt)
+        return [model.to_domain() for model in result.scalars().all()]
+
     async def claim_next_pending(self) -> Optional[NotificationAttempt]:
         """Claim and commit the oldest pending or retrying notification."""
         stmt = (

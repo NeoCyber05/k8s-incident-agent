@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from aiops_its.alerts.persistence import AlertRecordModel
 from aiops_its.lab.domain import LabScenario
 from aiops_its.lab.runner import LabProviderConfigurationError, LabRunner
+from aiops_its.lab.models import LabRunModel
 from aiops_its.platform_kernel.database import Base
 from aiops_its.rca.persistence import RcaRunModel
 
@@ -40,12 +41,14 @@ def _scenario(execution_mode: str = "fixture") -> LabScenario:
                 },
             }
         )
+    else:
+        data["application_id"] = "hotel-reservation"
     return LabScenario.model_validate(data)
 
 
-@pytest.mark.parametrize("execution_mode", ["fixture", "telemetry"])
 @pytest.mark.asyncio
-async def test_runner_persists_benchmark_alert_and_queues_normal_rca(execution_mode: str) -> None:
+async def test_fixture_runner_persists_benchmark_alert_and_queues_normal_rca() -> None:
+    execution_mode = "fixture"
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
@@ -81,6 +84,27 @@ async def test_runner_persists_benchmark_alert_and_queues_normal_rca(execution_m
     assert "private database password" not in str(alert.annotations)
     assert run.alert_id == alert.id
     assert run.state == "QUEUED"
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_telemetry_runner_queues_durable_run_without_manufacturing_alert() -> None:
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async with factory() as session:
+        receipt = await LabRunner().start(session, _scenario("telemetry"), environment="staging")
+        alerts = (await session.execute(select(AlertRecordModel))).scalars().all()
+        rca_runs = (await session.execute(select(RcaRunModel))).scalars().all()
+        lab_run = (await session.execute(select(LabRunModel))).scalar_one()
+
+    assert receipt.execution_mode == "telemetry"
+    assert alerts == []
+    assert rca_runs == []
+    assert lab_run.id == receipt.run_id
+    assert lab_run.state == "QUEUED"
     await engine.dispose()
 
 

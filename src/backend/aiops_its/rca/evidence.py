@@ -341,15 +341,27 @@ class PrometheusEvidenceClient:
         self,
         base_url: Optional[str] = None,
         registry: Optional[MetricQueryRegistry] = None,
+        source_catalog: Optional[Any] = None,
     ):
         self.base_url = (base_url or settings.PROMETHEUS_URL).rstrip("/")
         self.registry = registry or load_configured_metric_queries()
+        self.source_catalog = source_catalog
+
+    def _resolve_base_url(self, params: Dict[str, str]) -> str:
+        source_id = params.get("telemetry_source")
+        if not source_id:
+            return self.base_url
+        if self.source_catalog is None:
+            from aiops_its.lab.application_catalog import load_configured_application_catalog
+
+            self.source_catalog = load_configured_application_catalog().telemetry_sources
+        return str(self.source_catalog.get(source_id).url).rstrip("/")
 
     async def query(self, template_id: str, params: Dict[str, str], start: datetime, end: datetime) -> List[EvidenceItem]:
         service = sanitize_identifier(str(params.get("service") or "unknown-service"))
         query_expr, resolved_template_id, fallback = self.registry.render(template_id, params)
 
-        url = f"{self.base_url}/api/v1/query_range"
+        url = f"{self._resolve_base_url(params)}/api/v1/query_range"
         request_params = {
             "query": query_expr,
             "start": str(int(start.timestamp())),
@@ -391,6 +403,7 @@ class PrometheusEvidenceClient:
                     "metric_query_id": resolved_template_id,
                     "fallback": fallback,
                     "query": query_expr,
+                    "telemetry_source": params.get("telemetry_source", "vietops-local"),
                 },
                 time_range={"start": start.isoformat(), "end": end.isoformat()},
                 checksum=checksum,
@@ -528,6 +541,7 @@ class EvidenceCollector:
         signal_registry: Optional[SignalFamilyRegistry] = None,
         metric_registry: Optional[MetricQueryRegistry] = None,
         pattern_analyzer: Optional[LogPatternAnalyzer] = None,
+        evidence_gateway: Optional[Any] = None,
     ):
         self.prom_client = prom_client or PrometheusEvidenceClient()
         self.registry = registry or load_configured_log_profiles()
@@ -537,11 +551,10 @@ class EvidenceCollector:
         self.metric_registry = metric_registry or load_configured_metric_queries()
         self.pattern_analyzer = pattern_analyzer or LogPatternAnalyzer()
         self.loki_client = loki_client or LokiEvidenceClient(registry=self.registry)
-        if benchmark_provider is None:
-            from aiops_its.lab.evidence import BenchmarkFixtureEvidenceProvider
-
-            benchmark_provider = BenchmarkFixtureEvidenceProvider()
+        # Benchmark evidence belongs to an explicit Lab composition.  The
+        # production collector must never import the Lab provider implicitly.
         self.benchmark_provider = benchmark_provider
+        self.evidence_gateway = evidence_gateway
         if isinstance(self.prom_client, PrometheusEvidenceClient):
             self.prom_client.registry = self.metric_registry
         if isinstance(self.loki_client, LokiEvidenceClient):
@@ -626,14 +639,36 @@ class EvidenceCollector:
         }
 
         bundle = EvidenceBundle(alert_id=alert.id, window=window)
-        try:
-            bundle.items.extend(
-                await self.benchmark_provider.collect(alert, start_time, end_time)
-            )
-        except Exception as ex:
-            logger.warning(f"Benchmark fixture collection failed: {ex}")
-            bundle.unavailable_sources.append("BENCHMARK_FIXTURE")
+        if self.benchmark_provider is not None:
+            try:
+                bundle.items.extend(
+                    await self.benchmark_provider.collect(alert, start_time, end_time)
+                )
+            except Exception as ex:
+                logger.warning(f"Benchmark fixture collection failed: {ex}")
+                bundle.unavailable_sources.append("BENCHMARK_FIXTURE")
+
+        # Once enabled, all live evidence is routed through the typed gateway.
+        # Lab compositions can still pass an explicit benchmark provider above;
+        # no production path imports or constructs one implicitly.
+        if self.evidence_gateway is not None and getattr(settings, "PROVIDER_GATEWAY_ENABLED", False):
+            try:
+                from aiops_its.agent.incident.input_policy import InvestigationInputPolicy
+
+                gateway_bundle = await self.evidence_gateway.collect(
+                    InvestigationInputPolicy().compile(alert),
+                    {"window": window, "alert_id": alert.id},
+                )
+                if gateway_bundle is not None:
+                    return gateway_bundle
+            except Exception as ex:
+                logger.warning(f"Provider evidence gateway failed: {ex}")
+                for source in ("PROMETHEUS", "LOKI"):
+                    if source not in bundle.unavailable_sources:
+                        bundle.unavailable_sources.append(source)
+                return bundle
         params = {"service": alert.service, "environment": alert.environment}
+        params["telemetry_source"] = alert.labels.get("telemetry_source", "vietops-local")
         signal_family = alert.labels.get("signal_family")
         signal_plan = self.signal_registry.plan_for(signal_family, alert.alert_name)
         params["signal_family"] = signal_plan.family
@@ -710,6 +745,18 @@ class EvidenceCollector:
                 logger.warning(f"Loki query failed for {t_id}: {ex}")
                 if "LOKI" not in bundle.unavailable_sources:
                     bundle.unavailable_sources.append("LOKI")
+
+        # If live Loki logs were collected, prefer real log streams over static benchmark fixtures
+        live_log_items = [
+            it for it in bundle.items
+            if str(getattr(it, "type", "")).upper() == "LOG"
+            and not str(getattr(it, "id", "")).startswith("ev-benchmark-log")
+        ]
+        if live_log_items:
+            bundle.items = [
+                it for it in bundle.items
+                if not str(getattr(it, "id", "")).startswith("ev-benchmark-log")
+            ]
 
         window_minutes = max((end_time - start_time).total_seconds() / 60.0, 1.0)
         for item in bundle.items:

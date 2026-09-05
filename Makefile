@@ -29,10 +29,10 @@ test-web:
 test: test-unit test-integration test-e2e test-web
 
 up:
-	docker compose -f infra/local/compose.yaml up -d --build
+	docker compose -f infra/local/compose.yaml up -d --build --remove-orphans
 
 down:
-	docker compose -f infra/local/compose.yaml down
+	docker compose -f infra/local/compose.yaml down --remove-orphans
 
 logs:
 	docker compose -f infra/local/compose.yaml logs -f

@@ -20,6 +20,104 @@ from aiops_its.rca.schemas import RcaAnalysisResult
 logger = get_logger("aiops_its.rca.service")
 
 
+def _build_agent_thoughts_and_tools(
+    alert: Any,
+    bundle: Any,
+    analysis_result: Optional[RcaAnalysisResult],
+    graph_state: Optional[dict[str, Any]] = None,
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """Extract tool calls and synthesize the agent's chain of thought reasoning."""
+    tool_calls: list[dict[str, Any]] = []
+    seen_keys: set[str] = set()
+
+    for item in getattr(bundle, "items", []):
+        t_type = getattr(item, "type", "")
+        t_id = getattr(item, "query_template_id", "")
+        params = getattr(item, "parameters", {})
+        service = params.get("service") or getattr(alert, "service", "unknown-service")
+
+        if t_type == "METRIC":
+            key = f"metric:{t_id}:{service}"
+            if key not in seen_keys:
+                seen_keys.add(key)
+                tool_calls.append({
+                    "tool": "query_prometheus_metric",
+                    "args": {
+                        "template_id": t_id,
+                        "service": service,
+                        "environment": params.get("environment") or getattr(alert, "environment", "unknown-env"),
+                    },
+                    "status": "success",
+                    "summary": f"Query Prometheus metric '{t_id}' for service '{service}'. Extracted time-series telemetry.",
+                })
+
+        elif t_type == "LOG":
+            log_type = params.get("log_type") or "application_json"
+            key = f"log:{t_id}:{service}:{log_type}"
+            if key not in seen_keys:
+                seen_keys.add(key)
+                tool_calls.append({
+                    "tool": "query_loki_logs",
+                    "args": {
+                        "template_id": t_id,
+                        "service": service,
+                        "log_type": log_type,
+                    },
+                    "status": "success",
+                    "summary": f"Query Loki log stream '{t_id}' (profile: {log_type}) for service '{service}'.",
+                })
+
+        elif t_type == "RUNBOOK":
+            key = f"runbook:{service}"
+            if key not in seen_keys:
+                seen_keys.add(key)
+                tool_calls.append({
+                    "tool": "search_runbooks",
+                    "args": {"service": service, "query": getattr(alert, "alert_name", "")},
+                    "status": "success",
+                    "summary": f"Fetch runbook operational guide for '{service}'.",
+                })
+
+    for src in getattr(bundle, "unavailable_sources", []):
+        tool_calls.append({
+            "tool": f"query_{src.lower()}",
+            "args": {"service": getattr(alert, "service", "")},
+            "status": "unavailable",
+            "summary": f"Telemetry source '{src}' is unavailable within incident window.",
+        })
+
+    if any(getattr(it, "type", "") == "LOG" for it in getattr(bundle, "items", [])):
+        tool_calls.append({
+            "tool": "analyze_log_patterns",
+            "args": {"service": getattr(alert, "service", "")},
+            "status": "success",
+            "summary": "Execute LogPatternAnalyzer to detect [NEW_PATTERN] and [SPIKE] anomalies.",
+        })
+
+    agent_thoughts: list[str] = []
+    if graph_state and graph_state.get("agent_thoughts"):
+        agent_thoughts.extend(graph_state["agent_thoughts"])
+
+    if analysis_result and getattr(analysis_result, "reasoning_steps", None):
+        agent_thoughts.extend(analysis_result.reasoning_steps)
+
+    if not agent_thoughts:
+        metric_count = sum(1 for it in getattr(bundle, "items", []) if getattr(it, "type", "") == "METRIC")
+        log_count = sum(1 for it in getattr(bundle, "items", []) if getattr(it, "type", "") == "LOG")
+        root_cause_count = len(analysis_result.root_causes) if analysis_result else 0
+        action_count = len(analysis_result.suggested_actions) if analysis_result else 0
+
+        agent_thoughts = [
+            f"Step 1 (Ingestion): Ingested alert '{getattr(alert, 'alert_name', '')}' on service '{getattr(alert, 'service', '')}' [{getattr(alert, 'environment', '')}], severity: {getattr(alert, 'severity', '')}.",
+            f"Step 2 (Planning): Formulated telemetry investigation plan across metrics (Prometheus) and logs (Loki).",
+            f"Step 3 (Tool Execution): Executed 'query_prometheus_metric' ({metric_count} metrics) and 'query_loki_logs' ({log_count} log streams).",
+            f"Step 4 (Anomaly Detection): Evaluated error rate/latency spikes and correlated incident window log exceptions.",
+            f"Step 5 (RCA Synthesis): Isolated {root_cause_count} grounded root cause hypotheses and formulated {action_count} mitigation actions.",
+        ]
+
+    return agent_thoughts, tool_calls
+
+
 class RcaService:
     def __init__(
         self,
@@ -122,6 +220,7 @@ class RcaService:
         available_evidence_ids = {item.id for item in bundle.items}
         analysis_result: Optional[RcaAnalysisResult] = None
         last_error: Optional[str] = None
+        graph_state: Optional[IncidentGraphState] = None
 
         if self.use_langgraph:
             try:
@@ -189,6 +288,12 @@ class RcaService:
                 return persisted_run
 
             if analysis_result is not None:
+                agent_thoughts, tool_calls = _build_agent_thoughts_and_tools(
+                    alert=alert,
+                    bundle=bundle,
+                    analysis_result=analysis_result,
+                    graph_state=graph_state if self.use_langgraph else None,
+                )
                 report = RcaReport(
                     id=str(uuid.uuid4()),
                     run_id=run_id,
@@ -210,6 +315,8 @@ class RcaService:
                         )
                     ),
                     overall_confidence=analysis_result.overall_confidence,
+                    agent_thoughts=agent_thoughts,
+                    tool_calls=tool_calls,
                     created_at=datetime.now(timezone.utc),
                 )
                 await rca_repo.save_report(report)

@@ -92,6 +92,8 @@ async def test_alert_query_and_detail(app_client_and_session):
     assert detail_data["notification"] is not None
     assert detail_data["notification"]["channel"] == "TELEGRAM"
     assert detail_data["notification"]["state"] == "SENT"
+    assert detail_data["notifications"]
+    assert detail_data["notifications"][0]["channel"] == "TELEGRAM"
 
     # 3. Test RCA run detail
     rca_resp = client.get(f"/api/v1/rca-runs/{run_id}")

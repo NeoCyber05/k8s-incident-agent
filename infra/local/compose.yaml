@@ -1,5 +1,6 @@
 services:
   sample-service:
+    profiles: ["demo"]
     build:
       context: ../..
       dockerfile: infra/local/Dockerfile.sample-service
@@ -28,13 +29,12 @@ services:
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./prometheus/rules.yml:/etc/prometheus/rules.yml:ro
+      - ../../config/prometheus/recording_rules:/etc/prometheus/recording_rules:ro
+      - ../../config/prometheus/alert_rules:/etc/prometheus/alert_rules:ro
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
       - "--storage.tsdb.path=/prometheus"
       - "--web.enable-lifecycle"
-    depends_on:
-      sample-service:
-        condition: service_healthy
 
   alertmanager:
     image: prom/alertmanager:v0.27.0
@@ -113,6 +113,9 @@ services:
       - LLM_MODEL=${LLM_MODEL:-gemini/gemini-2.0-flash}
       - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-fake-bot-token}
       - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-fake-chat-id}
+      - INTEGRATION_MARKETPLACE_ENABLED=${INTEGRATION_MARKETPLACE_ENABLED:-false}
+      - PROVIDER_GATEWAY_ENABLED=${PROVIDER_GATEWAY_ENABLED:-false}
+      - PROVIDER_RUNNER_TOKEN=${PROVIDER_RUNNER_TOKEN:-local-provider-runner-token}
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health/live')\""]
       interval: 5s
@@ -123,6 +126,44 @@ services:
       - ../../config:/app/config
     depends_on:
       postgres:
+        condition: service_healthy
+
+  aiops-its-provider-runner:
+    build:
+      context: ../..
+      dockerfile: infra/local/Dockerfile.backend
+    container_name: aiops-its-provider-runner
+    command: uvicorn aiops_its.apps.provider_runner:app --host 0.0.0.0 --port 8010
+    environment:
+      - PROVIDER_RUNNER_TOKEN=${PROVIDER_RUNNER_TOKEN:-local-provider-runner-token}
+      - PROVIDER_PROTOCOL_VERSION=${PROVIDER_PROTOCOL_VERSION:-v1}
+    volumes:
+      - provider_plugins:/var/lib/aiops-its/providers
+      - ../../src/backend:/app/src/backend
+    expose:
+      - "8010"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,os; r=urllib.request.Request('http://localhost:8010/internal/v1/health',headers={'X-Provider-Runner-Token':os.environ['PROVIDER_RUNNER_TOKEN']}); urllib.request.urlopen(r)\""]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  aiops-its-integration-worker:
+    build:
+      context: ../..
+      dockerfile: infra/local/Dockerfile.backend
+    container_name: aiops-its-integration-worker
+    command: python -m aiops_its.apps.integration_worker
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
+      - PROVIDER_GATEWAY_ENABLED=${PROVIDER_GATEWAY_ENABLED:-false}
+      - PROVIDER_RUNNER_TOKEN=${PROVIDER_RUNNER_TOKEN:-local-provider-runner-token}
+    volumes:
+      - ../../src/backend:/app/src/backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+      aiops-its-provider-runner:
         condition: service_healthy
 
   aiops-its-rca-worker:
@@ -141,9 +182,31 @@ services:
       - SERVICE_CATALOG_PATH=/app/config/service_catalog.yaml
       - SIGNAL_FAMILIES_PATH=/app/config/signal_families.yaml
       - RCA_USE_LANGGRAPH=${RCA_USE_LANGGRAPH:-false}
+      - INTEGRATION_MARKETPLACE_ENABLED=${INTEGRATION_MARKETPLACE_ENABLED:-false}
+      - PROVIDER_GATEWAY_ENABLED=${PROVIDER_GATEWAY_ENABLED:-false}
+      - PROVIDER_RUNNER_TOKEN=${PROVIDER_RUNNER_TOKEN:-local-provider-runner-token}
       - ONCALL_ENABLED=${ONCALL_ENABLED:-false}
       - LLM_API_KEY=${LLM_API_KEY:-fake-key}
       - LLM_MODEL=${LLM_MODEL:-gemini/gemini-2.0-flash}
+    volumes:
+      - ../../src/backend:/app/src/backend
+      - ../../config:/app/config
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  aiops-its-lab-worker:
+    build:
+      context: ../..
+      dockerfile: infra/local/Dockerfile.backend
+    container_name: aiops-its-lab-worker
+    command: python -m aiops_its.lab.worker
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
+      - AIOPSLAB_RUNTIME_URL=${AIOPSLAB_RUNTIME_URL:-http://host.docker.internal:1818}
+      - LAB_SUITES_PATH=/app/config/lab/suites
+      - LAB_APPLICATIONS_PATH=/app/config/lab/applications
+      - TELEMETRY_SOURCES_PATH=/app/config/lab/telemetry_sources.yaml
     volumes:
       - ../../src/backend:/app/src/backend
       - ../../config:/app/config
@@ -186,3 +249,4 @@ services:
 
 volumes:
   postgres_data:
+  provider_plugins:

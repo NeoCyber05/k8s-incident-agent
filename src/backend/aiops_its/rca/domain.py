@@ -40,6 +40,8 @@ class RcaReport:
     overall_confidence: float
     schema_version: str = "1.0"
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    agent_thoughts: List[str] = field(default_factory=list)
+    tool_calls: List[Dict[str, Any]] = field(default_factory=list)
 
 
 class RcaRun:

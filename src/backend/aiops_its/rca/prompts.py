@@ -35,11 +35,16 @@ ALERT METADATA:
 Generate a JSON object matching this schema:
 {{
   "summary": "Tóm tắt sự cố bằng tiếng Việt",
+  "reasoning_steps": [
+    "Bước 1: Tiếp nhận và phân tích triệu chứng cảnh báo bằng tiếng Việt",
+    "Bước 2: Đối chiếu telemetry và logs thu thập được bằng tiếng Việt",
+    "Bước 3: Khoanh vùng các giả thuyết và nguyên nhân sự cố bằng tiếng Việt"
+  ],
   "root_causes": [
     {{
       "rank": 1,
       "title": "Tiêu đề ngắn gọn về nguyên nhân bằng tiếng Việt",
-      "explanation": "Giải thích chi tiết nguyên nhân gốc rễ dựa trên bằng chứng bằng tiếng Việt",
+      "explanation": "Giải thích chi tiết nguyên nhân sự cố dựa trên bằng chứng bằng tiếng Việt",
       "confidence": 0.85,
       "evidence_ids": ["ev-metric-...", "ev-log-..."]
     }}

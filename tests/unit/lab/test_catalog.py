@@ -283,6 +283,10 @@ def test_public_serialization_excludes_private_ground_truth(tmp_path: Path) -> N
         "execution_mode": "fixture",
         "signal_family": "metrics_and_logs",
         "log_type": "application_json",
+        "application_id": None,
+        "baseline_timeout_seconds": 300,
+        "alert_timeout_seconds": 300,
+        "recovery_timeout_seconds": 300,
     }
     assert jsonable_encoder(scenario) == public
     public["public_metadata"]["service"] = "detached"

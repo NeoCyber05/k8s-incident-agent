@@ -133,3 +133,20 @@ Hoặc:
 ```bash
 docker compose -f infra/local/compose.yaml down
 ```
+
+---
+
+## AIOpsLab real telemetry runtime
+
+Hotel Reservation and Social Network run through the isolated AIOpsLab runtime API and the durable `aiops-its-lab-worker`. Start `AIOpsLab/service.py` on a machine with a working kubeconfig and expose port `1818`; containers use `http://host.docker.internal:1818` by default.
+
+- Hotel Reservation maps to `misconfig_app_hotel_res-detection-1` in namespace `test-hotel-reservation`.
+- Social Network maps to `k8s_target_port-misconfig-detection-1` in namespace `test-social-network`.
+- Real telemetry runs wait for Prometheus/Alertmanager ingestion and never manufacture an alert or RCA evidence.
+- Scenarios labeled `Offline fixture` are test-only.
+
+The sample service is optional. Start it only for the legacy local demo:
+
+```bash
+docker compose -f infra/local/compose.yaml --profile demo up -d --build
+```

@@ -1,0 +1,130 @@
+groups:
+  - name: aiopslab-canonical-hotel-reservation
+    interval: 15s
+    rules:
+      - record: app:http_requests:rate1m
+        expr: |
+          label_replace(
+            sum by (destination_workload) (
+              rate(istio_requests_total{destination_workload_namespace="test-hotel-reservation"}[1m])
+            ),
+            "service", "$1", "destination_workload", "(.+)"
+          )
+        labels:
+          application: hotel-reservation
+          namespace: test-hotel-reservation
+          environment: benchmark
+          telemetry_source: aiopslab-cluster
+      - record: app:http_errors:ratio1m
+        expr: |
+          label_replace(
+            sum by (destination_workload) (
+              rate(istio_requests_total{destination_workload_namespace="test-hotel-reservation",response_code=~"5.."}[1m])
+            )
+            /
+            clamp_min(
+              sum by (destination_workload) (
+                rate(istio_requests_total{destination_workload_namespace="test-hotel-reservation"}[1m])
+              ), 0.000001
+            ),
+            "service", "$1", "destination_workload", "(.+)"
+          )
+        labels:
+          application: hotel-reservation
+          namespace: test-hotel-reservation
+          environment: benchmark
+          telemetry_source: aiopslab-cluster
+      - record: app:http_request_duration:p95
+        expr: |
+          label_replace(
+            histogram_quantile(
+              0.95,
+              sum by (le, destination_workload) (
+                rate(istio_request_duration_milliseconds_bucket{destination_workload_namespace="test-hotel-reservation"}[5m])
+              )
+            ) / 1000,
+            "service", "$1", "destination_workload", "(.+)"
+          )
+        labels:
+          application: hotel-reservation
+          namespace: test-hotel-reservation
+          environment: benchmark
+          telemetry_source: aiopslab-cluster
+      - record: app:container_cpu:ratio
+        expr: |
+          label_replace(
+            sum by (pod) (
+              rate(container_cpu_usage_seconds_total{namespace="test-hotel-reservation",container!="",image!=""}[1m])
+            ),
+            "service", "$1", "pod", "^(.+?)(?:-[a-f0-9]{8,10})?-[a-z0-9]{5}$"
+          )
+        labels:
+          application: hotel-reservation
+          namespace: test-hotel-reservation
+          environment: benchmark
+          telemetry_source: aiopslab-cluster
+
+  - name: aiopslab-canonical-social-network
+    interval: 15s
+    rules:
+      - record: app:http_requests:rate1m
+        expr: |
+          label_replace(
+            sum by (destination_workload) (
+              rate(istio_requests_total{destination_workload_namespace="test-social-network"}[1m])
+            ),
+            "service", "$1", "destination_workload", "(.+)"
+          )
+        labels:
+          application: social-network
+          namespace: test-social-network
+          environment: benchmark
+          telemetry_source: aiopslab-cluster
+      - record: app:http_errors:ratio1m
+        expr: |
+          label_replace(
+            sum by (destination_workload) (
+              rate(istio_requests_total{destination_workload_namespace="test-social-network",response_code=~"5.."}[1m])
+            )
+            /
+            clamp_min(
+              sum by (destination_workload) (
+                rate(istio_requests_total{destination_workload_namespace="test-social-network"}[1m])
+              ), 0.000001
+            ),
+            "service", "$1", "destination_workload", "(.+)"
+          )
+        labels:
+          application: social-network
+          namespace: test-social-network
+          environment: benchmark
+          telemetry_source: aiopslab-cluster
+      - record: app:http_request_duration:p95
+        expr: |
+          label_replace(
+            histogram_quantile(
+              0.95,
+              sum by (le, destination_workload) (
+                rate(istio_request_duration_milliseconds_bucket{destination_workload_namespace="test-social-network"}[5m])
+              )
+            ) / 1000,
+            "service", "$1", "destination_workload", "(.+)"
+          )
+        labels:
+          application: social-network
+          namespace: test-social-network
+          environment: benchmark
+          telemetry_source: aiopslab-cluster
+      - record: app:container_cpu:ratio
+        expr: |
+          label_replace(
+            sum by (pod) (
+              rate(container_cpu_usage_seconds_total{namespace="test-social-network",container!="",image!=""}[1m])
+            ),
+            "service", "$1", "pod", "^(.+?)(?:-[a-f0-9]{8,10})?-[a-z0-9]{5}$"
+          )
+        labels:
+          application: social-network
+          namespace: test-social-network
+          environment: benchmark
+          telemetry_source: aiopslab-cluster

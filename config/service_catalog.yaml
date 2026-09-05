@@ -35,6 +35,23 @@ applications:
         metrics:
           request_error_rate: [http_requests_5xx_rate]
           request_latency: [http_request_p95_latency]
+      aiops-its-api:
+        aliases: [aiops-its-api, backend, api]
+        kind: http
+        workloads:
+          - match: {container: aiops-its-api}
+            telemetry:
+              logs:
+                - profile: application_json
+                  templates: [error_logs, timeout_logs]
+                  priority: 10
+        log_profiles:
+          - profile: application_json
+            templates: [error_logs, timeout_logs]
+            priority: 0
+        metrics:
+          request_error_rate: [http_requests_5xx_rate]
+          request_latency: [http_request_p95_latency]
       api-gateway:
         aliases: [gateway, edge-gateway]
         kind: reverse_proxy

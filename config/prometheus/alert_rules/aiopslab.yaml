@@ -1,0 +1,46 @@
+groups:
+  - name: aiopslab-application-alerts
+    interval: 15s
+    rules:
+      - alert: AIOpsLabHighErrorRatio
+        expr: app:http_errors:ratio1m > 0.20
+        for: 30s
+        labels:
+          application: "{{ $labels.application }}"
+          service: "{{ $labels.service }}"
+          namespace: "{{ $labels.namespace }}"
+          environment: "{{ $labels.environment }}"
+          severity: critical
+          log_type: application_json
+          telemetry_source: aiopslab-cluster
+        annotations:
+          summary: "High error ratio detected for {{ $labels.application }}/{{ $labels.service }}"
+          runbook_hint: inspect_application_error_signals
+      - alert: AIOpsLabHighLatency
+        expr: app:http_request_duration:p95 > 1
+        for: 30s
+        labels:
+          application: "{{ $labels.application }}"
+          service: "{{ $labels.service }}"
+          namespace: "{{ $labels.namespace }}"
+          environment: "{{ $labels.environment }}"
+          severity: warning
+          log_type: application_json
+          telemetry_source: aiopslab-cluster
+        annotations:
+          summary: "High p95 latency detected for {{ $labels.application }}/{{ $labels.service }}"
+          runbook_hint: inspect_application_latency_signals
+      - alert: AIOpsLabHighCpuSaturation
+        expr: app:container_cpu:ratio > 0.90
+        for: 30s
+        labels:
+          application: "{{ $labels.application }}"
+          service: "{{ $labels.service }}"
+          namespace: "{{ $labels.namespace }}"
+          environment: "{{ $labels.environment }}"
+          severity: warning
+          log_type: application_json
+          telemetry_source: aiopslab-cluster
+        annotations:
+          summary: "CPU saturation detected for {{ $labels.application }}/{{ $labels.service }}"
+          runbook_hint: inspect_application_saturation_signals

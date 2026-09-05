@@ -270,5 +270,7 @@ class RcaRepository:
             overall_confidence=report.overall_confidence,
             schema_version=report.schema_version,
             created_at=report.created_at,
+            agent_thoughts=getattr(report, "agent_thoughts", []),
+            tool_calls=getattr(report, "tool_calls", []),
         )
         self.session.add(model)

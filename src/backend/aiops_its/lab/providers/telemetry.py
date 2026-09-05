@@ -1,7 +1,10 @@
-"""Telemetry-mode lab alert adapter."""
-
-from aiops_its.lab.providers.fixture import FixtureLabProvider
+"""Guardrail preventing telemetry runs from manufacturing Alertmanager payloads."""
 
 
-class TelemetryLabProvider(FixtureLabProvider):
+class TelemetryLabProvider:
     execution_mode = "telemetry"
+
+    def build_alertmanager_payload(self, *args, **kwargs):
+        raise RuntimeError(
+            "telemetry mode must wait for Prometheus and Alertmanager; direct alert creation is forbidden"
+        )

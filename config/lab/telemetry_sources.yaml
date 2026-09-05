@@ -1,0 +1,7 @@
+sources:
+  - source_id: vietops-local
+    type: prometheus
+    url: http://prometheus:9090
+  - source_id: aiopslab-cluster
+    type: prometheus
+    url: http://prometheus-server.observe.svc.cluster.local
