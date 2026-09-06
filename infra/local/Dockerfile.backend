@@ -5,7 +5,7 @@ WORKDIR /app
 RUN pip install --no-cache-dir \
     fastapi uvicorn pydantic pydantic-settings \
     sqlalchemy alembic asyncpg psycopg2-binary \
-    prometheus-client httpx litellm langgraph pyyaml
+    prometheus-client httpx litellm langgraph cryptography pyyaml
 
 COPY src/backend /app/src/backend
 COPY config /app/config

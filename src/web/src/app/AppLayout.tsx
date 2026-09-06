@@ -1,56 +1,39 @@
-import React from 'react';
-import { NavLink, Outlet } from 'react-router-dom';
-import { Activity, Bell, FlaskConical, PlugZap } from 'lucide-react';
+import React, { useState } from 'react';
+import { Outlet } from 'react-router-dom';
+import { AppSidebar } from './AppSidebar';
+import { MobileNavDrawer, MobileNavigationButton } from './MobileNavDrawer';
+import { useSidebarState } from './useSidebarState';
+import './shell.css';
+
+function useMediaQuery(query: string) {
+  const getMatches = () => window.matchMedia?.(query).matches ?? false;
+  const [matches, setMatches] = useState(getMatches);
+
+  React.useEffect(() => {
+    const mediaQuery = window.matchMedia?.(query);
+    if (!mediaQuery) return undefined;
+    const updateMatch = () => setMatches(mediaQuery.matches);
+    updateMatch();
+    mediaQuery.addEventListener('change', updateMatch);
+    return () => mediaQuery.removeEventListener('change', updateMatch);
+  }, [query]);
+
+  return matches;
+}
 
 export const AppLayout: React.FC = () => {
+  const { isCollapsed, toggleCollapsed } = useSidebarState();
+  const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
+  const isTabletRail = useMediaQuery('(max-width: 1120px)');
+
   return (
-    <div className="app-shell">
-      <main className="workspace">
-        <header className="masthead">
-          <div className="brand-lockup">
-            <div className="brand-mark" aria-hidden="true"><span /><span /><span /></div>
-            <div className="brand-copy">
-              <h1>AIOps — Alert &amp; RCA Workspace</h1>
-              <p>AIOps signal desk · Điều phối sự cố dựa trên chứng cứ</p>
-            </div>
-          </div>
-          <nav className="product-nav" aria-label="Điều hướng chính">
-            <NavLink
-              to="/"
-              end
-              className={({ isActive }) => `nav-link ${isActive ? 'is-active' : ''}`}
-            >
-              <Bell size={14} />
-              <span>Sự cố</span>
-            </NavLink>
-            <NavLink
-              to="/dashboard"
-              className={({ isActive }) => `nav-link ${isActive ? 'is-active' : ''}`}
-            >
-              <Activity size={14} />
-              <span>Dashboard</span>
-            </NavLink>
-            <NavLink
-              to="/lab"
-              className={({ isActive }) => `nav-link ${isActive ? 'is-active' : ''}`}
-            >
-              <FlaskConical size={14} />
-              <span>AIOpsLAB</span>
-            </NavLink>
-            <NavLink
-              to="/integrations"
-              className={({ isActive }) => `nav-link ${isActive ? 'is-active' : ''}`}
-            >
-              <PlugZap size={14} />
-              <span>Integrations</span>
-            </NavLink>
-          </nav>
-          <div className="masthead-actions">
-            <span className="live-indicator">Live telemetry</span>
-          </div>
-        </header>
-        <Outlet />
-      </main>
+    <div className="app-shell operations-shell" data-sidebar-collapsed={isCollapsed}>
+      <AppSidebar isCollapsed={isCollapsed} showCollapseControl={!isTabletRail} onToggleCollapsed={toggleCollapsed} />
+      <div className="operations-main">
+        <header className="mobile-shell-header"><MobileNavigationButton onOpen={() => setIsMobileDrawerOpen(true)} /><div><strong>AIOps</strong><span> · Trung tâm vận hành</span></div></header>
+        <main className="workspace"><Outlet /></main>
+      </div>
+      <MobileNavDrawer isOpen={isMobileDrawerOpen} onClose={() => setIsMobileDrawerOpen(false)} />
     </div>
   );
 };

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Filter, RotateCw, CheckCircle2 } from 'lucide-react';
+import { Filter, RotateCw } from 'lucide-react';
+import { StatePanel } from '../../components/StatePanel';
 import { fetchTelemetryLogs } from './api';
 
 interface LokiLogExplorerViewProps {
@@ -19,7 +20,7 @@ export const LokiLogExplorerView: React.FC<LokiLogExplorerViewProps> = ({
       ? '{service=~".+"}'
       : `{service="${selectedService}"}`;
 
-  const { data, isLoading, isFetching, refetch } = useQuery({
+  const { data, isLoading, isFetching, isError, error, refetch } = useQuery({
     queryKey: ['telemetry', 'logs', logqlQuery, logLimit],
     queryFn: () => fetchTelemetryLogs({ query: logqlQuery, limit: logLimit }),
     refetchInterval: 10000,
@@ -35,35 +36,28 @@ export const LokiLogExplorerView: React.FC<LokiLogExplorerViewProps> = ({
     );
   });
 
-  // Severity counts
   const errorCount = rawLogs.filter(
-    (l) => l.line.toLowerCase().includes('error') || l.stream.level === 'error'
+    (l) => l.line.toLowerCase().includes('error') || l.stream.level === 'error',
   ).length;
   const warnCount = rawLogs.filter(
-    (l) => l.line.toLowerCase().includes('warn') || l.stream.level === 'warn'
+    (l) => l.line.toLowerCase().includes('warn') || l.stream.level === 'warn',
   ).length;
   const infoCount = rawLogs.filter(
-    (l) => l.line.toLowerCase().includes('info') || l.stream.level === 'info'
+    (l) => l.line.toLowerCase().includes('info') || l.stream.level === 'info',
   ).length;
 
   return (
-    <section className="loki-explorer-panel" aria-label="Loki Log Explorer">
+    <section className="loki-explorer-panel" aria-label="Nhật ký Loki">
       <div className="section-title-row">
         <div>
-          <h3>Loki Logs</h3>
-          <p className="subtle">
-            Centralized log streams and live query
-          </p>
-        </div>
-        <div className="telemetry-badge-pill">
-          <CheckCircle2 size={13} className="text-success" />
-          <span>Loki Stream Active</span>
+          <h3>Nhật ký Loki</h3>
+          <p className="subtle">Luồng log tập trung và truy vấn LogQL</p>
         </div>
       </div>
 
       <div className="log-stats-bar">
         <div className="log-stat-card">
-          <span className="log-stat-label">Total Logs</span>
+          <span className="log-stat-label">Tổng số dòng</span>
           <strong>{rawLogs.length}</strong>
         </div>
         <div className="log-stat-card">
@@ -83,7 +77,7 @@ export const LokiLogExplorerView: React.FC<LokiLogExplorerViewProps> = ({
       <div className="loki-toolbar">
         <div className="loki-filter-group">
           <label htmlFor="service-select" className="filter-label">
-            Service:
+            Dịch vụ
           </label>
           <select
             id="service-select"
@@ -91,7 +85,7 @@ export const LokiLogExplorerView: React.FC<LokiLogExplorerViewProps> = ({
             value={selectedService}
             onChange={(e) => setSelectedService(e.target.value)}
           >
-            <option value="all">All services ({activeServices.length})</option>
+            <option value="all">Mọi dịch vụ ({activeServices.length})</option>
             {activeServices.map((svc) => (
               <option key={svc} value={svc}>
                 {svc}
@@ -104,7 +98,7 @@ export const LokiLogExplorerView: React.FC<LokiLogExplorerViewProps> = ({
           <Filter size={13} className="search-icon" />
           <input
             type="search"
-            placeholder="Filter log line (e.g. error, timeout, 500)..."
+            placeholder="Lọc dòng log (ví dụ: error, timeout, 500)…"
             value={searchFilter}
             onChange={(e) => setSearchFilter(e.target.value)}
             className="search-input"
@@ -113,7 +107,7 @@ export const LokiLogExplorerView: React.FC<LokiLogExplorerViewProps> = ({
 
         <div className="loki-filter-group">
           <label htmlFor="limit-select" className="filter-label">
-            Limit:
+            Giới hạn
           </label>
           <select
             id="limit-select"
@@ -141,24 +135,36 @@ export const LokiLogExplorerView: React.FC<LokiLogExplorerViewProps> = ({
 
       <div className="loki-terminal-window">
         <div className="terminal-header">
-          <div className="terminal-dots">
-            <span className="dot red" />
-            <span className="dot yellow" />
-            <span className="dot green" />
-          </div>
-          <span className="terminal-title mono">
-            LogQL: {logqlQuery}
-          </span>
+          <span className="terminal-title mono">LogQL: {logqlQuery}</span>
           <span className="terminal-count subtle">
-            Hiển thị {filteredLogs.length} / {rawLogs.length} entries
+            Hiển thị {filteredLogs.length} / {rawLogs.length} dòng
           </span>
         </div>
 
         <div className="terminal-body">
           {isLoading ? (
-            <div className="terminal-empty">Đang kết nối và nạp luồng logs từ Loki...</div>
+            <StatePanel
+              state="loading"
+              title="Đang nạp nhật ký"
+              description="Đang kết nối và nạp luồng logs từ Loki."
+            />
+          ) : isError ? (
+            <StatePanel
+              state="error"
+              title="Không truy vấn được nhật ký"
+              description={(error as Error).message}
+              action={
+                <button type="button" className="button" onClick={() => refetch()}>
+                  Thử lại
+                </button>
+              }
+            />
           ) : filteredLogs.length === 0 ? (
-            <div className="terminal-empty">Không tìm thấy bản ghi log nào phù hợp với bộ lọc.</div>
+            <StatePanel
+              state="empty"
+              title="Không có quan sát log"
+              description="Không tìm thấy bản ghi phù hợp với bộ lọc. Đây không phải giá trị 0 giả."
+            />
           ) : (
             filteredLogs.map((item, idx) => {
               const lineLower = item.line.toLowerCase();

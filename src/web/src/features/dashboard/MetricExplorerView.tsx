@@ -74,13 +74,11 @@ export const MetricExplorerView: React.FC<MetricExplorerViewProps> = ({
   };
 
   return (
-    <section className="metric-explorer-panel" aria-label="Metric Explorer PromQL">
+    <section className="metric-explorer-panel" aria-label="Khám phá PromQL">
       <div className="section-title-row">
         <div>
-          <h3>PromQL Studio</h3>
-          <p className="subtle">
-            Execute PromQL queries against Prometheus TSDB
-          </p>
+          <h3>Khám phá PromQL</h3>
+          <p className="subtle">Chạy biểu thức PromQL trên Prometheus TSDB</p>
         </div>
         <button
           type="button"
@@ -96,7 +94,7 @@ export const MetricExplorerView: React.FC<MetricExplorerViewProps> = ({
       <div className="explorer-controls">
         <div className="preset-strip">
           <span className="preset-label">
-            <SlidersHorizontal size={12} /> Presets:
+            <SlidersHorizontal size={12} /> Mẫu:
           </span>
           {PRESETS.map((p) => (
             <button
@@ -144,7 +142,7 @@ export const MetricExplorerView: React.FC<MetricExplorerViewProps> = ({
             <Table size={13} />
             <strong>Chi tiết chuỗi số liệu trả về ({data.result.length} series)</strong>
           </div>
-          <div className="table-scroll" style={{ maxHeight: 220 }}>
+          <div className="table-scroll explorer-table-scroll">
             <table className="incident-table explorer-data-table">
               <thead>
                 <tr>
@@ -158,7 +156,7 @@ export const MetricExplorerView: React.FC<MetricExplorerViewProps> = ({
                   const lastVal = s.values && s.values.length > 0 ? s.values[s.values.length - 1][1] : '0';
                   return (
                     <tr key={idx}>
-                      <td className="mono" style={{ fontSize: 11 }}>
+                      <td className="mono explorer-metric-labels">
                         {Object.entries(s.metric).map(([k, v]) => (
                           <span key={k} className="metric-tag">
                             {k}=<b>"{v}"</b>

@@ -1,5 +1,6 @@
 import React from 'react';
 import { CheckCircle2, ExternalLink, Server, XCircle, Zap } from 'lucide-react';
+import { StatusBadge } from '../../components/StatusBadge';
 import { MonitoredService, ScrapeTarget } from '../../api/types';
 
 interface ServiceMatrixViewProps {
@@ -12,13 +13,11 @@ export const ServiceMatrixView: React.FC<ServiceMatrixViewProps> = ({
   targets = [],
 }) => {
   return (
-    <section className="service-matrix-panel" aria-label="Services and Scrape Targets">
+    <section className="service-matrix-panel" aria-label="Dịch vụ và scrape target">
       <div className="section-title-row">
         <div>
-          <h3>Services & Scrape Targets</h3>
-          <p className="subtle">
-            Service status, ports, and Prometheus scrape durations
-          </p>
+          <h3>Dịch vụ & scrape target</h3>
+          <p className="subtle">Trạng thái dịch vụ, cổng, và thời gian scrape Prometheus</p>
         </div>
       </div>
 
@@ -26,19 +25,19 @@ export const ServiceMatrixView: React.FC<ServiceMatrixViewProps> = ({
         <table className="incident-table service-table">
           <thead>
             <tr>
-              <th>Service</th>
-              <th>Role</th>
-              <th>Port</th>
-              <th>Status</th>
-              <th>Scrape Target</th>
-              <th>Scrape Duration</th>
-              <th>Actions</th>
+              <th>Dịch vụ</th>
+              <th>Vai trò</th>
+              <th>Cổng</th>
+              <th>Trạng thái</th>
+              <th>Scrape target</th>
+              <th>Thời gian scrape</th>
+              <th>Thao tác</th>
             </tr>
           </thead>
           <tbody>
             {services.map((svc) => {
               const matchedTarget = targets.find(
-                (t) => t.job === svc.scrape_job || t.scrape_url.includes(String(svc.port))
+                (t) => t.job === svc.scrape_job || t.scrape_url.includes(String(svc.port)),
               );
               const isUp = svc.status === 'UP' || matchedTarget?.health === 'up';
 
@@ -53,35 +52,30 @@ export const ServiceMatrixView: React.FC<ServiceMatrixViewProps> = ({
                   </td>
                   <td className="mono">{svc.port} / HTTP</td>
                   <td>
-                    <span
-                      className="badge badge-square"
-                      data-tone={isUp ? 'success' : 'danger'}
-                    >
+                    <StatusBadge tone={isUp ? 'success' : 'danger'}>
                       {isUp ? (
                         <>
-                          <CheckCircle2 size={11} style={{ marginRight: 4 }} /> Hoạt động
+                          <CheckCircle2 size={11} className="service-status-icon" /> Hoạt động
                         </>
                       ) : (
                         <>
-                          <XCircle size={11} style={{ marginRight: 4 }} /> Mất kết nối
+                          <XCircle size={11} className="service-status-icon" /> Mất kết nối
                         </>
                       )}
-                    </span>
+                    </StatusBadge>
                   </td>
                   <td>
                     {matchedTarget ? (
-                      <span className="mono subtle" style={{ fontSize: 11 }}>
-                        {matchedTarget.scrape_url}
-                      </span>
+                      <span className="mono subtle service-scrape-url">{matchedTarget.scrape_url}</span>
                     ) : (
-                      <span className="subtle">Native Service</span>
+                      <span className="subtle">Dịch vụ gốc</span>
                     )}
                   </td>
                   <td>
                     {matchedTarget ? (
                       <span className="mono">{matchedTarget.last_duration_ms} ms</span>
                     ) : (
-                      <span className="subtle">—</span>
+                      <span className="subtle">Chưa quan sát</span>
                     )}
                   </td>
                   <td>

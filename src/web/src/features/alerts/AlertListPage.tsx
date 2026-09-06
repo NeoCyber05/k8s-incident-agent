@@ -1,26 +1,59 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
-import { ArrowRight, Filter, FlaskConical, RotateCw, Search, ShieldAlert, X } from 'lucide-react';
-import { fetchAlerts } from '../../api/client';
-import { useEventStream } from '../../api/sse';
+import { Link, useSearchParams } from 'react-router-dom';
+import { FlaskConical, RotateCw, Search, X } from 'lucide-react';
+import { PageHeader } from '../../components/PageHeader';
+import { StatePanel } from '../../components/StatePanel';
+import { StatusBadge } from '../../components/StatusBadge';
+import { StatusSummary } from '../../components/StatusSummary';
+import { Toolbar } from '../../components/Toolbar';
+import { AlertListFilters, alertKeys, fetchAlerts } from './api';
 import { alertStatusLabel, severityLabel } from './presentation';
+import './alerts.css';
 
 const statusTone = (status: string) => (status === 'FIRING' ? 'danger' : 'success');
 const severityTone = (severity: string) =>
   severity === 'critical' ? 'danger' : severity === 'warning' ? 'warning' : 'info';
 
+const ALLOWED_SEVERITY = new Set(['critical', 'warning', 'info']);
+const ALLOWED_STATUS = new Set(['FIRING', 'RESOLVED']);
+
+function filtersFromSearch(searchParams: URLSearchParams): AlertListFilters {
+  const filters: AlertListFilters = {};
+  const severity = searchParams.get('severity');
+  const status = searchParams.get('status');
+  if (severity && ALLOWED_SEVERITY.has(severity)) filters.severity = severity;
+  if (status && ALLOWED_STATUS.has(status)) filters.status = status;
+  return filters;
+}
+
 export const AlertListPage: React.FC = () => {
-  const [severity, setSeverity] = useState('');
-  const [status, setStatus] = useState('');
+  const [searchParams, setSearchParams] = useSearchParams();
   const [searchQuery, setSearchQuery] = useState('');
+  const filters = useMemo(() => filtersFromSearch(searchParams), [searchParams]);
+  const severity = filters.severity ?? '';
+  const status = filters.status ?? '';
+
+  const updateFilter = (key: 'severity' | 'status', value: string) => {
+    const nextFilters: AlertListFilters = { ...filters };
+    if (key === 'severity') {
+      if (value && ALLOWED_SEVERITY.has(value)) nextFilters.severity = value;
+      else delete nextFilters.severity;
+    } else if (value && ALLOWED_STATUS.has(value)) {
+      nextFilters.status = value;
+    } else {
+      delete nextFilters.status;
+    }
+    const next = new URLSearchParams();
+    if (nextFilters.severity) next.set('severity', nextFilters.severity);
+    if (nextFilters.status) next.set('status', nextFilters.status);
+    setSearchParams(next);
+  };
 
   const { data, isLoading, error, refetch, isFetching } = useQuery({
-    queryKey: ['alerts', { severity, status }],
-    queryFn: () => fetchAlerts({ severity: severity || undefined, status: status || undefined }),
+    queryKey: alertKeys.list(filters),
+    queryFn: () => fetchAlerts(filters),
   });
-
-  useEventStream(['alert'], () => refetch());
 
   const alerts = data?.items ?? [];
   const filteredAlerts = alerts.filter((alert) => {
@@ -36,29 +69,42 @@ export const AlertListPage: React.FC = () => {
   const resolvedCount = alerts.filter((alert) => alert.status === 'RESOLVED').length;
 
   return (
-    <>
-      <section className="triage-strip" aria-labelledby="triage-title">
-        <div className="triage-lead">
-          <p className="eyebrow">Vận hành thời gian thực</p>
-          <h2 id="triage-title">Tổng quan sự cố</h2>
-          <p>Tín hiệu từ Prometheus và Alertmanager, được sắp xếp để ưu tiên xử lý.</p>
-        </div>
-        <div className="metric" data-tone="danger">
-          <span className="metric-label">Đang xảy ra</span>
-          <strong className="metric-value">{firingCount}</strong>
-        </div>
-        <div className="metric" data-tone="warning">
-          <span className="metric-label">Nghiêm trọng</span>
-          <strong className="metric-value">{criticalCount}</strong>
-        </div>
-        <div className="metric" data-tone="success">
-          <span className="metric-label">Đã khôi phục</span>
-          <strong className="metric-value">{resolvedCount}</strong>
-        </div>
+    <div className="alert-list">
+      <PageHeader
+        eyebrow="Vận hành"
+        title="Sự cố"
+        description="Tín hiệu từ Prometheus và Alertmanager, được sắp xếp để ưu tiên xử lý."
+        actions={
+          <>
+            <Link to="/lab" className="button button-primary">
+              <FlaskConical size={14} />
+              <span>Mở mô phỏng</span>
+            </Link>
+            <button
+              type="button"
+              className="button button-icon"
+              onClick={() => refetch()}
+              disabled={isFetching}
+              aria-label="Làm mới danh sách"
+            >
+              <RotateCw size={15} className={isFetching ? 'is-spinning' : ''} />
+            </button>
+          </>
+        }
+      />
+
+      <section aria-label="Tổng quan sự cố">
+        <StatusSummary
+          items={[
+            { label: 'Đang xảy ra', value: firingCount },
+            { label: 'Nghiêm trọng', value: criticalCount },
+            { label: 'Đã khôi phục', value: resolvedCount },
+          ]}
+        />
       </section>
 
       <section className="data-panel" aria-label="Danh sách sự cố">
-        <div className="toolbar">
+        <Toolbar>
           <div className="search-field">
             <Search size={15} />
             <input
@@ -69,6 +115,7 @@ export const AlertListPage: React.FC = () => {
             />
             {searchQuery && (
               <button
+                type="button"
                 className="button button-ghost button-icon search-clear"
                 onClick={() => setSearchQuery('')}
                 aria-label="Xóa tìm kiếm"
@@ -78,59 +125,67 @@ export const AlertListPage: React.FC = () => {
             )}
           </div>
           <div className="filters">
-            <span className="filter-label"><Filter size={14} /> Lọc tín hiệu</span>
-            <select
-              className="select"
-              aria-label="Lọc theo mức độ"
-              value={severity}
-              onChange={(event) => setSeverity(event.target.value)}
-            >
-              <option value="">Mọi mức độ</option>
-              <option value="critical">Nghiêm trọng</option>
-              <option value="warning">Cảnh báo</option>
-              <option value="info">Thông tin</option>
-            </select>
-            <select
-              className="select"
-              aria-label="Lọc theo trạng thái"
-              value={status}
-              onChange={(event) => setStatus(event.target.value)}
-            >
-              <option value="">Mọi trạng thái</option>
-              <option value="FIRING">Đang xảy ra</option>
-              <option value="RESOLVED">Đã khôi phục</option>
-            </select>
+            <div className="filter-field">
+              <label htmlFor="incident-severity">Mức độ</label>
+              <select
+                id="incident-severity"
+                className="select"
+                value={severity}
+                onChange={(event) => updateFilter('severity', event.target.value)}
+              >
+                <option value="">Mọi mức độ</option>
+                <option value="critical">Nghiêm trọng</option>
+                <option value="warning">Cảnh báo</option>
+                <option value="info">Thông tin</option>
+              </select>
+            </div>
+            <div className="filter-field">
+              <label htmlFor="incident-status">Trạng thái</label>
+              <select
+                id="incident-status"
+                className="select"
+                value={status}
+                onChange={(event) => updateFilter('status', event.target.value)}
+              >
+                <option value="">Mọi trạng thái</option>
+                <option value="FIRING">Đang xảy ra</option>
+                <option value="RESOLVED">Đã khôi phục</option>
+              </select>
+            </div>
           </div>
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-            <Link to="/lab" className="button button-primary">
-              <FlaskConical size={14} />
-              <span>Mở mô phỏng</span>
-            </Link>
-            <button
-              className="button button-icon"
-              onClick={() => refetch()}
-              disabled={isFetching}
-              aria-label="Làm mới danh sách"
-            >
-              <RotateCw size={15} className={isFetching ? 'is-spinning' : ''} />
-            </button>
-          </div>
-        </div>
+        </Toolbar>
 
         {isLoading && (
-          <div className="state-panel">
-            <RotateCw size={22} className="is-spinning" />
-            <strong>Đang đồng bộ tín hiệu</strong>
-            <p>Đang tải cảnh báo mới nhất từ hệ thống quan sát.</p>
-          </div>
+          <StatePanel
+            state="loading"
+            title="Đang đồng bộ tín hiệu"
+            description="Đang tải cảnh báo mới nhất từ hệ thống quan sát."
+          />
         )}
         {error && (
-          <div className="error-panel" role="alert">
-            <ShieldAlert size={18} />
-            <span>Lỗi tải danh sách sự cố: {(error as Error).message}</span>
-          </div>
+          <StatePanel
+            state="error"
+            title="Lỗi tải danh sách sự cố"
+            description={(error as Error).message}
+            action={
+              <button type="button" className="button" onClick={() => refetch()}>
+                Thử lại
+              </button>
+            }
+          />
         )}
-        {!isLoading && !error && (
+        {!isLoading && !error && filteredAlerts.length === 0 && (
+          <StatePanel
+            state="empty"
+            title="Không có sự cố phù hợp"
+            description={
+              <>
+                Điều chỉnh bộ lọc hoặc <Link to="/lab">mở mô phỏng</Link> để tạo một kịch bản thử nghiệm.
+              </>
+            }
+          />
+        )}
+        {!isLoading && !error && filteredAlerts.length > 0 && (
           <div className="table-scroll">
             <table className="incident-table">
               <thead>
@@ -141,83 +196,61 @@ export const AlertListPage: React.FC = () => {
                   <th>Dịch vụ</th>
                   <th>Tóm tắt</th>
                   <th>Bắt đầu</th>
-                  <th aria-label="Hành động" />
                 </tr>
               </thead>
               <tbody>
-                {filteredAlerts.length === 0 ? (
-                  <tr>
-                    <td colSpan={7}>
-                      <div className="state-panel">
-                        <ShieldAlert size={25} />
-                        <strong>Không có tín hiệu phù hợp</strong>
-                        <p>
-                          Điều chỉnh bộ lọc hoặc <Link to="/lab">mở mô phỏng</Link> để tạo một kịch bản thử nghiệm.
-                        </p>
-                      </div>
-                    </td>
-                  </tr>
-                ) : (
-                  filteredAlerts.map((alert) => {
-                    const isBenchmark = Boolean(
-                      alert.labels?.benchmark_suite || alert.alert_name.startsWith('AIOpsLab')
-                    );
-                    const signal =
-                      alert.severity === 'critical'
-                        ? 'var(--danger)'
-                        : alert.severity === 'warning'
-                        ? 'var(--warning)'
-                        : 'var(--info)';
-                    return (
-                      <tr
-                        className="incident-row"
-                        key={alert.id}
-                        style={{ '--signal': signal } as React.CSSProperties}
-                      >
-                        <td>
-                          <span className="badge badge-dot" data-tone={statusTone(alert.status)}>
-                            {alertStatusLabel(alert.status)}
-                          </span>
-                        </td>
-                        <td>
-                          <span className="badge badge-square" data-tone={severityTone(alert.severity)}>
-                            {severityLabel(alert.severity)}
-                          </span>
-                        </td>
-                        <td>
+                {filteredAlerts.map((alert) => {
+                  const isBenchmark = Boolean(
+                    alert.labels?.benchmark_suite || alert.alert_name.startsWith('AIOpsLab'),
+                  );
+                  const signal =
+                    alert.severity === 'critical'
+                      ? 'var(--token-danger)'
+                      : alert.severity === 'warning'
+                        ? 'var(--token-warning)'
+                        : 'var(--token-accent)';
+                  return (
+                    <tr
+                      className="incident-row"
+                      key={alert.id}
+                      style={{ '--signal': signal } as React.CSSProperties}
+                    >
+                      <td>
+                        <StatusBadge tone={statusTone(alert.status)}>
+                          {alertStatusLabel(alert.status)}
+                        </StatusBadge>
+                      </td>
+                      <td>
+                        <StatusBadge tone={severityTone(alert.severity)}>
+                          {severityLabel(alert.severity)}
+                        </StatusBadge>
+                      </td>
+                      <td>
+                        <Link className="incident-identity" to={`/alerts/${alert.id}`}>
                           <div className="incident-name">
                             {alert.alert_name}{' '}
-                            {isBenchmark && (
-                              <span className="badge badge-square" data-tone="info">
-                                Lab
-                              </span>
-                            )}
+                            {isBenchmark && <StatusBadge tone="info">Lab</StatusBadge>}
                           </div>
                           <div className="fingerprint">{alert.fingerprint}</div>
-                        </td>
-                        <td>
-                          <span className="service-tag">{alert.service}</span>
-                        </td>
-                        <td>
-                          <div className="incident-summary" title={alert.annotations.summary || ''}>
-                            {alert.annotations.summary || 'Chưa có mô tả chi tiết'}
-                          </div>
-                        </td>
-                        <td className="mono">{new Date(alert.starts_at).toLocaleTimeString()}</td>
-                        <td>
-                          <Link className="table-link" to={`/alerts/${alert.id}`}>
-                            Mở RCA <ArrowRight size={13} />
-                          </Link>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
+                        </Link>
+                      </td>
+                      <td>
+                        <span className="service-tag">{alert.service}</span>
+                      </td>
+                      <td>
+                        <div className="incident-summary" title={alert.annotations.summary || ''}>
+                          {alert.annotations.summary || 'Chưa có mô tả chi tiết'}
+                        </div>
+                      </td>
+                      <td className="mono">{new Date(alert.starts_at).toLocaleTimeString()}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         )}
       </section>
-    </>
+    </div>
   );
 };

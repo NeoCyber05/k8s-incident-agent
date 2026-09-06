@@ -108,7 +108,9 @@ services:
       - METRIC_QUERIES_PATH=/app/config/metric_queries.yaml
       - SERVICE_CATALOG_PATH=/app/config/service_catalog.yaml
       - SIGNAL_FAMILIES_PATH=/app/config/signal_families.yaml
+      - AIOPSLAB_RUNTIME_URL=${AIOPSLAB_RUNTIME_URL:-http://host.docker.internal:1818}
       - WEBHOOK_SECRET=aiops-its-webhook-secret-local
+      - INTEGRATIONS_ADMIN_TOKEN=${INTEGRATIONS_ADMIN_TOKEN:-aiops-its-integrations-admin-local}
       - LLM_API_KEY=${LLM_API_KEY:-fake-key}
       - LLM_MODEL=${LLM_MODEL:-gemini/gemini-2.0-flash}
       - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-fake-bot-token}

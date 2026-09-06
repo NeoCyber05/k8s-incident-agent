@@ -1,5 +1,6 @@
 import React from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { RealtimeQueryInvalidation } from '../api/sse';
 import { AppLayout } from './AppLayout';
 import { AlertDetailPage } from '../features/alerts/AlertDetailPage';
 import { AlertListPage } from '../features/alerts/AlertListPage';
@@ -10,6 +11,7 @@ import { MarketplacePage } from '../features/integrations/MarketplacePage';
 export const AppRouter: React.FC = () => {
   return (
     <BrowserRouter>
+      <RealtimeQueryInvalidation />
       <Routes>
         <Route element={<AppLayout />}>
           <Route path="/" element={<AlertListPage />} />

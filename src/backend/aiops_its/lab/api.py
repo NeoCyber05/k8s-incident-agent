@@ -14,6 +14,8 @@ from aiops_its.lab.runner import LabRunner, LabRunReceipt
 from aiops_its.lab.application_catalog import ApplicationNotFoundError
 from aiops_its.lab.models import LabRunState
 from aiops_its.lab.repository import ActiveLabRunConflictError, LabRunRepository
+from aiops_its.lab.runtime_client import AIOpsLabRuntimeClient, AIOpsLabRuntimeError
+from aiops_its.platform_kernel.config import settings
 from aiops_its.platform_kernel.database import get_db_session
 
 
@@ -48,6 +50,26 @@ async def list_lab_scenarios(request: Request, suite_id: str | None = Query(None
 async def list_lab_applications(request: Request):
     applications = request.app.state.application_catalog.list_applications()
     return {"items": [item.to_public_dict() for item in applications], "total": len(applications)}
+
+
+@lab_router.get("/readiness")
+async def get_lab_readiness() -> dict[str, bool | str | None]:
+    runtime = AIOpsLabRuntimeClient(settings.AIOPSLAB_RUNTIME_URL, timeout_seconds=3.0)
+    try:
+        payload = await runtime.readiness()
+    except AIOpsLabRuntimeError as exc:
+        return {
+            "ready": False,
+            "runtime": False,
+            "kubernetes": False,
+            "code": exc.code,
+        }
+    return {
+        "ready": bool(payload.get("ready")),
+        "runtime": bool(payload.get("runtime")),
+        "kubernetes": bool(payload.get("kubernetes")),
+        "code": payload.get("code") if isinstance(payload.get("code"), str) else None,
+    }
 
 
 @lab_router.post("/runs", status_code=status.HTTP_202_ACCEPTED)

@@ -17,6 +17,11 @@ from aiops_its.rca.providers import FakeLlmProvider
 from aiops_its.rca.repository import RcaRepository
 from aiops_its.rca.schemas import RcaAnalysisResult
 from aiops_its.rca.service import RcaService
+from aiops_its.rca.trace import (
+    TraceEventDraft,
+    TraceEventKind,
+    TraceEventStatus,
+)
 
 
 @pytest.fixture
@@ -45,7 +50,31 @@ class MockEvidenceCollector:
         self.items = items or []
         self.unavailable = unavailable or []
 
-    async def collect(self, alert):
+    async def collect(self, alert, trace_sink=None):
+        if trace_sink is not None:
+            trace_sink(
+                TraceEventDraft(
+                    phase="collection",
+                    kind=TraceEventKind.TOOL_ACTION,
+                    status=TraceEventStatus.RUNNING,
+                    tool="mock.collect",
+                    args={"service": alert.service},
+                )
+            )
+            trace_sink(
+                TraceEventDraft(
+                    phase="collection",
+                    kind=TraceEventKind.OBSERVATION,
+                    status=(
+                        TraceEventStatus.COMPLETED
+                        if self.items
+                        else TraceEventStatus.UNAVAILABLE
+                    ),
+                    tool="mock.collect",
+                    observation_summary="Mock collection completed.",
+                    evidence_ids=[item.id for item in self.items],
+                )
+            )
         return EvidenceBundle(
             alert_id=alert.id,
             window={"start": "2026-08-26T10:00:00Z", "end": "2026-08-26T10:10:00Z"},
@@ -210,6 +239,16 @@ async def test_rca_service_completed_flow(test_session_factory, valid_llm_json):
         persisted_run = await rca_repo.get_run_by_id(run_id)
         assert persisted_run.state == RcaState.COMPLETED
         assert len(persisted_run.evidences) == 2
+        assert persisted_run.report.agent_thoughts
+        assert persisted_run.report.tool_calls
+        assert [event.sequence for event in persisted_run.report.trace_events] == list(
+            range(1, len(persisted_run.report.trace_events) + 1)
+        )
+        assert any(
+            event.kind == TraceEventKind.EXECUTION_RESULT
+            and event.status == TraceEventStatus.COMPLETED
+            for event in persisted_run.report.trace_events
+        )
 
 
 @pytest.mark.asyncio
@@ -248,17 +287,45 @@ async def test_rca_service_can_promote_langgraph_behind_opt_in_seam(
     calls = []
 
     async def graph_runner(alert, evidence_collector, llm_provider, **kwargs):
+        recorder = kwargs["trace_recorder"]
+        synthesis_running_before_graph = [
+            event
+            for event in recorder.events
+            if event.phase == "synthesis" and event.status == TraceEventStatus.RUNNING
+        ]
+        recorder.record(
+            TraceEventDraft(
+                phase="investigation",
+                kind=TraceEventKind.RATIONALE,
+                status=TraceEventStatus.COMPLETED,
+                rationale_summary="Inspect bounded runbook guidance for the elevated 5xx rate.",
+            )
+        )
         calls.append(
             {
                 "alert": alert,
                 "collector": evidence_collector,
                 "provider": llm_provider,
                 **kwargs,
+                "synthesis_running_before_graph": synthesis_running_before_graph,
             }
         )
+        graph_evidence = EvidenceItem(
+            id="ev-langgraph-runbook",
+            type="RUNBOOK",
+            query_template_id="search_runbooks",
+            parameters={"service": "sample-service"},
+            time_range={},
+            checksum="langgraph-runbook",
+            redacted_excerpt="bounded runbook guidance",
+        )
+        kwargs["bundle"].items.append(graph_evidence)
+        graph_payload = json.loads(json.dumps(valid_llm_json))
+        graph_payload["root_causes"][0]["evidence_ids"] = [graph_evidence.id]
         return {
             "status": "completed",
-            "analysis_result": RcaAnalysisResult.model_validate(valid_llm_json),
+            "analysis_result": RcaAnalysisResult.model_validate(graph_payload),
+            "bundle": kwargs["bundle"],
         }
 
     service = RcaService(
@@ -275,6 +342,23 @@ async def test_rca_service_can_promote_langgraph_behind_opt_in_seam(
     assert provider.calls == 0
     assert len(calls) == 1
     assert calls[0]["bundle"].items[0].id == "ev-langgraph-metric"
+    assert any(evidence.id == "ev-langgraph-runbook" for evidence in result_run.evidences)
+    assert result_run.report.root_causes[0]["evidence_ids"] == ["ev-langgraph-runbook"]
+    assert calls[0]["synthesis_running_before_graph"] == []
+
+    investigation_events = [
+        event for event in result_run.report.trace_events if event.phase == "investigation"
+    ]
+    synthesis_events = [
+        event for event in result_run.report.trace_events if event.phase == "synthesis"
+    ]
+    assert investigation_events
+    assert synthesis_events
+    assert all(
+        investigation.sequence < synthesis.sequence
+        for investigation in investigation_events
+        for synthesis in synthesis_events
+    )
 
 
 @pytest.mark.asyncio
@@ -365,6 +449,139 @@ async def test_rca_service_empty_evidence_leads_to_insufficient_data(test_sessio
     result_run = await service.analyze_run(run_id)
     assert result_run.state == RcaState.INSUFFICIENT_DATA
     assert llm_provider.calls == 0  # LLM must not be called when evidence is empty
+    assert result_run.report is not None
+    assert result_run.report.root_causes == []
+    assert result_run.report.missing_data == ["PROMETHEUS", "LOKI"]
+    assert result_run.report.tool_calls
+    assert any(
+        event.kind == TraceEventKind.OBSERVATION
+        and event.status == TraceEventStatus.UNAVAILABLE
+        for event in result_run.report.trace_events
+    )
+    terminal = result_run.report.trace_events[-1]
+    assert terminal.kind == TraceEventKind.EXECUTION_RESULT
+    assert terminal.status == TraceEventStatus.UNAVAILABLE
+    assert terminal.phase == "insufficient_data"
+    terminal_summary = terminal.observation_summary or ""
+    assert "PROMETHEUS" in terminal_summary
+    assert "LOKI" in terminal_summary
+
+
+@pytest.mark.asyncio
+async def test_rca_service_remaps_root_cause_and_trace_evidence_ids(
+    test_session_factory,
+):
+    source_evidence_id = "ev-shared-across-runs"
+    async with test_session_factory() as session:
+        first_alert = AlertRecord.raise_alert(
+            fingerprint="fp-first-remap",
+            alert_name="HighErrorRate",
+            service="sample-service",
+            environment="development",
+            severity="critical",
+            starts_at=datetime.now(timezone.utc),
+        )
+        second_alert = AlertRecord.raise_alert(
+            fingerprint="fp-second-remap",
+            alert_name="HighErrorRate",
+            service="sample-service",
+            environment="development",
+            severity="critical",
+            starts_at=datetime.now(timezone.utc),
+        )
+        await AlertRepository(session).save(first_alert)
+        await AlertRepository(session).save(second_alert)
+        first_run = RcaRun.create(alert_id=first_alert.id)
+        second_run = RcaRun.create(alert_id=second_alert.id)
+        await RcaRepository(session).save_run(first_run)
+        await RcaRepository(session).save_run(second_run)
+        await RcaRepository(session).save_evidences(
+            [
+                EvidenceReference(
+                    id=source_evidence_id,
+                    run_id=first_run.id,
+                    type="METRIC",
+                    query_template_id="http_requests_5xx_rate",
+                    parameters={"service": "sample-service"},
+                    time_range={},
+                    checksum="first",
+                    redacted_excerpt="first run",
+                )
+            ]
+        )
+        await session.commit()
+
+    item = EvidenceItem(
+        id=source_evidence_id,
+        type="METRIC",
+        query_template_id="http_requests_5xx_rate",
+        parameters={"service": "sample-service"},
+        time_range={},
+        checksum="second",
+        redacted_excerpt="second run",
+    )
+    provider = EvidenceAwareLlmProvider()
+    result = await RcaService(
+        session_factory=test_session_factory,
+        evidence_collector=MockEvidenceCollector(items=[item]),
+        llm_provider=provider,
+    ).analyze_run(second_run.id)
+
+    persisted_id = result.evidences[0].id
+    assert persisted_id != source_evidence_id
+    assert result.report.root_causes[0]["evidence_ids"] == [persisted_id]
+    linked_trace_ids = [
+        evidence_id
+        for event in result.report.trace_events
+        for evidence_id in event.evidence_ids
+    ]
+    assert source_evidence_id not in linked_trace_ids
+    assert persisted_id in linked_trace_ids
+
+
+@pytest.mark.asyncio
+async def test_rca_service_persists_failed_synthesis_without_fabricated_causes(
+    test_session_factory,
+):
+    async with test_session_factory() as session:
+        alert = AlertRecord.raise_alert(
+            fingerprint="fp-failed-synthesis-trace",
+            alert_name="HighErrorRate",
+            service="sample-service",
+            environment="development",
+            severity="critical",
+            starts_at=datetime.now(timezone.utc),
+        )
+        await AlertRepository(session).save(alert)
+        run = RcaRun.create(alert_id=alert.id)
+        await RcaRepository(session).save_run(run)
+        await session.commit()
+
+    class FailedProvider:
+        async def analyze(self, alert, bundle, feedback=None):
+            raise RuntimeError("password=hunter2")
+
+    evidence = EvidenceItem(
+        id="ev-failed-synthesis",
+        type="METRIC",
+        query_template_id="http_requests_5xx_rate",
+        parameters={"service": "sample-service"},
+        time_range={},
+        checksum="failed-synthesis",
+        redacted_excerpt="5xx rate = 0.4",
+    )
+    result = await RcaService(
+        session_factory=test_session_factory,
+        evidence_collector=MockEvidenceCollector(items=[evidence]),
+        llm_provider=FailedProvider(),
+    ).analyze_run(run.id)
+
+    assert result.state == RcaState.FAILED
+    assert result.report is not None
+    assert result.report.root_causes == []
+    assert result.report.trace_events[-1].kind == TraceEventKind.EXECUTION_RESULT
+    assert result.report.trace_events[-1].status == TraceEventStatus.FAILED
+    assert "hunter2" not in repr(result.report.trace_events)
 
 
 @pytest.mark.asyncio

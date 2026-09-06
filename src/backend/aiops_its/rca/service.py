@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
-from typing import Any, Awaitable, Callable, List, Optional
+import inspect
+from typing import Any, Awaitable, Callable, Optional
 import uuid
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -16,6 +17,12 @@ from aiops_its.rca.evidence import EvidenceCollector, sanitize_evidence_item
 from aiops_its.rca.providers import LiteLlmProvider, LlmProvider
 from aiops_its.rca.repository import RcaRepository
 from aiops_its.rca.schemas import RcaAnalysisResult
+from aiops_its.rca.trace import (
+    TraceEventDraft,
+    TraceEventKind,
+    TraceEventStatus,
+    TraceRecorder,
+)
 
 logger = get_logger("aiops_its.rca.service")
 
@@ -26,7 +33,7 @@ def _build_agent_thoughts_and_tools(
     analysis_result: Optional[RcaAnalysisResult],
     graph_state: Optional[dict[str, Any]] = None,
 ) -> tuple[list[str], list[dict[str, Any]]]:
-    """Extract tool calls and synthesize the agent's chain of thought reasoning."""
+    """Build the legacy thought/tool projections from bounded operational data."""
     tool_calls: list[dict[str, Any]] = []
     seen_keys: set[str] = set()
 
@@ -118,6 +125,48 @@ def _build_agent_thoughts_and_tools(
     return agent_thoughts, tool_calls
 
 
+def _accepts_trace_sink(collector: Any) -> bool:
+    try:
+        parameters = inspect.signature(collector.collect).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(
+        parameter.name == "trace_sink"
+        or parameter.kind == inspect.Parameter.VAR_KEYWORD
+        for parameter in parameters
+    )
+
+
+def _remap_trace_evidence_ids(
+    recorder: TraceRecorder,
+    evidence_id_mapping: dict[str, str],
+) -> None:
+    for event in recorder.events:
+        event.evidence_ids = [
+            evidence_id_mapping.get(evidence_id, evidence_id)
+            for evidence_id in event.evidence_ids
+        ]
+
+
+def _domain_evidences(bundle: Any, run_id: str) -> list[EvidenceReference]:
+    return [
+        EvidenceReference(
+            id=item.id,
+            run_id=run_id,
+            type=item.type,
+            query_template_id=item.query_template_id,
+            parameters=item.parameters,
+            time_range=item.time_range,
+            checksum=item.checksum,
+            redacted_excerpt=item.redacted_excerpt,
+            freshness=item.freshness,
+            parsed=getattr(item, "parsed", []),
+            metadata=getattr(item, "metadata", {}),
+        )
+        for item in bundle.items
+    ]
+
+
 class RcaService:
     def __init__(
         self,
@@ -137,6 +186,7 @@ class RcaService:
 
     async def analyze_run(self, run_id: str) -> RcaRun:
         """Collect and analyze one run without holding a DB transaction open."""
+        trace_recorder = TraceRecorder()
         async with self.session_factory() as session:
             rca_repo = RcaRepository(session)
             alert_repo = AlertRepository(session)
@@ -165,7 +215,13 @@ class RcaService:
                 await session.commit()
 
         # Provider calls happen outside the database transaction.
-        bundle = await self.evidence_collector.collect(alert)
+        if _accepts_trace_sink(self.evidence_collector):
+            bundle = await self.evidence_collector.collect(
+                alert,
+                trace_sink=trace_recorder.record,
+            )
+        else:
+            bundle = await self.evidence_collector.collect(alert)
         for item in bundle.items:
             sanitize_evidence_item(item)
 
@@ -182,29 +238,48 @@ class RcaService:
             ):
                 return persisted_run
 
-            domain_evidences: List[EvidenceReference] = []
-            for item in bundle.items:
-                domain_evidences.append(
-                    EvidenceReference(
-                        id=item.id,
-                        run_id=run_id,
-                        type=item.type,
-                        query_template_id=item.query_template_id,
-                        parameters=item.parameters,
-                        time_range=item.time_range,
-                        checksum=item.checksum,
-                        redacted_excerpt=item.redacted_excerpt,
-                        freshness=item.freshness,
-                        parsed=getattr(item, "parsed", []),
-                        metadata=getattr(item, "metadata", {}),
-                    )
-                )
+            domain_evidences = _domain_evidences(bundle, run_id)
 
             evidence_id_mapping = await rca_repo.save_evidences(domain_evidences)
             persisted_run.evidences = domain_evidences
 
             if not bundle.items:
                 logger.warning(f"No evidence collected for alert {alert.id}, setting INSUFFICIENT_DATA")
+                missing_sources = (
+                    list(dict.fromkeys(bundle.unavailable_sources))
+                    or ["NO_EVIDENCE_FOUND"]
+                )
+                trace_recorder.record(
+                    TraceEventDraft(
+                        phase="insufficient_data",
+                        kind=TraceEventKind.EXECUTION_RESULT,
+                        status=TraceEventStatus.UNAVAILABLE,
+                        observation_summary=(
+                            "Insufficient telemetry evidence for grounded root-cause analysis. "
+                            f"Unavailable sources: {', '.join(missing_sources)}."
+                        ),
+                    )
+                )
+                agent_thoughts, tool_calls = _build_agent_thoughts_and_tools(
+                    alert=alert,
+                    bundle=bundle,
+                    analysis_result=None,
+                )
+                report = RcaReport(
+                    id=str(uuid.uuid4()),
+                    run_id=run_id,
+                    summary="Insufficient telemetry evidence for grounded root-cause analysis.",
+                    root_causes=[],
+                    suggested_actions=[],
+                    missing_data=missing_sources,
+                    overall_confidence=0.0,
+                    agent_thoughts=agent_thoughts,
+                    tool_calls=tool_calls,
+                    trace_events=list(trace_recorder.events),
+                    created_at=datetime.now(timezone.utc),
+                )
+                await rca_repo.save_report(report)
+                persisted_run.report = report
                 persisted_run.transition_to(RcaState.INSUFFICIENT_DATA, error_code="NO_EVIDENCE_FOUND")
                 await rca_repo.save_run(persisted_run)
                 await session.commit()
@@ -232,8 +307,10 @@ class RcaService:
                     thread_id=run_id,
                     bundle=bundle,
                     checkpointer=self.graph_checkpointer,
+                    trace_recorder=trace_recorder,
                 )
                 graph_status = graph_state.get("status")
+                bundle = graph_state.get("bundle") or bundle
                 if graph_status == "completed":
                     analysis_result = graph_state.get("analysis_result")
                 else:
@@ -248,8 +325,32 @@ class RcaService:
             except Exception as ex:
                 logger.warning(f"LangGraph analysis failed for run {run_id}: {ex}")
                 last_error = str(ex)
+            trace_recorder.record(
+                TraceEventDraft(
+                    phase="synthesis",
+                    kind=TraceEventKind.PHASE,
+                    status=(
+                        TraceEventStatus.COMPLETED
+                        if analysis_result is not None
+                        else TraceEventStatus.FAILED
+                    ),
+                    observation_summary=(
+                        "Graph-backed RCA synthesis completed."
+                        if analysis_result is not None
+                        else "Graph-backed RCA synthesis failed."
+                    ),
+                )
+            )
         else:
             for attempt in range(2):
+                trace_recorder.record(
+                    TraceEventDraft(
+                        phase="synthesis",
+                        kind=TraceEventKind.PHASE,
+                        status=TraceEventStatus.RUNNING,
+                        observation_summary=f"Started RCA synthesis attempt {attempt + 1}.",
+                    )
+                )
                 try:
                     feedback = f"Error in previous attempt: {last_error}" if last_error else None
                     analysis_result = await self.llm_provider.analyze(alert, bundle, feedback=feedback)
@@ -261,16 +362,89 @@ class RcaService:
                                 invalid_cites.append(cite_id)
 
                     if invalid_cites:
+                        trace_recorder.record(
+                            TraceEventDraft(
+                                phase="citation_validation",
+                                kind=TraceEventKind.EVIDENCE,
+                                status=TraceEventStatus.FAILED,
+                                observation_summary="Synthesis cited unknown evidence identifiers.",
+                                evidence_ids=list(dict.fromkeys(invalid_cites)),
+                            )
+                        )
                         raise ValueError(
                             f"Unknown cited evidence IDs: {invalid_cites}. "
                             f"Allowed IDs: {list(available_evidence_ids)}"
                         )
 
+                    trace_recorder.record(
+                        TraceEventDraft(
+                            phase="synthesis",
+                            kind=TraceEventKind.PHASE,
+                            status=TraceEventStatus.COMPLETED,
+                            observation_summary=f"RCA synthesis attempt {attempt + 1} completed.",
+                        )
+                    )
                     break
                 except Exception as ex:
                     logger.warning(f"LLM analysis attempt {attempt + 1} failed: {ex}")
                     last_error = str(ex)
                     analysis_result = None
+                    trace_recorder.record(
+                        TraceEventDraft(
+                            phase="synthesis",
+                            kind=TraceEventKind.PHASE,
+                            status=TraceEventStatus.FAILED,
+                            observation_summary=f"RCA synthesis attempt {attempt + 1} failed.",
+                        )
+                    )
+
+        if self.use_langgraph:
+            for item in bundle.items:
+                sanitize_evidence_item(item)
+            async with self.session_factory() as session:
+                graph_evidence_mapping = await RcaRepository(session).save_evidences(
+                    _domain_evidences(bundle, run_id)
+                )
+                await session.commit()
+            evidence_id_mapping.update(graph_evidence_mapping)
+
+        if analysis_result is not None:
+            cited_ids = list(
+                dict.fromkeys(
+                    evidence_id
+                    for cause in analysis_result.root_causes
+                    for evidence_id in cause.evidence_ids
+                )
+            )
+            trace_recorder.record(
+                TraceEventDraft(
+                    phase="citation_validation",
+                    kind=TraceEventKind.EVIDENCE,
+                    status=TraceEventStatus.COMPLETED,
+                    observation_summary="All root-cause citations reference collected evidence.",
+                    evidence_ids=cited_ids,
+                )
+            )
+            trace_recorder.record(
+                TraceEventDraft(
+                    phase="result",
+                    kind=TraceEventKind.EXECUTION_RESULT,
+                    status=TraceEventStatus.COMPLETED,
+                    observation_summary="Grounded RCA report completed.",
+                    evidence_ids=cited_ids,
+                )
+            )
+        else:
+            trace_recorder.record(
+                TraceEventDraft(
+                    phase="result",
+                    kind=TraceEventKind.EXECUTION_RESULT,
+                    status=TraceEventStatus.FAILED,
+                    observation_summary="RCA analysis failed before a grounded result was produced.",
+                )
+            )
+
+        _remap_trace_evidence_ids(trace_recorder, evidence_id_mapping)
 
         # Persist the report, terminal state and notification request together.
         async with self.session_factory() as session:
@@ -317,6 +491,7 @@ class RcaService:
                     overall_confidence=analysis_result.overall_confidence,
                     agent_thoughts=agent_thoughts,
                     tool_calls=tool_calls,
+                    trace_events=list(trace_recorder.events),
                     created_at=datetime.now(timezone.utc),
                 )
                 await rca_repo.save_report(report)
@@ -350,6 +525,27 @@ class RcaService:
                         await notif_repo.save(oncall_notification)
 
             else:
+                agent_thoughts, tool_calls = _build_agent_thoughts_and_tools(
+                    alert=alert,
+                    bundle=bundle,
+                    analysis_result=None,
+                    graph_state=graph_state if self.use_langgraph else None,
+                )
+                report = RcaReport(
+                    id=str(uuid.uuid4()),
+                    run_id=run_id,
+                    summary="RCA analysis failed before a grounded result was produced.",
+                    root_causes=[],
+                    suggested_actions=[],
+                    missing_data=list(dict.fromkeys(bundle.unavailable_sources)),
+                    overall_confidence=0.0,
+                    agent_thoughts=agent_thoughts,
+                    tool_calls=tool_calls,
+                    trace_events=list(trace_recorder.events),
+                    created_at=datetime.now(timezone.utc),
+                )
+                await rca_repo.save_report(report)
+                persisted_run.report = report
                 persisted_run.transition_to(
                     RcaState.FAILED,
                     error_code=(last_error or "LLM_ANALYSIS_FAILED")[:64],

@@ -11,6 +11,12 @@ from aiops_its.notifications.repository import NotificationRepository
 from aiops_its.platform_kernel.database import Base
 from aiops_its.rca.domain import RcaReport, RcaRun, RcaState
 from aiops_its.rca.repository import RcaRepository
+from aiops_its.rca.trace import (
+    TraceEventDraft,
+    TraceEventKind,
+    TraceEventStatus,
+    TraceRecorder,
+)
 
 
 @pytest.fixture
@@ -53,6 +59,14 @@ async def test_alert_query_and_detail(app_client_and_session):
         run.provider = "gemini/gemini-2.0-flash"
         await RcaRepository(session).save_run(run)
 
+        trace_recorder = TraceRecorder()
+        trace_recorder.record(TraceEventDraft(
+            phase="collect",
+            kind=TraceEventKind.OBSERVATION,
+            status=TraceEventStatus.COMPLETED,
+            observation_summary="Database pool saturation observed",
+            evidence_ids=["ev-1"],
+        ))
         report = RcaReport(
             id="rep-q-1",
             run_id=run.id,
@@ -61,6 +75,7 @@ async def test_alert_query_and_detail(app_client_and_session):
             suggested_actions=[{"priority": 1, "action": "Check connections", "reason": "Diagnostic", "risk": "LOW"}],
             missing_data=[],
             overall_confidence=0.95,
+            trace_events=trace_recorder.events,
         )
         await RcaRepository(session).save_report(report)
 
@@ -89,6 +104,8 @@ async def test_alert_query_and_detail(app_client_and_session):
     assert detail_data["id"] == alert_id
     assert detail_data["latest_rca"] is not None
     assert detail_data["latest_rca"]["state"] == "COMPLETED"
+    assert detail_data["latest_rca"]["report"]["trace_events"][0]["sequence"] == 1
+    assert detail_data["latest_rca"]["report"]["trace_events"][0]["evidence_ids"] == ["ev-1"]
     assert detail_data["notification"] is not None
     assert detail_data["notification"]["channel"] == "TELEGRAM"
     assert detail_data["notification"]["state"] == "SENT"
@@ -101,6 +118,8 @@ async def test_alert_query_and_detail(app_client_and_session):
     rca_data = rca_resp.json()
     assert rca_data["id"] == run_id
     assert rca_data["report"]["overall_confidence"] == 0.95
+    assert rca_data["report"]["trace_events"][0]["sequence"] == 1
+    assert rca_data["report"]["trace_events"][0]["kind"] == "observation"
 
     # 4. Test reanalyze
     reanalyze_resp = client.post(f"/api/v1/alerts/{alert_id}/reanalyze")

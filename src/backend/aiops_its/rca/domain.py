@@ -4,6 +4,8 @@ from enum import Enum
 from typing import Any, Dict, List, Optional
 import uuid
 
+from aiops_its.rca.trace import TraceEvent
+
 
 class RcaState(str, Enum):
     QUEUED = "QUEUED"
@@ -42,6 +44,7 @@ class RcaReport:
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     agent_thoughts: List[str] = field(default_factory=list)
     tool_calls: List[Dict[str, Any]] = field(default_factory=list)
+    trace_events: List[TraceEvent] = field(default_factory=list)
 
 
 class RcaRun:

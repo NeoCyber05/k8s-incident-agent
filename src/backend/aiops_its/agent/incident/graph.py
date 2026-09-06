@@ -9,6 +9,7 @@ Implements DEVOPS_AI_AGENT_SYNTHESIS principles:
 
 from __future__ import annotations
 
+import inspect
 from typing import Any, Callable, Optional
 
 try:
@@ -22,6 +23,40 @@ from aiops_its.agent.tools import ToolRegistry, build_default_tool_registry
 from aiops_its.rca.evidence import EvidenceBundle, EvidenceCollector, EvidenceItem
 from aiops_its.rca.providers import LlmProvider
 from aiops_its.rca.schemas import RcaAnalysisResult
+from aiops_its.rca.trace import (
+    TraceEventDraft,
+    TraceEventKind,
+    TraceEventStatus,
+    TraceRecorder,
+)
+
+
+def _record_trace(state: IncidentGraphState, draft: TraceEventDraft) -> None:
+    recorder = state.get("trace_recorder")
+    if recorder is not None:
+        recorder.record(draft)
+
+
+def _safe_tool_summary(status: str, summary: Any) -> str:
+    if status == "error":
+        return "Tool execution failed; no usable evidence was added."
+    if status == "empty":
+        return "Tool returned no usable evidence for the operational check."
+    from aiops_its.rca.evidence import redact_sensitive_text
+
+    return redact_sensitive_text(str(summary or "Tool execution completed."))[:512]
+
+
+def _collector_accepts_trace_sink(collector: Any) -> bool:
+    try:
+        parameters = inspect.signature(collector.collect).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(
+        parameter.name == "trace_sink"
+        or parameter.kind == inspect.Parameter.VAR_KEYWORD
+        for parameter in parameters
+    )
 
 
 def _context_payload(context: Any) -> dict[str, Any]:
@@ -118,7 +153,14 @@ def build_incident_graph(
         # Reuse existing bundle if already collected, else invoke evidence collector
         bundle: Optional[EvidenceBundle] = state.get("bundle")
         if bundle is None:
-            bundle = await evidence_collector.collect(state["alert"])
+            recorder = state.get("trace_recorder")
+            if recorder is not None and _collector_accepts_trace_sink(evidence_collector):
+                bundle = await evidence_collector.collect(
+                    state["alert"],
+                    trace_sink=recorder.record,
+                )
+            else:
+                bundle = await evidence_collector.collect(state["alert"])
 
         findings = list(state.get("findings", []))
         # Seed initial specialist findings for pre-collected metric and log items
@@ -151,6 +193,18 @@ def build_incident_graph(
         # If no items collected at all, we cannot reason further
         if not bundle or not bundle.items:
             thoughts.append("No telemetry evidence found. Ending investigation early.")
+            _record_trace(
+                state,
+                TraceEventDraft(
+                    phase="investigation",
+                    kind=TraceEventKind.RATIONALE,
+                    status=TraceEventStatus.COMPLETED,
+                    rationale_summary=(
+                        "No telemetry observations were available, so no additional "
+                        "tool check can be grounded."
+                    ),
+                ),
+            )
             return {
                 "pending_tool_calls": [],
                 "agent_thoughts": thoughts,
@@ -171,9 +225,32 @@ def build_incident_graph(
                 }
             )
             thoughts.append(f"Step {iteration + 1}: Searching runbook knowledge for '{query_terms}'...")
+            _record_trace(
+                state,
+                TraceEventDraft(
+                    phase="investigation",
+                    kind=TraceEventKind.RATIONALE,
+                    status=TraceEventStatus.COMPLETED,
+                    rationale_summary=(
+                        "Check runbook guidance for the active alert and affected service "
+                        "before synthesis."
+                    ),
+                ),
+            )
 
         if not pending_calls or iteration >= max_iter:
             thoughts.append("Investigation complete. Sufficient evidence gathered for synthesis.")
+            _record_trace(
+                state,
+                TraceEventDraft(
+                    phase="investigation",
+                    kind=TraceEventKind.RATIONALE,
+                    status=TraceEventStatus.COMPLETED,
+                    rationale_summary=(
+                        "The collected operational checks are ready for grounded synthesis."
+                    ),
+                ),
+            )
 
         return {
             "pending_tool_calls": pending_calls,
@@ -204,7 +281,34 @@ def build_incident_graph(
         for call in pending_calls:
             tool_name = call["tool"]
             args = call.get("args", {})
+            _record_trace(
+                state,
+                TraceEventDraft(
+                    phase="investigation",
+                    kind=TraceEventKind.TOOL_ACTION,
+                    status=TraceEventStatus.RUNNING,
+                    tool=tool_name,
+                    args=args,
+                ),
+            )
             result = await resolved_tool_registry.execute(tool_name, **args)
+
+            result_status = {
+                "success": TraceEventStatus.COMPLETED,
+                "empty": TraceEventStatus.UNAVAILABLE,
+                "error": TraceEventStatus.FAILED,
+            }.get(result.status, TraceEventStatus.FAILED)
+            _record_trace(
+                state,
+                TraceEventDraft(
+                    phase="investigation",
+                    kind=TraceEventKind.OBSERVATION,
+                    status=result_status,
+                    tool=tool_name,
+                    observation_summary=_safe_tool_summary(result.status, result.summary),
+                    evidence_ids=[item.id for item in result.evidence_items],
+                ),
+            )
 
             if result.evidence_items:
                 for item in result.evidence_items:
@@ -332,6 +436,7 @@ async def run_incident_graph(
     checkpointer: Optional[Any] = None,
     max_synthesis_attempts: int = 2,
     max_investigation_iterations: int = 5,
+    trace_recorder: Optional[TraceRecorder] = None,
 ) -> IncidentGraphState:
     """Invoke a compiled graph with a stable business/checkpoint identity."""
     graph = build_incident_graph(
@@ -342,6 +447,7 @@ async def run_incident_graph(
         max_synthesis_attempts=max_synthesis_attempts,
         max_investigation_iterations=max_investigation_iterations,
     )
+    resolved_trace_recorder = trace_recorder or TraceRecorder()
     initial: IncidentGraphState = {
         "alert": alert,
         "run_id": run_id or getattr(alert, "id", "unknown-run"),
@@ -353,6 +459,8 @@ async def run_incident_graph(
         "max_iterations": max_investigation_iterations,
         "pending_tool_calls": [],
         "agent_thoughts": [],
+        "trace_recorder": resolved_trace_recorder,
+        "trace_events": resolved_trace_recorder.events,
     }
     if bundle is not None:
         initial["bundle"] = bundle

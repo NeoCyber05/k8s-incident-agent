@@ -15,6 +15,7 @@ from aiops_its.platform_kernel.errors import NotFoundError
 from aiops_its.rca.domain import RcaRun, RcaState
 from aiops_its.rca.repository import RcaRepository
 from aiops_its.rca.schemas import EvidenceSchema, RcaReportSchema, RcaRunDetailSchema
+from aiops_its.rca.trace import trace_event_to_dict
 
 bff_router = APIRouter(prefix="/api/v1", tags=["bff"])
 
@@ -90,6 +91,10 @@ async def get_alert_detail(
                 "overall_confidence": latest_run.report.overall_confidence,
                 "agent_thoughts": getattr(latest_run.report, "agent_thoughts", []) or [],
                 "tool_calls": getattr(latest_run.report, "tool_calls", []) or [],
+                "trace_events": [
+                    trace_event_to_dict(event)
+                    for event in getattr(latest_run.report, "trace_events", [])
+                ],
                 "created_at": latest_run.report.created_at.isoformat(),
             }
 
@@ -177,6 +182,12 @@ async def get_rca_run_detail(
             overall_confidence=run.report.overall_confidence,
             schema_version=run.report.schema_version,
             created_at=run.report.created_at,
+            agent_thoughts=getattr(run.report, "agent_thoughts", []) or [],
+            tool_calls=getattr(run.report, "tool_calls", []) or [],
+            trace_events=[
+                trace_event_to_dict(event)
+                for event in getattr(run.report, "trace_events", [])
+            ],
         )
 
     evidence_schemas = [

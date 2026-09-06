@@ -54,8 +54,9 @@ class LabRunWorker:
                 return run
             try:
                 await self._advance(session, run)
-            except AIOpsLabRuntimeError:
-                run.fail("RUNTIME_UNAVAILABLE")
+            except AIOpsLabRuntimeError as exc:
+                logger.warning(f"Lab run {run.id} could not reach runtime: {exc.code}")
+                run.fail(exc.code)
             except Exception as exc:
                 logger.exception(f"Lab run {run.id} failed at {run.state.value}: {exc}")
                 run.fail(f"LAB_{type(exc).__name__.upper()}")

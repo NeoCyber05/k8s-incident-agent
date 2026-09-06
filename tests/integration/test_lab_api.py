@@ -9,6 +9,7 @@ from aiops_its.platform_kernel.database import Base
 from aiops_its.platform_kernel.config import settings
 from aiops_its.rca.persistence import RcaRunModel
 from aiops_its.lab.models import LabRunModel
+from aiops_its.lab.runtime_client import AIOpsLabRuntimeClient, AIOpsLabRuntimeError
 
 
 @pytest.fixture
@@ -95,6 +96,24 @@ def test_invalid_lab_run_request_has_explicit_validation_error(lab_client_and_fa
     response = client.post("/api/v1/lab/runs", json={"suite_id": "aiopslab"})
     assert response.status_code == 422
     assert response.json()["invalid_params"]
+
+
+def test_lab_readiness_reports_an_unreachable_runtime(lab_client_and_factory, monkeypatch) -> None:
+    async def unavailable(self):
+        raise AIOpsLabRuntimeError("runtime is unreachable", code="RUNTIME_UNREACHABLE")
+
+    monkeypatch.setattr(AIOpsLabRuntimeClient, "readiness", unavailable)
+    client, _ = lab_client_and_factory
+
+    response = client.get("/api/v1/lab/readiness")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "ready": False,
+        "runtime": False,
+        "kubernetes": False,
+        "code": "RUNTIME_UNREACHABLE",
+    }
 
 
 @pytest.mark.parametrize("environment", ["prod west", "prod/us", "x" * 65])

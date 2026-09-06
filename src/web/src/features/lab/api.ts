@@ -5,9 +5,16 @@ import {
   LabScenariosResponse,
   LabSuitesResponse,
   StartLabRunRequest,
+  LabReadiness,
 } from '../../api/types';
 
 const API_BASE = '/api/v1/lab';
+
+export async function fetchLabReadiness(): Promise<LabReadiness> {
+  const res = await fetch(`${API_BASE}/readiness`);
+  if (!res.ok) throw new Error(`Failed to check lab readiness: ${res.statusText}`);
+  return res.json();
+}
 
 export async function fetchLabSuites(): Promise<LabSuitesResponse> {
   const res = await fetch(`${API_BASE}/suites`);

@@ -27,6 +27,8 @@ class IncidentGraphState(TypedDict, total=False):
     max_iterations: int
     pending_tool_calls: list[dict[str, Any]]
     agent_thoughts: list[str]
+    trace_recorder: Any
+    trace_events: list[Any]
 
     # Synthesis/validation state.
     analysis_result: Any

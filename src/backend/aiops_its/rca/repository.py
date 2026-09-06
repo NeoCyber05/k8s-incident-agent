@@ -7,6 +7,7 @@ from sqlalchemy.orm import selectinload
 
 from aiops_its.rca.domain import EvidenceReference, RcaReport, RcaRun, RcaState
 from aiops_its.rca.persistence import EvidenceReferenceModel, RcaReportModel, RcaRunModel
+from aiops_its.rca.trace import trace_event_to_dict
 
 DEFAULT_CLAIM_LEASE_SECONDS = 300
 
@@ -272,5 +273,9 @@ class RcaRepository:
             created_at=report.created_at,
             agent_thoughts=getattr(report, "agent_thoughts", []),
             tool_calls=getattr(report, "tool_calls", []),
+            trace_events=[
+                trace_event_to_dict(event)
+                for event in getattr(report, "trace_events", [])
+            ],
         )
         self.session.add(model)

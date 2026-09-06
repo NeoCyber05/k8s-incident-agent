@@ -1,8 +1,9 @@
 from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StrictInt, field_validator
 
 from aiops_its.rca.domain import RcaState
+from aiops_its.rca.trace import TraceEventKind, TraceEventStatus
 
 
 class RootCause(BaseModel):
@@ -51,6 +52,21 @@ class EvidenceSchema(BaseModel):
     metadata: Dict[str, Any] = Field(default_factory=dict)
 
 
+class TraceEventSchema(BaseModel):
+    id: str
+    sequence: StrictInt = Field(..., gt=0)
+    phase: str
+    kind: TraceEventKind
+    status: TraceEventStatus
+    started_at: Optional[datetime] = None
+    completed_at: Optional[datetime] = None
+    rationale_summary: Optional[str] = None
+    tool: Optional[str] = None
+    redacted_args: Dict[str, Any] = Field(default_factory=dict)
+    observation_summary: Optional[str] = None
+    evidence_ids: List[str] = Field(default_factory=list)
+
+
 class RcaReportSchema(BaseModel):
     id: str
     run_id: str
@@ -63,6 +79,17 @@ class RcaReportSchema(BaseModel):
     created_at: datetime
     agent_thoughts: List[str] = Field(default_factory=list)
     tool_calls: List[Dict[str, Any]] = Field(default_factory=list)
+    trace_events: List[TraceEventSchema] = Field(default_factory=list)
+
+    @field_validator("trace_events")
+    @classmethod
+    def validate_trace_sequence(cls, events: List[TraceEventSchema]) -> List[TraceEventSchema]:
+        sequences = [event.sequence for event in events]
+        if any(sequence <= 0 for sequence in sequences) or any(
+            current <= previous for previous, current in zip(sequences, sequences[1:])
+        ):
+            raise ValueError("Trace event sequences must be strictly increasing positive integers")
+        return events
 
 
 class RcaRunDetailSchema(BaseModel):

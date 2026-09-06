@@ -63,6 +63,27 @@ export interface ToolCall {
   summary: string;
 }
 
+export type TraceEventKind = 'phase' | 'rationale' | 'tool_action' | 'observation' |
+  'evidence' | 'suggested_action' | 'approval' | 'execution_result';
+
+export type TraceEventStatus = 'pending' | 'running' | 'completed' | 'failed' |
+  'unavailable' | 'awaiting_approval' | 'approved' | 'rejected';
+
+export interface TraceEvent {
+  id: string;
+  sequence: number;
+  phase: string;
+  kind: TraceEventKind;
+  status: TraceEventStatus;
+  started_at?: string | null;
+  completed_at?: string | null;
+  rationale_summary?: string | null;
+  tool?: string | null;
+  redacted_args?: Record<string, unknown>;
+  observation_summary?: string | null;
+  evidence_ids: string[];
+}
+
 export interface RcaReport {
   id: string;
   summary: string;
@@ -72,6 +93,7 @@ export interface RcaReport {
   overall_confidence: number;
   agent_thoughts?: string[];
   tool_calls?: ToolCall[];
+  trace_events?: TraceEvent[];
   created_at: string;
 }
 
@@ -129,6 +151,13 @@ export interface IntegrationCatalogResponse {
 
 export type IntegrationConnectionStatus = 'UNKNOWN' | 'HEALTHY' | 'UNHEALTHY' | 'DISABLED';
 
+export type IntegrationErrorCategory =
+  | 'configuration'
+  | 'authorization'
+  | 'reachability'
+  | 'upstream_availability'
+  | 'unknown';
+
 export interface IntegrationConnection {
   connection_id: string;
   provider_id: string;
@@ -140,6 +169,8 @@ export interface IntegrationConnection {
   last_tested_at: string | null;
   created_at: string;
   updated_at: string;
+  last_error_code?: string | null;
+  last_error_message?: string | null;
 }
 
 export interface IntegrationConnectionRequest {
@@ -364,6 +395,13 @@ export interface LabRunReceipt {
   accepted: number;
   execution_mode: string;
   message: string;
+}
+
+export interface LabReadiness {
+  ready: boolean;
+  runtime: boolean;
+  kubernetes: boolean;
+  code: string | null;
 }
 
 export interface LabRun {

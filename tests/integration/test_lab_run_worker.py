@@ -8,6 +8,7 @@ from aiops_its.alerts.repository import AlertRepository
 from aiops_its.lab.models import LabRun, LabRunState, RecoveryStatus
 from aiops_its.lab.repository import LabRunRepository
 from aiops_its.lab.worker import LabRunWorker
+from aiops_its.lab.runtime_client import AIOpsLabRuntimeError
 from aiops_its.platform_kernel.database import Base
 from aiops_its.rca.domain import RcaRun, RcaState
 from aiops_its.rca.repository import RcaRepository
@@ -26,6 +27,11 @@ class FakeRuntime:
     async def recover(self, run_id: str):
         self.recover_calls += 1
         return {"run_id": run_id, "state": "RECOVERED", "fault_injected": True}
+
+
+class UnreachableRuntime(FakeRuntime):
+    async def start(self, problem_id: str):
+        raise AIOpsLabRuntimeError("runtime is unreachable", code="RUNTIME_UNREACHABLE")
 
 
 def make_run() -> LabRun:
@@ -116,3 +122,18 @@ async def test_worker_failure_after_fault_always_recovers(factory) -> None:
     assert failed.state is LabRunState.TIMED_OUT
     assert failed.recovery_status is RecoveryStatus.SUCCEEDED
     assert runtime.recover_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_worker_persists_the_specific_runtime_failure_code(factory) -> None:
+    run = make_run()
+    async with factory() as session:
+        await LabRunRepository(session).create(run)
+
+    await LabRunWorker(factory, UnreachableRuntime()).process(run.id)
+
+    async with factory() as session:
+        failed = await LabRunRepository(session).get(run.id)
+    assert failed is not None
+    assert failed.state is LabRunState.FAILED
+    assert failed.failure_code == "RUNTIME_UNREACHABLE"

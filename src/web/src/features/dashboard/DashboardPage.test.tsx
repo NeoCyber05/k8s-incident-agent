@@ -1,6 +1,7 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
 import { DashboardPage } from './DashboardPage';
 import * as api from './api';
 import type { DashboardOverviewResponse } from '../../api/types';
@@ -42,7 +43,7 @@ vi.mock('../lab/api', () => ({
   }),
 }));
 
-function renderWithClient(ui: React.ReactElement) {
+function renderDashboard(ui: React.ReactElement = <DashboardPage />) {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: {
@@ -52,8 +53,8 @@ function renderWithClient(ui: React.ReactElement) {
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      {ui}
-    </QueryClientProvider>
+      <MemoryRouter>{ui}</MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
@@ -107,36 +108,143 @@ describe('DashboardPage', () => {
     vi.clearAllMocks();
   });
 
-  it('renders initial dashboard structure', () => {
+  it('renders the operational overview heading while data is pending', () => {
     vi.mocked(api.fetchDashboardOverview).mockReturnValue(new Promise(() => {}));
-    renderWithClient(<DashboardPage />);
-    expect(screen.getByText(/Observability Dashboard/i)).toBeInTheDocument();
+    renderDashboard();
+    expect(screen.getByRole('heading', { name: 'Tổng quan vận hành' })).toBeInTheDocument();
   });
 
-  it('renders system metrics and subtabs once loaded', async () => {
-    vi.mocked(api.fetchDashboardOverview).mockResolvedValue(mockOverviewData);
-    renderWithClient(<DashboardPage />);
-
-    await waitFor(() => {
-      expect(screen.getByText(/Observability Dashboard/i)).toBeInTheDocument();
+  it('renders incident pressure, telemetry work surface, and critical deep-link', async () => {
+    vi.mocked(api.fetchDashboardOverview).mockResolvedValue({
+      ...mockOverviewData,
+      alerts_summary: { total: 3, firing: 2, critical: 1, warning: 1 },
     });
+    renderDashboard();
 
-    // Check KPI metrics
-    expect(screen.getByText('Throughput (RPS)')).toBeInTheDocument();
-    expect(screen.getByText('5xx Error Ratio')).toBeInTheDocument();
-    expect(screen.getByText('p95 Latency')).toBeInTheDocument();
-    expect(screen.getByText('Prometheus Targets')).toBeInTheDocument();
-    expect(screen.getByText('Active Incidents')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Tổng quan vận hành' })).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: /xem sự cố nghiêm trọng/i })).toHaveAttribute(
+      'href',
+      '/?severity=critical&status=FIRING',
+    );
+    expect(screen.getByRole('region', { name: 'Áp lực sự cố' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Tín hiệu telemetry' })).toBeInTheDocument();
+  });
 
-    // Check navigation tabs
-    expect(screen.getByRole('button', { name: /Metrics & Services/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /PromQL Studio/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Loki Logs/i })).toBeInTheDocument();
+  it('keeps the compact status strip to at most four summary items', async () => {
+    vi.mocked(api.fetchDashboardOverview).mockResolvedValue({
+      ...mockOverviewData,
+      alerts_summary: { total: 3, firing: 2, critical: 1, warning: 1 },
+    });
+    renderDashboard();
+
+    await screen.findByRole('region', { name: 'Áp lực sự cố' });
+
+    const summaryItems = document.querySelectorAll('.status-summary-item');
+    expect(summaryItems.length).toBeGreaterThan(0);
+    expect(summaryItems.length).toBeLessThanOrEqual(4);
+    expect(document.querySelectorAll('.kpi-box').length).toBe(0);
+    expect(screen.queryByText('Throughput (RPS)')).not.toBeInTheDocument();
+    expect(screen.queryByText('Active Incidents')).not.toBeInTheDocument();
+  });
+
+  it('links firing and warning counts into filtered incident routes', async () => {
+    vi.mocked(api.fetchDashboardOverview).mockResolvedValue({
+      ...mockOverviewData,
+      alerts_summary: { total: 3, firing: 2, critical: 1, warning: 1 },
+    });
+    renderDashboard();
+
+    await screen.findByRole('region', { name: 'Áp lực sự cố' });
+
+    expect(screen.getByRole('link', { name: /sự cố đang xảy ra/i })).toHaveAttribute(
+      'href',
+      '/?status=FIRING',
+    );
+    expect(screen.getByRole('link', { name: /sự cố cảnh báo/i })).toHaveAttribute(
+      'href',
+      '/?severity=warning&status=FIRING',
+    );
+  });
+
+  it('shows an empty state when the system is quiet', async () => {
+    vi.mocked(api.fetchDashboardOverview).mockResolvedValue(mockOverviewData);
+    renderDashboard();
+
+    const pressure = await screen.findByRole('region', { name: 'Áp lực sự cố' });
+    expect(within(pressure).getByRole('status')).toHaveAttribute('data-state', 'empty');
+    expect(within(pressure).getByText(/không có sự cố ưu tiên/i)).toBeInTheDocument();
+  });
+
+  it('shows unavailable telemetry when the source is down', async () => {
+    vi.mocked(api.fetchDashboardOverview).mockResolvedValue({
+      ...mockOverviewData,
+      loki: { status: 'DOWN', active_services: [], stream_count: 0 },
+    });
+    renderDashboard();
+
+    await screen.findByRole('region', { name: 'Áp lực sự cố' });
+
+    const telemetry = screen.getByRole('region', { name: 'Tín hiệu telemetry' });
+    expect(within(telemetry).getByRole('status')).toHaveAttribute('data-state', 'unavailable');
+  });
+
+  it('shows a fetch error with retry', async () => {
+    vi.mocked(api.fetchDashboardOverview).mockRejectedValue(new Error('overview failed'));
+    renderDashboard();
+
+    expect(await screen.findByRole('alert')).toHaveAttribute('data-state', 'error');
+    const retry = screen.getByRole('button', { name: /thử lại/i });
+    retry.focus();
+    expect(retry).toHaveFocus();
+  });
+
+  it('does not use an em dash as a stand-in for missing or zero values', async () => {
+    vi.mocked(api.fetchDashboardOverview).mockResolvedValue({
+      ...mockOverviewData,
+      services: [
+        ...mockOverviewData.services,
+        {
+          name: 'geo',
+          type: 'Go',
+          port: 8080,
+          status: 'UP',
+          endpoint: 'http://localhost:8080',
+        },
+      ],
+    });
+    renderDashboard();
+
+    await screen.findByText('geo');
+    expect(screen.getByText('geo')).toBeInTheDocument();
+    expect(screen.queryByText('—')).not.toBeInTheDocument();
+    expect(screen.queryByText('–')).not.toBeInTheDocument();
+  });
+
+  it('keeps telemetry explorers below the operational overview', async () => {
+    vi.mocked(api.fetchDashboardOverview).mockResolvedValue(mockOverviewData);
+    renderDashboard();
+
+    const pressure = await screen.findByRole('region', { name: 'Áp lực sự cố' });
+    const telemetry = screen.getByRole('region', { name: 'Tín hiệu telemetry' });
+    expect(pressure.compareDocumentPosition(telemetry) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    expect(within(telemetry).getByRole('button', { name: /số liệu & dịch vụ/i })).toBeInTheDocument();
+    expect(within(telemetry).getByRole('button', { name: /promql/i })).toBeInTheDocument();
+    expect(within(telemetry).getByRole('button', { name: /nhật ký loki/i })).toBeInTheDocument();
+
+    const promqlTab = within(telemetry).getByRole('button', { name: /promql/i });
+    promqlTab.focus();
+    expect(promqlTab).toHaveFocus();
+    fireEvent.click(promqlTab);
+    expect(screen.getByPlaceholderText(/promql/i)).toBeInTheDocument();
+
+    fireEvent.click(within(telemetry).getByRole('button', { name: /nhật ký loki/i }));
+    expect(screen.getByLabelText(/dịch vụ/i)).toBeInTheDocument();
   });
 
   it('scopes overview to the selected AIOpsLab application', async () => {
     vi.mocked(api.fetchDashboardOverview).mockResolvedValue(mockOverviewData);
-    renderWithClient(<DashboardPage />);
+    renderDashboard();
     await screen.findByRole('option', { name: 'Social Network' });
     const select = screen.getByRole('combobox', { name: 'Ứng dụng' });
     fireEvent.change(select, { target: { value: 'social-network' } });

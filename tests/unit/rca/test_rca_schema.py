@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from aiops_its.rca.schemas import RcaAnalysisResult, RootCause
+from aiops_its.rca.schemas import RcaAnalysisResult, RcaReportSchema, RootCause
 
 
 @pytest.fixture
@@ -59,3 +59,56 @@ def test_rca_schema_rejects_empty_evidence_ids(valid_llm_json):
 
     with pytest.raises(ValidationError):
         RcaAnalysisResult.model_validate(invalid_data)
+
+
+def _valid_report_payload():
+    return {
+        "id": "report-1",
+        "run_id": "run-1",
+        "summary": "Database latency increased",
+        "root_causes": [{
+            "rank": 1,
+            "title": "Connection pool pressure",
+            "explanation": "Pool wait time increased",
+            "confidence": 0.8,
+            "evidence_ids": ["ev-1"],
+        }],
+        "suggested_actions": [],
+        "overall_confidence": 0.8,
+        "created_at": "2026-09-06T10:00:00Z",
+    }
+
+
+def _trace_event(sequence):
+    return {
+        "id": f"trace-{sequence}",
+        "sequence": sequence,
+        "phase": "collect",
+        "kind": "observation",
+        "status": "completed",
+        "evidence_ids": [],
+    }
+
+
+def test_rca_report_schema_accepts_absent_legacy_trace():
+    report = RcaReportSchema.model_validate(_valid_report_payload())
+
+    assert report.trace_events == []
+
+
+@pytest.mark.parametrize("sequences", ([1, 1], [2, 1]))
+def test_rca_report_schema_rejects_duplicate_or_unordered_trace_sequences(sequences):
+    payload = _valid_report_payload()
+    payload["trace_events"] = [_trace_event(sequence) for sequence in sequences]
+
+    with pytest.raises(ValidationError, match="strictly increasing positive"):
+        RcaReportSchema.model_validate(payload)
+
+
+@pytest.mark.parametrize("sequence", (True, "1", 1.0, 0, -1))
+def test_rca_report_schema_rejects_coerced_or_non_positive_trace_sequences(sequence):
+    payload = _valid_report_payload()
+    payload["trace_events"] = [_trace_event(sequence)]
+
+    with pytest.raises(ValidationError):
+        RcaReportSchema.model_validate(payload)

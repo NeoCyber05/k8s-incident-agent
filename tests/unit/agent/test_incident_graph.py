@@ -3,8 +3,10 @@ from datetime import datetime, timezone
 import pytest
 
 from aiops_its.agent.incident.graph import run_incident_graph
+from aiops_its.agent.tools import ToolResult
 from aiops_its.rca.evidence import EvidenceBundle, EvidenceItem
 from aiops_its.rca.schemas import RcaAnalysisResult
+from aiops_its.rca.trace import TraceEventKind, TraceEventStatus, TraceRecorder
 from aiops_its.alerts.domain import AlertRecord
 
 
@@ -162,3 +164,61 @@ async def test_graph_react_loop_incorporates_runbook_evidence():
     assert result["validation_error"] is None
     assert result["analysis_result"].root_causes[0].evidence_ids == [runbook_evidence_id]
 
+
+@pytest.mark.asyncio
+async def test_graph_records_rationale_then_tool_action_then_observation():
+    recorder = TraceRecorder()
+    result = await run_incident_graph(
+        _alert(),
+        FakeCollector(_bundle()),
+        FakeProvider("ev-test-metric"),
+        trace_recorder=recorder,
+    )
+
+    kinds = [event.kind for event in recorder.events]
+    rationale_index = kinds.index(TraceEventKind.RATIONALE)
+    action_index = kinds.index(TraceEventKind.TOOL_ACTION)
+    observation_index = kinds.index(TraceEventKind.OBSERVATION)
+    assert rationale_index < action_index < observation_index
+    assert recorder.events[action_index].tool == "search_runbooks"
+    assert recorder.events[action_index].status == TraceEventStatus.RUNNING
+    assert recorder.events[observation_index].status == TraceEventStatus.COMPLETED
+    assert recorder.events[observation_index].evidence_ids
+    assert result["trace_events"] is recorder.events
+
+
+@pytest.mark.asyncio
+async def test_graph_retains_failed_tool_event_with_redacted_safe_summary():
+    class FailedToolRegistry:
+        def get(self, name):
+            return object() if name == "search_runbooks" else None
+
+        async def execute(self, name, **kwargs):
+            return ToolResult(
+                status="error",
+                summary="password=hunter2",
+                error="token=private-token",
+            )
+
+    alert = _alert()
+    alert.service = "checkout?token=private-token"
+    recorder = TraceRecorder()
+    result = await run_incident_graph(
+        alert,
+        FakeCollector(_bundle()),
+        FakeProvider("ev-test-metric"),
+        tool_registry=FailedToolRegistry(),
+        trace_recorder=recorder,
+    )
+
+    action, observation = [
+        event
+        for event in recorder.events
+        if event.tool == "search_runbooks"
+    ]
+    assert action.status == TraceEventStatus.RUNNING
+    assert "private-token" not in repr(action.redacted_args)
+    assert observation.status == TraceEventStatus.FAILED
+    assert "hunter2" not in (observation.observation_summary or "")
+    assert "private-token" not in (observation.observation_summary or "")
+    assert result["status"] == "completed"

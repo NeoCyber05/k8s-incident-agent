@@ -1,10 +1,11 @@
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy import DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from aiops_its.platform_kernel.database import Base
 from aiops_its.rca.domain import EvidenceReference, RcaReport, RcaRun, RcaState
+from aiops_its.rca.trace import trace_event_from_dict
 
 
 class RcaRunModel(Base):
@@ -105,6 +106,9 @@ class RcaReportModel(Base):
     )
     agent_thoughts: Mapped[Optional[List[str]]] = mapped_column(JSON, default=list, nullable=True)
     tool_calls: Mapped[Optional[List[Dict[str, Any]]]] = mapped_column(JSON, default=list, nullable=True)
+    trace_events: Mapped[Optional[List[Dict[str, Any]]]] = mapped_column(
+        JSON, default=list, nullable=True, server_default=text("'[]'")
+    )
 
     run: Mapped[RcaRunModel] = relationship("RcaRunModel", back_populates="report")
 
@@ -121,4 +125,5 @@ class RcaReportModel(Base):
             created_at=self.created_at,
             agent_thoughts=self.agent_thoughts or [],
             tool_calls=self.tool_calls or [],
+            trace_events=[trace_event_from_dict(event) for event in (self.trace_events or [])],
         )

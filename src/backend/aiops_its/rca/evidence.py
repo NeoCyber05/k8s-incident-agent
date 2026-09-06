@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 import httpx
 
 from aiops_its.alerts.domain import AlertRecord
@@ -24,6 +24,7 @@ from aiops_its.rca.service_registry import (
     load_configured_service_registry,
     load_configured_signal_families,
 )
+from aiops_its.rca.trace import TraceEventDraft, TraceEventKind, TraceEventStatus
 
 logger = get_logger("aiops_its.rca.evidence")
 
@@ -542,6 +543,7 @@ class EvidenceCollector:
         metric_registry: Optional[MetricQueryRegistry] = None,
         pattern_analyzer: Optional[LogPatternAnalyzer] = None,
         evidence_gateway: Optional[Any] = None,
+        trace_sink: Optional[Callable[[TraceEventDraft], None]] = None,
     ):
         self.prom_client = prom_client or PrometheusEvidenceClient()
         self.registry = registry or load_configured_log_profiles()
@@ -555,6 +557,7 @@ class EvidenceCollector:
         # production collector must never import the Lab provider implicitly.
         self.benchmark_provider = benchmark_provider
         self.evidence_gateway = evidence_gateway
+        self.trace_sink = trace_sink
         if isinstance(self.prom_client, PrometheusEvidenceClient):
             self.prom_client.registry = self.metric_registry
         if isinstance(self.loki_client, LokiEvidenceClient):
@@ -621,7 +624,49 @@ class EvidenceCollector:
                 **resolution.metadata,
             }
 
-    async def collect(self, alert: AlertRecord) -> EvidenceBundle:
+    async def collect(
+        self,
+        alert: AlertRecord,
+        trace_sink: Optional[Callable[[TraceEventDraft], None]] = None,
+    ) -> EvidenceBundle:
+        sink = trace_sink or self.trace_sink
+
+        def emit(
+            *,
+            kind: TraceEventKind,
+            status: TraceEventStatus,
+            tool: str,
+            args: Optional[Dict[str, Any]] = None,
+            summary: Optional[str] = None,
+            evidence_ids: Optional[List[str]] = None,
+        ) -> None:
+            if sink is None:
+                return
+            sink(
+                TraceEventDraft(
+                    phase="collection",
+                    kind=kind,
+                    status=status,
+                    tool=tool,
+                    args=args or {},
+                    observation_summary=summary,
+                    evidence_ids=evidence_ids or [],
+                )
+            )
+
+        def observe(tool: str, items: List[EvidenceItem]) -> None:
+            emit(
+                kind=TraceEventKind.OBSERVATION,
+                status=(TraceEventStatus.COMPLETED if items else TraceEventStatus.UNAVAILABLE),
+                tool=tool,
+                summary=(
+                    f"Collected {len(items)} bounded evidence item(s)."
+                    if items
+                    else "The source returned no usable evidence for the incident window."
+                ),
+                evidence_ids=[item.id for item in items],
+            )
+
         now = datetime.now(timezone.utc)
         raw_start = alert.starts_at or now
         if raw_start.tzinfo is None:
@@ -640,18 +685,38 @@ class EvidenceCollector:
 
         bundle = EvidenceBundle(alert_id=alert.id, window=window)
         if self.benchmark_provider is not None:
+            tool = "benchmark_evidence.collect"
+            emit(
+                kind=TraceEventKind.TOOL_ACTION,
+                status=TraceEventStatus.RUNNING,
+                tool=tool,
+                args={"alert_id": alert.id, "service": alert.service, "window": window},
+            )
             try:
-                bundle.items.extend(
-                    await self.benchmark_provider.collect(alert, start_time, end_time)
-                )
+                items = await self.benchmark_provider.collect(alert, start_time, end_time)
+                bundle.items.extend(items)
+                observe(tool, items)
             except Exception as ex:
                 logger.warning(f"Benchmark fixture collection failed: {ex}")
                 bundle.unavailable_sources.append("BENCHMARK_FIXTURE")
+                emit(
+                    kind=TraceEventKind.OBSERVATION,
+                    status=TraceEventStatus.FAILED,
+                    tool=tool,
+                    summary="Benchmark evidence collection failed.",
+                )
 
         # Once enabled, all live evidence is routed through the typed gateway.
         # Lab compositions can still pass an explicit benchmark provider above;
         # no production path imports or constructs one implicitly.
         if self.evidence_gateway is not None and getattr(settings, "PROVIDER_GATEWAY_ENABLED", False):
+            tool = "evidence_gateway.collect"
+            emit(
+                kind=TraceEventKind.TOOL_ACTION,
+                status=TraceEventStatus.RUNNING,
+                tool=tool,
+                args={"alert_id": alert.id, "service": alert.service, "window": window},
+            )
             try:
                 from aiops_its.agent.incident.input_policy import InvestigationInputPolicy
 
@@ -660,12 +725,20 @@ class EvidenceCollector:
                     {"window": window, "alert_id": alert.id},
                 )
                 if gateway_bundle is not None:
+                    observe(tool, list(gateway_bundle.items))
                     return gateway_bundle
+                observe(tool, [])
             except Exception as ex:
                 logger.warning(f"Provider evidence gateway failed: {ex}")
                 for source in ("PROMETHEUS", "LOKI"):
                     if source not in bundle.unavailable_sources:
                         bundle.unavailable_sources.append(source)
+                emit(
+                    kind=TraceEventKind.OBSERVATION,
+                    status=TraceEventStatus.FAILED,
+                    tool=tool,
+                    summary="Provider evidence gateway collection failed.",
+                )
                 return bundle
         params = {"service": alert.service, "environment": alert.environment}
         params["telemetry_source"] = alert.labels.get("telemetry_source", "vietops-local")
@@ -714,16 +787,42 @@ class EvidenceCollector:
 
         # Collect Prometheus
         for t_id in prom_templates:
+            tool = "query_prometheus_metric"
+            emit(
+                kind=TraceEventKind.TOOL_ACTION,
+                status=TraceEventStatus.RUNNING,
+                tool=tool,
+                args={"template_id": t_id, **params, "window": window},
+            )
             try:
                 items = await self.prom_client.query(t_id, params, start_time, end_time)
                 bundle.items.extend(items)
+                observe(tool, items)
             except Exception as ex:
                 logger.warning(f"Prometheus query failed for {t_id}: {ex}")
                 if "PROMETHEUS" not in bundle.unavailable_sources:
                     bundle.unavailable_sources.append("PROMETHEUS")
+                emit(
+                    kind=TraceEventKind.OBSERVATION,
+                    status=TraceEventStatus.FAILED,
+                    tool=tool,
+                    summary=f"Prometheus query '{t_id}' failed.",
+                )
 
         # Collect Loki
         for requested_log_type, profile_version, t_id in planned_log_queries:
+            tool = "query_loki_logs"
+            emit(
+                kind=TraceEventKind.TOOL_ACTION,
+                status=TraceEventStatus.RUNNING,
+                tool=tool,
+                args={
+                    "template_id": t_id,
+                    "log_type": requested_log_type,
+                    **params,
+                    "window": window,
+                },
+            )
             try:
                 try:
                     items = await self.loki_client.query(
@@ -741,10 +840,17 @@ class EvidenceCollector:
                     items = await self.loki_client.query(t_id, params, start_time, end_time)
                 self._annotate_log_items(items, requested_log_type, profile_version, params)
                 bundle.items.extend(items)
+                observe(tool, items)
             except Exception as ex:
                 logger.warning(f"Loki query failed for {t_id}: {ex}")
                 if "LOKI" not in bundle.unavailable_sources:
                     bundle.unavailable_sources.append("LOKI")
+                emit(
+                    kind=TraceEventKind.OBSERVATION,
+                    status=TraceEventStatus.FAILED,
+                    tool=tool,
+                    summary=f"Loki query '{t_id}' failed.",
+                )
 
         # If live Loki logs were collected, prefer real log streams over static benchmark fixtures
         live_log_items = [
