@@ -58,6 +58,7 @@ describe('AppLayout', () => {
     expect(screen.getByRole('link', { name: /sự cố/i })).toHaveAttribute('href', '/');
     expect(screen.getByRole('link', { name: /mô phỏng/i })).toHaveAttribute('href', '/lab');
     expect(screen.getByRole('link', { name: /integrations/i })).toHaveAttribute('href', '/integrations');
+    expect(screen.getByRole('link', { name: /trợ lý ai/i })).toHaveAttribute('href', '/assistant');
   });
 
   it('persists a desktop sidebar collapse choice under the dedicated key', () => {

@@ -1,0 +1,187 @@
+"""LLM boundary for the conversational graph.
+
+The graph owns routing and tool execution. This adapter only turns model
+output into a typed decision or streams final answer text.
+"""
+
+from __future__ import annotations
+
+import json
+from hashlib import sha256
+from typing import Any, AsyncIterator, Protocol, Sequence
+
+import litellm
+
+from aiops_its.agent.chat.schemas import ChatDecision
+from aiops_its.platform_kernel.config import settings
+from aiops_its.platform_kernel.observability import get_logger
+
+logger = get_logger("aiops_its.agent.chat")
+
+_PUBLIC_TOOL_NAMES = {
+    "query_prometheus_metric": "dữ liệu metrics từ Prometheus",
+    "query_loki_logs": "logs từ Loki",
+    "search_runbooks": "kho runbook",
+    "inspect_lab_runs": "trạng thái các phiên mô phỏng",
+}
+
+
+class ChatModelProvider(Protocol):
+    async def decide(
+        self,
+        messages: Sequence[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        require_tool: bool = False,
+    ) -> ChatDecision:
+        ...
+
+    async def stream_answer(self, messages: Sequence[dict[str, Any]]) -> AsyncIterator[str]:
+        ...
+
+
+class LiteLlmChatProvider:
+    def __init__(
+        self,
+        model: str | None = None,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        timeout: float | None = None,
+    ) -> None:
+        self.model = model or settings.LLM_MODEL
+        self.api_key = api_key or settings.LLM_API_KEY
+        self.base_url = base_url or settings.LLM_BASE_URL
+        self.timeout = timeout or settings.LLM_TIMEOUT_SECONDS
+
+    @staticmethod
+    def _decision_messages(messages: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [
+            {
+                "role": "system",
+                "content": (
+                    "You are the read-only VietOps operations assistant. Use only the provided "
+                    "read-only tools. Return JSON with exactly: kind ('respond' or 'call_tool'), "
+                    "message (brief user-facing narration, never private chain-of-thought), and "
+                    "tool_calls (id, name, arguments). If tools are needed, explain the next check "
+                    "in message before selecting them. Use the same language as the user's latest "
+                    "message and a concise professional tone. Never invent tool results."
+                ),
+            },
+            *messages,
+        ]
+
+    @staticmethod
+    def _tool_call_decision(message: Any) -> ChatDecision | None:
+        native_calls = getattr(message, "tool_calls", None) or []
+        if not native_calls:
+            return None
+
+        calls = []
+        for index, native_call in enumerate(native_calls):
+            function = getattr(native_call, "function", None)
+            name = getattr(function, "name", "")
+            raw_arguments = getattr(function, "arguments", "{}") or "{}"
+            try:
+                arguments = json.loads(raw_arguments) if isinstance(raw_arguments, str) else raw_arguments
+            except json.JSONDecodeError:
+                arguments = {}
+            raw_call_id = str(getattr(native_call, "id", None) or f"tool-call-{index + 1}")
+            call_id = (
+                raw_call_id
+                if len(raw_call_id) <= 128
+                else f"tool-call-{sha256(raw_call_id.encode('utf-8')).hexdigest()[:24]}"
+            )
+            calls.append({"id": str(call_id), "name": str(name), "arguments": arguments})
+
+        content = getattr(message, "content", None)
+        narration = str(content).strip() if content else ""
+        if not narration:
+            names = ", ".join(_PUBLIC_TOOL_NAMES.get(call["name"], call["name"]) for call in calls)
+            narration = f"Trợ lý sẽ truy vấn {names} để thu thập dữ liệu cần thiết."
+        return ChatDecision(kind="call_tool", message=narration[:2_000], tool_calls=calls)
+
+    @staticmethod
+    def _text_decision(content: Any) -> ChatDecision:
+        text = str(content or "").strip()
+        if not text:
+            return ChatDecision(kind="respond", message="Mình chưa nhận được nội dung trả lời từ model.")
+        try:
+            return ChatDecision.model_validate_json(text)
+        except (ValueError, TypeError):
+            return ChatDecision(kind="respond", message=text[:2_000])
+
+    async def decide(
+        self,
+        messages: Sequence[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        require_tool: bool = False,
+    ) -> ChatDecision:
+        request: dict[str, Any] = {
+            "model": self.model,
+            "messages": self._decision_messages(messages),
+            "tools": tools or None,
+            "api_key": self.api_key,
+            "base_url": self.base_url,
+            "timeout": self.timeout,
+        }
+        # Gemini rejects response_format=json_object when function calling is
+        # enabled. Native tool calls are already structured, so only request a
+        # JSON response when there are no tools available.
+        if not tools:
+            request["response_format"] = {"type": "json_object"}
+        elif require_tool:
+            request["tool_choice"] = "required"
+        response = await litellm.acompletion(**request)
+        model_message = response.choices[0].message
+        return self._tool_call_decision(model_message) or self._text_decision(model_message.content)
+
+    async def stream_answer(self, messages: Sequence[dict[str, Any]]) -> AsyncIterator[str]:
+        response = await litellm.acompletion(
+            model=self.model,
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "Answer the operator using only the conversation and tool observations. "
+                        "Be concise, cite concrete observations, state limitations, and do not "
+                        "reveal private chain-of-thought. Write the entire answer in the same "
+                        "language as the user's latest message. Translate tool summaries instead "
+                        "of copying them, and never reproduce internal evidence wrappers or field labels. "
+                        "Maintain a professional operations tone."
+                    ),
+                },
+                *messages,
+            ],
+            api_key=self.api_key,
+            base_url=self.base_url,
+            timeout=self.timeout,
+            stream=True,
+        )
+        async for chunk in response:
+            delta = getattr(chunk.choices[0].delta, "content", None)
+            if delta:
+                yield str(delta)
+
+
+class FakeChatModelProvider:
+    """Small deterministic provider used by focused graph tests."""
+
+    def __init__(self, decisions: list[ChatDecision], answer: str = "") -> None:
+        self.decisions = list(decisions)
+        self.answer = answer
+
+    async def decide(
+        self,
+        messages: Sequence[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        require_tool: bool = False,
+    ) -> ChatDecision:
+        if not self.decisions:
+            raise RuntimeError("fake provider has no scripted decision")
+        return self.decisions.pop(0)
+
+    async def stream_answer(self, messages: Sequence[dict[str, Any]]) -> AsyncIterator[str]:
+        if self.answer:
+            yield self.answer

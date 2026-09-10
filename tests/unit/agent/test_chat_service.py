@@ -1,0 +1,51 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from aiops_its.agent.chat.provider import FakeChatModelProvider
+from aiops_its.agent.chat.schemas import ChatDecision, ChatRequest
+from aiops_its.agent.chat.service import ChatRunService
+from aiops_its.agent.tools import ToolResult
+
+
+class Registry:
+    def get(self, name):
+        return object() if name == "query_prometheus" else None
+
+    def to_llm_tools(self):
+        return [{"type": "function", "function": {"name": "query_prometheus"}}]
+
+    async def execute(self, name, **kwargs):
+        return ToolResult(status="success", summary="Metric query completed")
+
+
+@pytest.mark.asyncio
+async def test_service_stream_emits_ordered_sse_frames():
+    provider = FakeChatModelProvider(
+        [
+            ChatDecision(
+                kind="call_tool",
+                message="Mình sẽ kiểm tra metric.",
+                tool_calls=[{"id": "call-1", "name": "query_prometheus", "arguments": {}}],
+            ),
+            ChatDecision(kind="respond", message="Đã kiểm tra xong."),
+        ]
+    )
+    service = ChatRunService(provider=provider, tool_registry=Registry())
+
+    frames = [chunk async for chunk in service.stream(ChatRequest(message="Kiểm tra CPU"))]
+    events = [chunk.decode("utf-8").splitlines()[0].removeprefix("event: ") for chunk in frames]
+    sequences = [json.loads(chunk.decode("utf-8").split("data: ", 1)[1])['sequence'] for chunk in frames]
+
+    assert events == [
+        "run_started",
+        "agent_message",
+        "tool_started",
+        "tool_completed",
+        "answer_started",
+        "answer_delta",
+        "run_completed",
+    ]
+    assert sequences == sorted(sequences)
