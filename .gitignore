@@ -18,6 +18,13 @@ build/
 .superpowers/
 docs/superpowers/
 infra/local/logs/*
+*.exe
+*.log
+.tmp-*
+AIOpsLab/
+repo_reference/
+.agents/
+
 
 # Local credentials and API-key material
 **/apikey*/

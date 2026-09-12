@@ -293,3 +293,44 @@ async def test_legacy_rca_report_round_trip_defaults_missing_trace_to_empty(test
     assert fetched_run.report.trace_events == []
     assert fetched_run.report.agent_thoughts == ["Checked historical context"]
     assert fetched_run.report.tool_calls == [{"tool": "query_metrics", "status": "completed"}]
+
+
+def test_action_control_plane_migration_upgrade_and_downgrade(monkeypatch):
+    migration = import_module("aiops_its.migrations.versions.010_action_control_plane")
+    engine = create_engine("sqlite:///:memory:")
+    try:
+        with engine.begin() as connection:
+            operations = Operations(MigrationContext.configure(connection))
+            monkeypatch.setattr(migration, "op", operations)
+
+            migration.upgrade()
+
+            tables = set(inspect(connection).get_table_names())
+            assert {
+                "action_request",
+                "action_approval",
+                "action_execution",
+                "action_audit_event",
+            }.issubset(tables)
+            request_columns = {
+                column["name"]
+                for column in inspect(connection).get_columns("action_request")
+            }
+            assert {
+                "id",
+                "idempotency_key",
+                "fingerprint",
+                "state",
+                "lock_version",
+                "claimed_at",
+            }.issubset(request_columns)
+
+            migration.downgrade()
+            assert not {
+                "action_request",
+                "action_approval",
+                "action_execution",
+                "action_audit_event",
+            }.intersection(inspect(connection).get_table_names())
+    finally:
+        engine.dispose()

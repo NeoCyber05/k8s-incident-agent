@@ -20,13 +20,45 @@ class BenchmarkProtocolError(ValueError):
 
 _ACTION_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _FENCED_BLOCK_RE = re.compile(r"```(?:python|py)?\s*(.*?)```", re.IGNORECASE | re.DOTALL)
+_ALWAYS_APPROVAL_ACTIONS = frozenset({"exec_shell", "submit"})
+_READ_ACTIONS = frozenset(
+    {
+        "get_logs",
+        "get_metrics",
+        "get_traces",
+        "get_available_actions",
+        "get_microservice_operations",
+    }
+)
+_DETECTION_VALUES = frozenset({"Yes", "No"})
+_ANALYSIS_SYSTEM_LEVELS = frozenset(
+    {"Hardware", "Operating System", "Virtualization", "Application"}
+)
+_ANALYSIS_FAULT_TYPES = frozenset(
+    {
+        "Misconfiguration",
+        "Code Defect",
+        "Authentication Issue",
+        "Network/Storage Issue",
+        "Operation Error",
+        "Dependency Problem",
+    }
+)
 
 
 @dataclass(frozen=True)
 class ActionCapability:
     name: str
     requires_write: bool = False
+    requires_approval: bool = False
     description: str = ""
+
+
+@dataclass(frozen=True)
+class BenchmarkActionClassification:
+    requires_approval: bool
+    allowed: bool = True
+    code: str | None = None
 
 
 @dataclass(frozen=True)
@@ -72,13 +104,19 @@ class BenchmarkCapabilities:
             if not isinstance(name, str) or not _ACTION_NAME_RE.fullmatch(name):
                 raise BenchmarkProtocolError(f"Invalid advertised action name: {name!r}")
             spec = raw_spec if isinstance(raw_spec, Mapping) else {}
+            description = (
+                str(raw_spec)
+                if isinstance(raw_spec, str)
+                else str(spec.get("description", ""))
+            )
             requires_write = bool(
                 spec.get("requires_write", spec.get("write", spec.get("mutates", False)))
             )
             capabilities[name] = ActionCapability(
                 name=name,
                 requires_write=requires_write,
-                description=str(spec.get("description", "")),
+                requires_approval=_requires_approval(name, spec),
+                description=description,
             )
         return cls(actions=capabilities, allow_write=allow_write)
 
@@ -92,7 +130,79 @@ class BenchmarkCapabilities:
             raise BenchmarkProtocolError(
                 f"Benchmark write action {action.name!r} is disabled for this adapter"
             )
-        return replace(action, requires_write=capability.requires_write)
+        return replace(
+            action,
+            requires_write=capability.requires_write,
+        )
+
+
+def _requires_approval(name: str, spec: Mapping[str, Any]) -> bool:
+    action_type = str(spec.get("action_type") or spec.get("type") or "").lower()
+    if name in _ALWAYS_APPROVAL_ACTIONS or action_type in {"write", "submit"}:
+        return True
+    if action_type == "read" or spec.get("read") is True or name in _READ_ACTIONS:
+        return False
+    if name.startswith("get_"):
+        return False
+    return True
+
+
+def classify_benchmark_action(
+    family: str,
+    action: BenchmarkAction,
+    *,
+    advertised_components: list[str] | tuple[str, ...] | set[str] | None = None,
+    verified: bool = False,
+) -> BenchmarkActionClassification:
+    if action.name in _ALWAYS_APPROVAL_ACTIONS or action.requires_write:
+        requires_approval = True
+    else:
+        requires_approval = _requires_approval(action.name, {})
+    if action.name != "submit":
+        return BenchmarkActionClassification(requires_approval=requires_approval)
+    if family not in {"detection", "localization", "analysis", "mitigation"}:
+        return BenchmarkActionClassification(requires_approval=True)
+    _validate_submission(
+        family, action, advertised_components=advertised_components, verified=verified
+    )
+    return BenchmarkActionClassification(requires_approval=True)
+
+
+def _validate_submission(
+    family: str,
+    action: BenchmarkAction,
+    *,
+    advertised_components: list[str] | tuple[str, ...] | set[str] | None,
+    verified: bool,
+) -> None:
+    if family == "detection":
+        if len(action.args) != 1 or action.kwargs or action.args[0] not in _DETECTION_VALUES:
+            raise BenchmarkProtocolError("detection submit requires exactly 'Yes' or 'No'")
+        return
+    if family == "localization":
+        if len(action.args) != 1 or action.kwargs or not isinstance(action.args[0], list):
+            raise BenchmarkProtocolError("localization submit requires a list of component names")
+        allowed = set(advertised_components or ())
+        unknown = [item for item in action.args[0] if item not in allowed]
+        if not action.args[0] or unknown:
+            raise BenchmarkProtocolError("localization submit contains unknown component names")
+        return
+    if family == "analysis":
+        payload = action.args[0] if len(action.args) == 1 else action.kwargs
+        if not isinstance(payload, dict):
+            raise BenchmarkProtocolError("analysis submit requires system_level and fault_type")
+        if payload.get("system_level") not in _ANALYSIS_SYSTEM_LEVELS:
+            raise BenchmarkProtocolError("analysis submit has an invalid system_level")
+        if payload.get("fault_type") not in _ANALYSIS_FAULT_TYPES:
+            raise BenchmarkProtocolError("analysis submit has an invalid fault_type")
+        return
+    if family == "mitigation":
+        if action.args or action.kwargs:
+            raise BenchmarkProtocolError("mitigation submit does not take parameters")
+        if not verified:
+            raise BenchmarkProtocolError("mitigation submit requires observed verification")
+        return
+    raise BenchmarkProtocolError(f"unsupported benchmark task family {family!r}")
 
 
 def _literal(node: ast.AST, field_name: str) -> Any:

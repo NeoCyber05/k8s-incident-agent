@@ -10,7 +10,7 @@ Follows Chapter 2 principles of DEVOPS_AI_AGENT_SYNTHESIS:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Type
+from typing import Any, Callable, Dict, List, Literal, Optional, Type
 from pydantic import BaseModel
 
 from aiops_its.rca.evidence import EvidenceItem
@@ -43,6 +43,7 @@ class AgentTool:
     name: str = ""
     description: str = ""
     args_schema: Type[BaseModel]
+    mode: Literal["read", "write"] = "read"
 
     async def execute(self, **kwargs: Any) -> ToolResult:
         raise NotImplementedError("Subclasses must implement execute()")

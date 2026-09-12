@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import Optional
+from typing import Any, Optional
 import httpx
 
 from aiops_its.alerts.domain import AlertRecord
@@ -15,6 +15,7 @@ class TelegramDeliveryReceipt:
     message_id: Optional[str]
     status: str  # "SENT" | "RETRYING" | "FAILED"
     error: Optional[str] = None
+    retry_after: Optional[float] = None
 
 
 def format_telegram_message(alert: AlertRecord, report: RcaReport, ui_base_url: Optional[str] = None) -> str:
@@ -46,52 +47,125 @@ Details: {base_url}/alerts/{alert.id}"""
 
 
 class TelegramClient:
-    def __init__(self, bot_token: Optional[str] = None):
+    def __init__(
+        self,
+        bot_token: Optional[str] = None,
+        *,
+        base_url: Optional[str] = None,
+        transport: httpx.AsyncBaseTransport | None = None,
+        timeout: float = 10.0,
+    ):
         self.bot_token = bot_token or settings.TELEGRAM_BOT_TOKEN
-        self.base_url = f"https://api.telegram.org/bot{self.bot_token}"
+        self.base_url = f"{(base_url or settings.TELEGRAM_API_BASE_URL).rstrip('/')}/bot{self.bot_token}"
+        self.transport = transport
+        self.timeout = timeout
+
+    def _redact(self, value: str) -> str:
+        return value.replace(self.bot_token, "[redacted]") if self.bot_token else value
+
+    async def _message_request(self, method: str, payload: dict[str, Any]) -> TelegramDeliveryReceipt:
+        url = f"{self.base_url}/{method}"
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout, transport=self.transport) as client:
+                response = await client.post(url, json=payload)
+        except Exception as exc:
+            error = self._redact(str(exc))
+            logger.error(f"Telegram network error: {error}")
+            return TelegramDeliveryReceipt(
+                message_id=None,
+                status="RETRYING",
+                error=f"Network error: {error}",
+            )
+
+        data: dict[str, Any] = {}
+        try:
+            data = response.json()
+        except ValueError:
+            data = {}
+
+        if response.status_code == 200 and data.get("ok", True):
+            message_id = str(data.get("result", {}).get("message_id", "unknown"))
+            return TelegramDeliveryReceipt(message_id=message_id, status="SENT")
+
+        description = self._redact(str(data.get("description") or response.text[:200]))
+        if method == "editMessageText" and "message is not modified" in description.casefold():
+            return TelegramDeliveryReceipt(
+                message_id=str(payload.get("message_id")), status="SENT"
+            )
+        if response.status_code == 429:
+            retry_after = data.get("parameters", {}).get("retry_after")
+            return TelegramDeliveryReceipt(
+                message_id=None,
+                status="RETRYING",
+                error="Rate limited by Telegram API (429)",
+                retry_after=float(retry_after) if retry_after is not None else None,
+            )
+        if 400 <= response.status_code < 500:
+            return TelegramDeliveryReceipt(
+                message_id=None,
+                status="FAILED",
+                error=f"Telegram API rejected request ({response.status_code}): {description}",
+            )
+        return TelegramDeliveryReceipt(
+            message_id=None,
+            status="RETRYING",
+            error=f"Telegram server error ({response.status_code})",
+        )
 
     async def send_message(self, chat_id: str, text: str) -> TelegramDeliveryReceipt:
-        url = f"{self.base_url}/sendMessage"
-        payload = {
-            "chat_id": chat_id,
-            "text": text,
-            "disable_web_page_preview": False,
-        }
+        return await self._message_request(
+            "sendMessage",
+            {
+                "chat_id": chat_id,
+                "text": text,
+                "link_preview_options": {"is_disabled": True},
+            },
+        )
 
+    async def edit_message(
+        self, chat_id: str, message_id: str, text: str
+    ) -> TelegramDeliveryReceipt:
+        return await self._message_request(
+            "editMessageText",
+            {
+                "chat_id": chat_id,
+                "message_id": int(message_id),
+                "text": text,
+                "link_preview_options": {"is_disabled": True},
+            },
+        )
+
+    async def _control_request(self, method: str, payload: dict[str, Any]) -> dict[str, Any]:
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                resp = await client.post(url, json=payload)
+            async with httpx.AsyncClient(timeout=self.timeout, transport=self.transport) as client:
+                response = await client.post(f"{self.base_url}/{method}", json=payload)
+        except Exception as exc:
+            raise RuntimeError(f"Telegram network error: {self._redact(str(exc))}") from exc
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise RuntimeError(f"Telegram {method} returned an invalid response") from exc
+        if response.status_code != 200 or not data.get("ok"):
+            description = self._redact(str(data.get("description", "request failed")))
+            raise RuntimeError(f"Telegram {method} failed ({response.status_code}): {description}")
+        result = data.get("result")
+        return result if isinstance(result, dict) else {"result": result}
 
-            if resp.status_code == 200:
-                data = resp.json()
-                msg_id = str(data.get("result", {}).get("message_id", "unknown"))
-                return TelegramDeliveryReceipt(message_id=msg_id, status="SENT", error=None)
+    async def set_webhook(self, url: str, secret_token: str) -> dict[str, Any]:
+        return await self._control_request(
+            "setWebhook",
+            {
+                "url": url,
+                "secret_token": secret_token,
+                "allowed_updates": ["message"],
+                "drop_pending_updates": False,
+            },
+        )
 
-            if resp.status_code == 429:
-                return TelegramDeliveryReceipt(
-                    message_id=None,
-                    status="RETRYING",
-                    error="Rate limited by Telegram API (429)",
-                )
+    async def get_webhook_info(self) -> dict[str, Any]:
+        return await self._control_request("getWebhookInfo", {})
 
-            # 4xx client errors (e.g. invalid chat ID, bad token) -> FAILED
-            if 400 <= resp.status_code < 500:
-                return TelegramDeliveryReceipt(
-                    message_id=None,
-                    status="FAILED",
-                    error=f"Telegram API rejected request ({resp.status_code}): {resp.text[:100]}",
-                )
-
-            # 5xx server errors -> RETRYING
-            return TelegramDeliveryReceipt(
-                message_id=None,
-                status="RETRYING",
-                error=f"Telegram server error ({resp.status_code})",
-            )
-        except Exception as ex:
-            logger.error(f"Telegram network error: {ex}")
-            return TelegramDeliveryReceipt(
-                message_id=None,
-                status="RETRYING",
-                error=f"Network error: {str(ex)}",
-            )
+    async def delete_webhook(self) -> dict[str, Any]:
+        return await self._control_request(
+            "deleteWebhook", {"drop_pending_updates": False}
+        )

@@ -1,10 +1,13 @@
 from fastapi import FastAPI, Request, status
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from aiops_its.alerts.api import alerts_router
+from aiops_its.agent.chat.api import chat_router
+from aiops_its.agent.chat.service import ChatRunService
 from aiops_its.apps.demo_api import demo_router
 from aiops_its.bff.api import bff_router
 from aiops_its.lab.api import lab_router
@@ -14,6 +17,8 @@ from aiops_its.integrations.api import integrations_router
 from aiops_its.platform_kernel.database import get_db_session, get_session_factory
 from aiops_its.platform_kernel.errors import AuthenticationError, DomainError
 from aiops_its.platform_kernel.metrics import setup_metrics
+from aiops_its.telegram_chat.api import telegram_chat_router
+from aiops_its.actions.api import actions_router
 
 
 def create_app(session_factory: async_sessionmaker[AsyncSession] | None = None) -> FastAPI:
@@ -32,6 +37,9 @@ def create_app(session_factory: async_sessionmaker[AsyncSession] | None = None) 
     )
     app.state.lab_catalog = load_configured_lab_catalog()
     app.state.application_catalog = load_configured_application_catalog()
+    app.state.chat_run_service = ChatRunService(
+        session_factory=session_factory or get_session_factory()
+    )
 
     if session_factory is not None:
         async def override_get_db_session():
@@ -79,7 +87,7 @@ def create_app(session_factory: async_sessionmaker[AsyncSession] | None = None) 
                 "title": "Unprocessable Entity",
                 "status": 422,
                 "detail": str(exc),
-                "invalid_params": exc.errors(),
+                "invalid_params": jsonable_encoder(exc.errors()),
                 "instance": str(request.url.path),
             },
         )
@@ -113,10 +121,13 @@ def create_app(session_factory: async_sessionmaker[AsyncSession] | None = None) 
         return {"status": "ok", "component": "aiops-its-api"}
 
     app.include_router(alerts_router)
+    app.include_router(chat_router)
     app.include_router(bff_router)
     app.include_router(lab_router)
     app.include_router(demo_router)
     app.include_router(integrations_router)
+    app.include_router(telegram_chat_router)
+    app.include_router(actions_router)
 
     setup_metrics(app, service_name="aiops-its-api")
 

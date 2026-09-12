@@ -9,8 +9,10 @@ from aiops_its.agent.benchmark.adapter import AiopsItsBenchmarkAgent
 from aiops_its.agent.benchmark.protocol import (
     ActionCapability,
     BenchmarkAction,
+    BenchmarkActionClassification,
     BenchmarkCapabilities,
     BenchmarkProtocolError,
+    classify_benchmark_action,
     format_fenced_action,
     parse_fenced_action,
 )
@@ -18,9 +20,11 @@ from aiops_its.agent.benchmark.protocol import (
 __all__ = [
     "ActionCapability",
     "BenchmarkAction",
+    "BenchmarkActionClassification",
     "BenchmarkCapabilities",
     "BenchmarkProtocolError",
     "AiopsItsBenchmarkAgent",
+    "classify_benchmark_action",
     "format_fenced_action",
     "parse_fenced_action",
 ]

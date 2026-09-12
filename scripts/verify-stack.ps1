@@ -38,6 +38,26 @@ foreach ($ep in $endpoints) {
     }
 }
 
+$containerChecks = @(
+    @{ Name = "Action Runner container"; Container = "aiops-its-action-runner" },
+    @{ Name = "Action Worker container"; Container = "aiops-its-action-worker" }
+)
+foreach ($check in $containerChecks) {
+    try {
+        $status = (docker inspect -f "{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}" $check.Container 2>$null)
+        if (-not $status) { $status = "not running" }
+        if ($status -eq "healthy" -or $status -eq "running") {
+            Write-Host "[PASS] $($check.Name) -> $status" -ForegroundColor Green
+        } else {
+            Write-Host "[FAIL] $($check.Name) -> $status" -ForegroundColor Red
+            $allPassed = $false
+        }
+    } catch {
+        Write-Host "[FAIL] $($check.Name) -> Connection Error: $($_.Exception.Message)" -ForegroundColor Red
+        $allPassed = $false
+    }
+}
+
 Write-Host "-----------------------------------------------------------------"
 if ($allPassed) {
     Write-Host "[SUCCESS] All stack components are HEALTHY and READY." -ForegroundColor Green
