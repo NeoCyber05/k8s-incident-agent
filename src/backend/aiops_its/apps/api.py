@@ -17,6 +17,8 @@ from aiops_its.integrations.api import integrations_router
 from aiops_its.platform_kernel.database import get_db_session, get_session_factory
 from aiops_its.platform_kernel.errors import AuthenticationError, DomainError
 from aiops_its.platform_kernel.metrics import setup_metrics
+from aiops_its.telegram_chat.api import telegram_chat_router
+from aiops_its.actions.api import actions_router
 
 
 def create_app(session_factory: async_sessionmaker[AsyncSession] | None = None) -> FastAPI:
@@ -124,6 +126,8 @@ def create_app(session_factory: async_sessionmaker[AsyncSession] | None = None) 
     app.include_router(lab_router)
     app.include_router(demo_router)
     app.include_router(integrations_router)
+    app.include_router(telegram_chat_router)
+    app.include_router(actions_router)
 
     setup_metrics(app, service_name="aiops-its-api")
 

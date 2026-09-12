@@ -66,3 +66,15 @@ class TestAIOpsLabRealTelemetryE2E:
         """Social Network targetPort mismatch detection and recovery end-to-end."""
         # When live cluster is connected, runs k8s_target_port-misconfig-detection-1
         pass
+
+    @pytest.mark.asyncio
+    async def test_mitigation_uses_human_approval_before_mutation(self):
+        """HITL path: observe, propose typed action, operator approve, mutate, verify, submit."""
+        pytest.skip(
+            "Full AIOpsLab HITL mitigation requires a live problem, action runner credentials, "
+            "and an authenticated operator approval. Do not inject expected root cause or "
+            "direct Alertmanager payloads. Kubernetes status: "
+            + ("UP" if CLUSTER_AVAILABLE else "DOWN")
+            + ", Runtime status: "
+            + ("UP" if RUNTIME_AVAILABLE else "DOWN")
+        )

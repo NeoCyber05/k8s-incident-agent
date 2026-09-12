@@ -4,6 +4,18 @@ import { AssistantTimeline } from './AssistantTimeline';
 import { AssistantPage } from './AssistantPage';
 import { ToolCallCard } from './ToolCallCard';
 import { streamAssistant } from './api';
+import { reduceAssistantEvent as reduceEvent } from './reduceAssistantEvent';
+import type { AssistantStreamEvent } from './types';
+
+function actionEvent(type: AssistantStreamEvent['type'], payload: Record<string, unknown>): AssistantStreamEvent {
+  return {
+    run_id: 'r-1',
+    sequence: 1,
+    timestamp: '2026-09-10T12:00:00Z',
+    type,
+    payload,
+  };
+}
 
 vi.mock('./api', () => ({
   streamAssistant: vi.fn().mockResolvedValue(undefined),
@@ -109,7 +121,21 @@ describe('AssistantPage', () => {
       status: 'success',
     }} />);
 
-    expect(screen.getByText('Phiên mô phỏng')).toBeInTheDocument();
+    expect(screen.getByText('Phiên vận hành')).toBeInTheDocument();
     expect(screen.getByText('Hoàn tất')).toBeInTheDocument();
+  });
+
+  it('does not show environment classification copy', () => {
+    render(<AssistantPage />);
+    expect(screen.getByText(/có kiểm soát phê duyệt/i)).toBeInTheDocument();
+    expect(screen.queryByText(/production|lab|local|sandbox|mô phỏng|fixture/i)).not.toBeInTheDocument();
+  });
+
+  it('updates the same action card through approval, execution, and verification', () => {
+    const proposed = reduceEvent([], actionEvent('action_proposed', { action_id: 'a-1', state: 'awaiting_approval' }));
+    const approved = reduceEvent(proposed, actionEvent('approval_resolved', { action_id: 'a-1', state: 'approved' }));
+    const done = reduceEvent(approved, actionEvent('verification_completed', { action_id: 'a-1', state: 'succeeded' }));
+    expect(done).toHaveLength(1);
+    expect(done[0]).toMatchObject({ kind: 'action', id: 'a-1', state: 'succeeded' });
   });
 });

@@ -18,6 +18,17 @@ from aiops_its.agent.tools.prometheus import QueryPrometheusArgs, QueryPrometheu
 from aiops_its.agent.tools.loki import QueryLokiArgs, QueryLokiTool
 from aiops_its.agent.tools.runbooks import SearchRunbooksArgs, SearchRunbooksTool
 from aiops_its.agent.tools.lab_runs import InspectLabRunsArgs, InspectLabRunsTool
+from aiops_its.agent.tools.kubernetes import (
+    InspectKubernetesEventsArgs,
+    InspectKubernetesEventsTool,
+    InspectKubernetesServiceArgs,
+    InspectKubernetesServiceTool,
+    InspectKubernetesWorkloadsArgs,
+    InspectKubernetesWorkloadsTool,
+)
+from aiops_its.agent.tools.alerts import InspectActiveAlertsArgs, InspectActiveAlertsTool
+from aiops_its.agent.tools.traces import QueryTracesArgs, QueryTracesTool
+from aiops_its.agent.tools.actions import ProposeScaleWorkloadTool, build_action_proposal_tools
 
 
 def build_default_tool_registry(
@@ -25,6 +36,10 @@ def build_default_tool_registry(
     loki_client: Optional[Any] = None,
     runbooks_dir: Optional[Path] = None,
     session_factory: async_sessionmaker[AsyncSession] | None = None,
+    runner_client: Optional[Any] = None,
+    alert_client: Optional[Any] = None,
+    trace_client: Optional[Any] = None,
+    action_service: Optional[Any] = None,
 ) -> ToolRegistry:
     """Instantiate and register all operational tools."""
     registry = ToolRegistry()
@@ -33,6 +48,17 @@ def build_default_tool_registry(
     registry.register(SearchRunbooksTool(runbooks_dir=runbooks_dir))
     if session_factory is not None:
         registry.register(InspectLabRunsTool(session_factory))
+    if runner_client is not None:
+        registry.register(InspectKubernetesWorkloadsTool(runner_client))
+        registry.register(InspectKubernetesEventsTool(runner_client))
+        registry.register(InspectKubernetesServiceTool(runner_client))
+    if alert_client is not None:
+        registry.register(InspectActiveAlertsTool(alert_client))
+    if trace_client is not None:
+        registry.register(QueryTracesTool(trace_client))
+    if action_service is not None:
+        for tool in build_action_proposal_tools(action_service):
+            registry.register(tool)
     return registry
 
 
@@ -48,5 +74,17 @@ __all__ = [
     "SearchRunbooksArgs",
     "InspectLabRunsTool",
     "InspectLabRunsArgs",
+    "InspectKubernetesWorkloadsTool",
+    "InspectKubernetesWorkloadsArgs",
+    "InspectKubernetesEventsTool",
+    "InspectKubernetesEventsArgs",
+    "InspectKubernetesServiceTool",
+    "InspectKubernetesServiceArgs",
+    "InspectActiveAlertsTool",
+    "InspectActiveAlertsArgs",
+    "QueryTracesTool",
+    "QueryTracesArgs",
+    "ProposeScaleWorkloadTool",
+    "build_action_proposal_tools",
     "build_default_tool_registry",
 ]

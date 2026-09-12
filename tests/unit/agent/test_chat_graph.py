@@ -305,3 +305,23 @@ async def test_litellm_provider_requires_a_native_tool_for_grounded_turn(monkeyp
 
     assert captured["tool_choice"] == "required"
     assert decision.kind == "call_tool"
+
+
+@pytest.mark.asyncio
+async def test_litellm_provider_uses_injected_system_prompt(monkeypatch):
+    captured = {}
+
+    async def fake_completion(**kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content='{"kind":"respond","message":"ok","tool_calls":[]}', tool_calls=None))]
+        )
+
+    monkeypatch.setattr("aiops_its.agent.chat.provider.litellm.acompletion", fake_completion)
+    provider = LiteLlmChatProvider(model="test/model", api_key="test-key")
+    await provider.decide(
+        [{"role": "user", "content": "Xin chào"}],
+        [],
+        system_prompt="Persona-neutral prompt",
+    )
+    assert captured["messages"][0]["content"] == "Persona-neutral prompt"

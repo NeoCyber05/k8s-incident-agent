@@ -5,10 +5,29 @@ export type AssistantEventType =
   | 'agent_message'
   | 'tool_started'
   | 'tool_completed'
+  | 'action_proposed'
+  | 'approval_resolved'
+  | 'action_started'
+  | 'action_completed'
+  | 'verification_completed'
   | 'answer_started'
   | 'answer_delta'
   | 'run_completed'
   | 'error';
+
+export type ActionLifecycleState =
+  | 'proposed'
+  | 'awaiting_approval'
+  | 'approved'
+  | 'rejected'
+  | 'expired'
+  | 'cancelled'
+  | 'executing'
+  | 'verifying'
+  | 'succeeded'
+  | 'failed'
+  | 'inconclusive'
+  | 'policy_denied';
 
 export interface AssistantStreamEvent {
   run_id: string;
@@ -35,10 +54,34 @@ export interface ToolTimelineItem {
   durationMs?: number;
 }
 
+export interface ActionTimelineItem {
+  kind: 'action';
+  sequence: number;
+  id: string;
+  fingerprint: string;
+  name: string;
+  state: ActionLifecycleState;
+  targetSummary: string;
+  arguments: Record<string, unknown>;
+  expectedDiff?: string;
+  reason: string;
+  risk: string;
+  blastRadius: string;
+  verificationPlan: string;
+  rollbackGuidance: string;
+  failureCode?: string;
+  resultSummary?: string;
+  cluster?: string;
+  namespace?: string;
+  resourceKind?: string;
+  resourceName?: string;
+}
+
 export type TimelineItem =
   | { kind: 'user'; sequence: number; content: string }
   | { kind: 'agent' | 'answer'; sequence: number; content: string }
   | ToolTimelineItem
+  | ActionTimelineItem
   | { kind: 'error'; sequence: number; content: string };
 
 export interface StreamCallbacks {

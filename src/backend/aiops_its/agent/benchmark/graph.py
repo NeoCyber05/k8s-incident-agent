@@ -18,6 +18,7 @@ except ImportError:  # pragma: no cover - only minimal installations
 from aiops_its.agent.benchmark.protocol import (
     BenchmarkAction,
     BenchmarkCapabilities,
+    BenchmarkProtocolError,
     parse_fenced_action,
 )
 from aiops_its.agent.benchmark.state import BenchmarkGraphState
@@ -46,6 +47,8 @@ def build_benchmark_graph(
             action = capabilities.validate(selected)
         else:
             raise TypeError("Benchmark decision function must return BenchmarkAction or fenced string")
+        if action.name == "wait_for_approval":
+            raise BenchmarkProtocolError("wait_for_approval is an adapter sentinel, not a task action")
         return {"pending_action": action, "error": None}
 
     graph.add_node("choose_action", choose_action)

@@ -15,7 +15,23 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from aiops_its.agent.chat.graph import run_chat_graph
 from aiops_its.agent.chat.provider import ChatModelProvider, LiteLlmChatProvider
 from aiops_its.agent.chat.schemas import ChatEventEnvelope, ChatRequest
+from aiops_its.agent.skills.activation import build_chat_skill_runtime
 from aiops_its.agent.tools import build_default_tool_registry
+from aiops_its.agent.tools.load_skill import LoadSkillTool
+from aiops_its.platform_kernel.config import settings
+
+
+class _SessionActionGateway:
+    """Open a short-lived session for each assistant proposal."""
+
+    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+        self.session_factory = session_factory
+
+    async def propose(self, **kwargs: Any):
+        from aiops_its.actions.service import ActionService
+
+        async with self.session_factory() as session:
+            return await ActionService(session).propose(**kwargs)
 
 _SENSITIVE_KEY = re.compile(r"(token|secret|password|authorization|api[_-]?key|credential)", re.I)
 _MAX_TEXT = 512
@@ -64,8 +80,22 @@ class ChatRunService:
         max_iterations: int = 5,
     ) -> None:
         self.provider = provider or LiteLlmChatProvider()
-        self.tool_registry = tool_registry or build_default_tool_registry(session_factory=session_factory)
+        if tool_registry is None:
+            action_service = (
+                _SessionActionGateway(session_factory) if session_factory is not None else None
+            )
+            tool_registry = build_default_tool_registry(
+                session_factory=session_factory,
+                action_service=action_service,
+            )
+        self.tool_registry = tool_registry
         self.max_iterations = max_iterations
+        self.skill_runtime = None
+        if settings.AGENT_SKILL_ACTIVATION:
+            self.skill_runtime = build_chat_skill_runtime(tool_registry)
+            if self.skill_runtime is not None and self.skill_runtime.skills:
+                if self.tool_registry.get("load_skill") is None:
+                    self.tool_registry.register(LoadSkillTool(self.skill_runtime.skills.values()))
 
     @staticmethod
     def _encode(event: ChatEventEnvelope) -> bytes:
@@ -74,7 +104,8 @@ class ChatRunService:
             f"data: {json.dumps(event.model_dump(mode='json'), ensure_ascii=False)}\n\n"
         ).encode("utf-8")
 
-    async def stream(self, request: ChatRequest) -> AsyncIterator[bytes]:
+    async def events(self, request: ChatRequest) -> AsyncIterator[ChatEventEnvelope]:
+        """Yield the transport-neutral public event timeline for one chat run."""
         queue: asyncio.Queue[ChatEventEnvelope | None] = asyncio.Queue()
         run_id = str(uuid4())
         sink = SequencedEventSink(run_id, queue)
@@ -90,6 +121,7 @@ class ChatRunService:
                     sink,
                     run_id=run_id,
                     max_iterations=self.max_iterations,
+                    skill_runtime=self.skill_runtime,
                 )
                 sink.emit("run_completed", {"status": "completed"})
             except asyncio.CancelledError:
@@ -105,8 +137,13 @@ class ChatRunService:
                 event = await queue.get()
                 if event is None:
                     break
-                yield self._encode(event)
+                yield event
         finally:
             if not task.done():
                 task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+
+    async def stream(self, request: ChatRequest) -> AsyncIterator[bytes]:
+        """Encode the shared public event timeline as Server-Sent Events."""
+        async for event in self.events(request):
+            yield self._encode(event)

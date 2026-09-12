@@ -1,10 +1,11 @@
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { CircleCheck, LockKeyhole, Radar, RotateCw } from 'lucide-react';
 import { AssistantTimeline } from './AssistantTimeline';
 import { AgentActivity } from './AgentActivity';
 import { ChatComposer } from './ChatComposer';
 import { streamAssistant } from './api';
-import type { AssistantStreamEvent, TimelineItem } from './types';
+import { reduceAssistantEvent } from './reduceAssistantEvent';
+import type { ActionTimelineItem, AssistantStreamEvent, TimelineItem } from './types';
 import { toolLabel } from './toolPresentation';
 import './assistant.css';
 
@@ -27,7 +28,6 @@ export const AssistantPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
   const orderRef = useRef(0);
-  const answerSequenceRef = useRef<number | null>(null);
 
   const nextSequence = () => {
     const sequence = orderRef.current;
@@ -37,61 +37,61 @@ export const AssistantPage: React.FC = () => {
 
   const append = (item: TimelineItem) => setTimeline((items) => [...items, item]);
 
+  const handleActionUpdated = useCallback((updated: ActionTimelineItem) => {
+    setTimeline((items) => items.map((item) => (
+      item.kind === 'action' && item.id === updated.id
+        ? { ...item, ...updated, sequence: item.sequence }
+        : item
+    )));
+  }, []);
+
   const applyEvent = (event: AssistantStreamEvent) => {
+    if (
+      event.type === 'agent_message'
+      || event.type === 'tool_started'
+      || event.type === 'tool_completed'
+      || event.type === 'action_proposed'
+      || event.type === 'approval_resolved'
+      || event.type === 'action_started'
+      || event.type === 'action_completed'
+      || event.type === 'verification_completed'
+      || event.type === 'answer_started'
+      || event.type === 'answer_delta'
+      || event.type === 'error'
+    ) {
+      setTimeline((items) => reduceAssistantEvent(items, event));
+    }
     switch (event.type) {
       case 'run_started':
         setActivityPhase('Đang phân tích yêu cầu');
         break;
       case 'agent_message':
-        append({ kind: 'agent', sequence: nextSequence(), content: eventText(event) });
         setActivityPhase('Đang chuẩn bị truy vấn dữ liệu');
         break;
-      case 'tool_started': {
-        const id = String(event.payload.tool_call_id ?? `${event.run_id}-${event.sequence}`);
-        append({
-          kind: 'tool',
-          sequence: nextSequence(),
-          id,
-          name: String(event.payload.name ?? 'read_only_tool'),
-          status: 'running',
-          arguments: (event.payload.arguments as Record<string, unknown> | undefined),
-        });
+      case 'tool_started':
         setActivityPhase(`Đang truy vấn ${toolLabel(String(event.payload.name ?? 'nguồn dữ liệu'))}`);
         break;
-      }
-      case 'tool_completed': {
-        const id = String(event.payload.tool_call_id ?? '');
-        setTimeline((items) => items.map((item) => item.kind === 'tool' && item.id === id
-          ? {
-            ...item,
-            status: (String(event.payload.status ?? 'success') as 'success' | 'empty' | 'error' | 'timeout'),
-            summary: typeof event.payload.summary === 'string' ? event.payload.summary : undefined,
-            error: typeof event.payload.error === 'string' ? event.payload.error : undefined,
-            durationMs: typeof event.payload.duration_ms === 'number' ? event.payload.duration_ms : undefined,
-          }
-          : item));
+      case 'tool_completed':
         setActivityPhase('Đang đối chiếu kết quả');
         break;
-      }
-      case 'answer_started': {
-        const sequence = nextSequence();
-        answerSequenceRef.current = sequence;
-        append({ kind: 'answer', sequence, content: '' });
+      case 'action_proposed':
+        setActivityPhase('Đang chờ phê duyệt hành động');
+        break;
+      case 'approval_resolved':
+        setActivityPhase('Đã ghi nhận quyết định phê duyệt');
+        break;
+      case 'action_started':
+        setActivityPhase('Đang thực thi hành động đã phê duyệt');
+        break;
+      case 'action_completed':
+      case 'verification_completed':
+        setActivityPhase('Đang đối chiếu kết quả hành động');
+        break;
+      case 'answer_started':
         setActivityPhase('Đang tổng hợp kết luận');
         break;
-      }
-      case 'answer_delta': {
-        const sequence = answerSequenceRef.current;
-        if (sequence == null) return;
-        const content = typeof event.payload.content === 'string' ? event.payload.content : '';
-        setTimeline((items) => items.map((item) => item.sequence === sequence && item.kind === 'answer'
-          ? { ...item, content: item.content + content }
-          : item));
-        break;
-      }
       case 'error':
         setError(eventText(event));
-        append({ kind: 'error', sequence: nextSequence(), content: eventText(event) });
         setRunning(false);
         break;
       case 'run_completed':
@@ -113,7 +113,6 @@ export const AssistantPage: React.FC = () => {
     setError(null);
     setRunning(true);
     setActivityPhase('Đang phân tích yêu cầu');
-    answerSequenceRef.current = null;
     const controller = new AbortController();
     controllerRef.current = controller;
     try {
@@ -145,7 +144,7 @@ export const AssistantPage: React.FC = () => {
           </div>
         </div>
         <div className="assistant-header-meta">
-          <span className="assistant-capability"><LockKeyhole size={12} /> Chỉ đọc</span>
+          <span className="assistant-capability"><LockKeyhole size={12} /> Có kiểm soát phê duyệt</span>
           <span className="assistant-capability"><CircleCheck size={12} /> Sẵn sàng</span>
         </div>
       </header>
@@ -165,7 +164,7 @@ export const AssistantPage: React.FC = () => {
           </section>
         ) : (
           <div className="assistant-conversation">
-            <AssistantTimeline items={timeline} />
+            <AssistantTimeline items={timeline} onActionUpdated={handleActionUpdated} />
             {running ? <AgentActivity phase={activityPhase} /> : null}
           </div>
         )}

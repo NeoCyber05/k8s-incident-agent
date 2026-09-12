@@ -49,3 +49,22 @@ async def test_service_stream_emits_ordered_sse_frames():
         "run_completed",
     ]
     assert sequences == sorted(sequences)
+
+
+@pytest.mark.asyncio
+async def test_service_events_emits_typed_ordered_envelopes():
+    provider = FakeChatModelProvider(
+        [ChatDecision(kind="respond", message="Hệ thống đang hoạt động bình thường.")]
+    )
+    service = ChatRunService(provider=provider, tool_registry=Registry())
+
+    events = [event async for event in service.events(ChatRequest(message="Kiểm tra hệ thống"))]
+
+    assert all(event.__class__.__name__ == "ChatEventEnvelope" for event in events)
+    assert [event.type for event in events] == [
+        "run_started",
+        "answer_started",
+        "answer_delta",
+        "run_completed",
+    ]
+    assert [event.sequence for event in events] == [1, 2, 3, 4]

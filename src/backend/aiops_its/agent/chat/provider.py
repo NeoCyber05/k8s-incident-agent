@@ -23,6 +23,7 @@ _PUBLIC_TOOL_NAMES = {
     "query_loki_logs": "logs từ Loki",
     "search_runbooks": "kho runbook",
     "inspect_lab_runs": "trạng thái các phiên mô phỏng",
+    "load_skill": "playbook vận hành",
 }
 
 
@@ -33,6 +34,7 @@ class ChatModelProvider(Protocol):
         tools: list[dict[str, Any]],
         *,
         require_tool: bool = False,
+        system_prompt: str | None = None,
     ) -> ChatDecision:
         ...
 
@@ -53,19 +55,26 @@ class LiteLlmChatProvider:
         self.base_url = base_url or settings.LLM_BASE_URL
         self.timeout = timeout or settings.LLM_TIMEOUT_SECONDS
 
+    _DEFAULT_SYSTEM_PROMPT = (
+        "You are the VietOps operations assistant with controlled, approval-gated "
+        "actions. Use read tools to observe systems. Write tools only create approval "
+        "requests and never execute immediately. Return JSON with exactly: kind "
+        "('respond' or 'call_tool'), message (brief user-facing narration, never private "
+        "chain-of-thought), and tool_calls (id, name, arguments). If tools are needed, "
+        "explain the next check in message before selecting them. Use the same language "
+        "as the user's latest message and a concise professional tone. Never invent "
+        "tool results or claim that a mutation already happened."
+    )
+
     @staticmethod
-    def _decision_messages(messages: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _decision_messages(
+        messages: Sequence[dict[str, Any]],
+        system_prompt: str | None = None,
+    ) -> list[dict[str, Any]]:
         return [
             {
                 "role": "system",
-                "content": (
-                    "You are the read-only VietOps operations assistant. Use only the provided "
-                    "read-only tools. Return JSON with exactly: kind ('respond' or 'call_tool'), "
-                    "message (brief user-facing narration, never private chain-of-thought), and "
-                    "tool_calls (id, name, arguments). If tools are needed, explain the next check "
-                    "in message before selecting them. Use the same language as the user's latest "
-                    "message and a concise professional tone. Never invent tool results."
-                ),
+                "content": system_prompt or LiteLlmChatProvider._DEFAULT_SYSTEM_PROMPT,
             },
             *messages,
         ]
@@ -116,10 +125,11 @@ class LiteLlmChatProvider:
         tools: list[dict[str, Any]],
         *,
         require_tool: bool = False,
+        system_prompt: str | None = None,
     ) -> ChatDecision:
         request: dict[str, Any] = {
             "model": self.model,
-            "messages": self._decision_messages(messages),
+            "messages": self._decision_messages(messages, system_prompt),
             "tools": tools or None,
             "api_key": self.api_key,
             "base_url": self.base_url,
@@ -177,6 +187,7 @@ class FakeChatModelProvider:
         tools: list[dict[str, Any]],
         *,
         require_tool: bool = False,
+        system_prompt: str | None = None,
     ) -> ChatDecision:
         if not self.decisions:
             raise RuntimeError("fake provider has no scripted decision")

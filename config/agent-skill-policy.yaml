@@ -1,0 +1,45 @@
+version: 1
+personas:
+  chat:
+    allow_write: true
+  rca:
+    allow_write: false
+  benchmark:
+    allow_write: true
+
+skills:
+  triage-service-degradation:
+    personas: [chat, rca]
+    effect: read-only
+    requires_any: [inspect_active_alerts, query_prometheus_metric]
+    optional: [query_loki_logs, query_traces]
+
+  investigate-kubernetes-workload:
+    personas: [chat, rca]
+    effect: read-only
+    requires_all: [inspect_kubernetes_workloads]
+    optional: [inspect_kubernetes_events, inspect_kubernetes_service]
+
+  consult-runbook:
+    personas: [chat, rca]
+    effect: read-only
+    requires_all: [search_runbooks]
+    optional: []
+
+  propose-workload-mitigation:
+    personas: [chat]
+    effect: may-propose
+    requires_all: [scale_workload]
+    optional: []
+
+  aiopslab-observe:
+    personas: [benchmark]
+    effect: read-only
+    requires_any: [get_logs, get_metrics, get_traces]
+    optional: [get_available_actions]
+
+  aiopslab-mitigate:
+    personas: [benchmark]
+    effect: may-propose
+    requires_any: [exec_shell, submit]
+    optional: []

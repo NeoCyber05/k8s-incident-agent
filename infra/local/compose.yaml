@@ -115,9 +115,13 @@ services:
       - LLM_MODEL=${LLM_MODEL:-gemini/gemini-2.0-flash}
       - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-fake-bot-token}
       - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-fake-chat-id}
+      - TELEGRAM_WEBHOOK_SECRET=${TELEGRAM_WEBHOOK_SECRET:-}
+      - TELEGRAM_ALLOWED_CHAT_IDS=${TELEGRAM_ALLOWED_CHAT_IDS:-}
+      - TELEGRAM_ALLOWED_USER_IDS=${TELEGRAM_ALLOWED_USER_IDS:-}
       - INTEGRATION_MARKETPLACE_ENABLED=${INTEGRATION_MARKETPLACE_ENABLED:-false}
       - PROVIDER_GATEWAY_ENABLED=${PROVIDER_GATEWAY_ENABLED:-false}
       - PROVIDER_RUNNER_TOKEN=${PROVIDER_RUNNER_TOKEN:-local-provider-runner-token}
+      - ACTIONS_OPERATOR_TOKEN=${ACTIONS_OPERATOR_TOKEN:-aiops-its-actions-operator-local}
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health/live')\""]
       interval: 5s
@@ -128,6 +132,48 @@ services:
       - ../../config:/app/config
     depends_on:
       postgres:
+        condition: service_healthy
+
+  aiops-its-action-runner:
+    build:
+      context: ../..
+      dockerfile: infra/local/Dockerfile.backend
+    container_name: aiops-its-action-runner
+    command: uvicorn aiops_its.apps.action_runner:app --host 0.0.0.0 --port 8020
+    environment:
+      - ACTION_RUNNER_TOKEN=${ACTION_RUNNER_TOKEN:-aiops-its-action-runner-local}
+      - ACTION_TARGETS_PATH=/app/config/actions/targets.yaml
+      - KUBECONFIG=/kube/config
+    volumes:
+      - ../../src/backend:/app/src/backend
+      - ../../config:/app/config:ro
+      - ${KUBECONFIG_HOST_PATH:-./kubeconfig.placeholder}:/kube/config:ro
+    expose:
+      - "8020"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,os; r=urllib.request.Request('http://localhost:8020/internal/v1/health',headers={'X-Action-Runner-Token':os.environ['ACTION_RUNNER_TOKEN']}); urllib.request.urlopen(r)\""]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  aiops-its-action-worker:
+    build:
+      context: ../..
+      dockerfile: infra/local/Dockerfile.backend
+    container_name: aiops-its-action-worker
+    command: python -m aiops_its.apps.action_worker
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
+      - ACTION_RUNNER_URL=${ACTION_RUNNER_URL:-http://aiops-its-action-runner:8020}
+      - ACTION_RUNNER_TOKEN=${ACTION_RUNNER_TOKEN:-aiops-its-action-runner-local}
+      - ACTION_TARGETS_PATH=/app/config/actions/targets.yaml
+    volumes:
+      - ../../src/backend:/app/src/backend
+      - ../../config:/app/config:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      aiops-its-action-runner:
         condition: service_healthy
 
   aiops-its-provider-runner:
@@ -231,6 +277,33 @@ services:
       - ONCALL_TIMEOUT_SECONDS=${ONCALL_TIMEOUT_SECONDS:-5.0}
     volumes:
       - ../../src/backend:/app/src/backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  aiops-its-telegram-chat-worker:
+    build:
+      context: ../..
+      dockerfile: infra/local/Dockerfile.backend
+    container_name: aiops-its-telegram-chat-worker
+    command: python -m aiops_its.apps.telegram_chat_worker
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
+      - PROMETHEUS_URL=http://prometheus:9090
+      - LOKI_URL=http://loki:3100
+      - LOG_PROFILES_PATH=/app/config/log_profiles.yaml
+      - METRIC_QUERIES_PATH=/app/config/metric_queries.yaml
+      - SERVICE_CATALOG_PATH=/app/config/service_catalog.yaml
+      - SIGNAL_FAMILIES_PATH=/app/config/signal_families.yaml
+      - LLM_API_KEY=${LLM_API_KEY:-fake-key}
+      - LLM_MODEL=${LLM_MODEL:-gemini/gemini-2.0-flash}
+      - LLM_BASE_URL=${LLM_BASE_URL:-}
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-fake-bot-token}
+      - TELEGRAM_CHAT_MAX_ATTEMPTS=${TELEGRAM_CHAT_MAX_ATTEMPTS:-3}
+      - TELEGRAM_CHAT_POLL_INTERVAL_SECONDS=${TELEGRAM_CHAT_POLL_INTERVAL_SECONDS:-1.0}
+    volumes:
+      - ../../src/backend:/app/src/backend
+      - ../../config:/app/config
     depends_on:
       postgres:
         condition: service_healthy

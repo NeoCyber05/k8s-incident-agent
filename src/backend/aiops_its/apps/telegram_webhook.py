@@ -1,0 +1,64 @@
+"""Explicit lifecycle CLI for the Telegram HTTPS webhook."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import re
+from typing import Any, Sequence
+from urllib.parse import urlparse
+
+from aiops_its.notifications.telegram import TelegramClient
+from aiops_its.platform_kernel.config import settings
+
+_SECRET_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,256}$")
+
+
+async def execute(
+    action: str,
+    *,
+    client: TelegramClient | Any | None = None,
+    config: Any = settings,
+) -> dict[str, Any]:
+    telegram = client or TelegramClient()
+    if action == "setup":
+        url = config.TELEGRAM_WEBHOOK_URL
+        secret = config.TELEGRAM_WEBHOOK_SECRET
+        parsed = urlparse(url or "")
+        if parsed.scheme != "https" or not parsed.netloc:
+            raise ValueError("TELEGRAM_WEBHOOK_URL must be a public HTTPS URL")
+        if not _SECRET_PATTERN.fullmatch(secret or ""):
+            raise ValueError(
+                "TELEGRAM_WEBHOOK_SECRET must contain 1-256 letters, digits, underscores, or hyphens"
+            )
+        return await telegram.set_webhook(url, secret)
+    if action == "info":
+        return await telegram.get_webhook_info()
+    if action == "delete":
+        return await telegram.delete_webhook()
+    raise ValueError(f"Unsupported action: {action}")
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Manage the VietOps Telegram webhook")
+    parser.add_argument("action", choices=("setup", "info", "delete"))
+    return parser
+
+
+async def _async_main(argv: Sequence[str] | None = None) -> int:
+    arguments = _parser().parse_args(argv)
+    result = await execute(arguments.action)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    try:
+        return asyncio.run(_async_main(argv))
+    except (ValueError, RuntimeError) as exc:
+        raise SystemExit(str(exc)) from exc
+
+
+if __name__ == "__main__":
+    main()

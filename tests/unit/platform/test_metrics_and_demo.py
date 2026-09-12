@@ -1,5 +1,8 @@
+from pathlib import Path
+
+import httpx
 import pytest
-from fastapi.testclient import TestClient
+import yaml
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from aiops_its.apps.api import create_app
@@ -17,17 +20,47 @@ async def app_client():
         await connection.run_sync(Base.metadata.create_all)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     app = create_app(factory)
-    with TestClient(app) as client:
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         yield client
     await engine.dispose()
 
 
-def test_metrics_endpoint_returns_prometheus_format(app_client):
-    # Hit an endpoint to produce metrics
-    app_client.get("/api/v1/lab/suites")
+COMPOSE_PATH = Path(__file__).resolve().parents[3] / "infra" / "local" / "compose.yaml"
 
-    # Fetch Prometheus metrics
-    resp = app_client.get("/metrics")
+
+def _compose_services() -> dict:
+    document = yaml.safe_load(COMPOSE_PATH.read_text(encoding="utf-8"))
+    return document["services"]
+
+
+def env_names(service: dict) -> set[str]:
+    environment = service.get("environment") or []
+    if isinstance(environment, dict):
+        return set(environment)
+    names: set[str] = set()
+    for item in environment:
+        names.add(str(item).split("=", 1)[0].strip())
+    return names
+
+
+def test_action_runner_and_worker_compose_boundaries():
+    services = _compose_services()
+    assert services["aiops-its-action-runner"]["expose"] == ["8020"]
+    assert "ports" not in services["aiops-its-action-runner"]
+    assert services["aiops-its-action-worker"]["depends_on"]["postgres"]["condition"] == "service_healthy"
+    assert "ACTION_RUNNER_TOKEN" in env_names(services["aiops-its-action-runner"])
+    assert "ACTIONS_OPERATOR_TOKEN" not in env_names(services["aiops-its-action-runner"])
+    assert "ACTIONS_OPERATOR_TOKEN" in env_names(services["aiops-its-api"])
+    assert "ACTION_RUNNER_TOKEN" not in env_names(services["aiops-its-api"])
+    assert "KUBECONFIG" not in env_names(services["aiops-its-action-worker"])
+    assert "ACTION_RUNNER_URL" in env_names(services["aiops-its-action-worker"])
+
+
+@pytest.mark.asyncio
+async def test_metrics_endpoint_returns_prometheus_format(app_client):
+    await app_client.get("/api/v1/lab/suites")
+    resp = await app_client.get("/metrics")
     assert resp.status_code == 200
     assert "text/plain" in resp.headers["content-type"]
     text = resp.text
@@ -35,8 +68,9 @@ def test_metrics_endpoint_returns_prometheus_format(app_client):
     assert 'service="aiops-its-api"' in text
 
 
-def test_demo_service_status(app_client):
-    resp = app_client.get("/api/v1/demo/service/status")
+@pytest.mark.asyncio
+async def test_demo_service_status(app_client):
+    resp = await app_client.get("/api/v1/demo/service/status")
     assert resp.status_code == 200
     data = resp.json()
     assert data["service"] == "sample-service"
