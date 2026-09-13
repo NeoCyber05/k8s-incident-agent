@@ -87,6 +87,34 @@ class SuccessfulTelegram:
         return TelegramDeliveryReceipt(message_id="message-1", status="SENT")
 
 
+class PermanentFailingTelegram:
+    def __init__(self):
+        self.calls = 0
+
+    async def send_message(self, chat_id: str, text: str):
+        self.calls += 1
+        return TelegramDeliveryReceipt(
+            message_id=None,
+            status="FAILED",
+            error="Telegram API rejected request (400): Bad Request",
+        )
+
+
+class RateLimitedTelegram:
+    def __init__(self, retry_after: float = 120.0):
+        self.calls = 0
+        self.retry_after = retry_after
+
+    async def send_message(self, chat_id: str, text: str):
+        self.calls += 1
+        return TelegramDeliveryReceipt(
+            message_id=None,
+            status="RETRYING",
+            error="Rate limited by Telegram API (429)",
+            retry_after=self.retry_after,
+        )
+
+
 @pytest.mark.asyncio
 async def test_polling_path_creates_run_completes_rca_and_sends_once(
     test_session_factory,
@@ -104,6 +132,12 @@ async def test_polling_path_creates_run_completes_rca_and_sends_once(
         assert queued.state == RcaState.QUEUED
         run_id = queued.id
         alert_id = queued.alert_id
+        # Fast INITIAL notification is enqueued atomically with the alert + RCA.
+        initial = await NotificationRepository(session).get_by_alert_id(alert_id)
+        assert initial is not None
+        assert initial.state == NotificationState.PENDING
+        assert initial.phase.value == "INITIAL"
+        assert initial.run_id == run_id
 
     worker = RcaWorker(
         session_factory=test_session_factory,
@@ -141,7 +175,8 @@ async def test_polling_path_creates_run_completes_rca_and_sends_once(
                 )
             )
         ).scalar_one()
-        assert attempts == 1
+        # Ingestion already created INITIAL; RCA completion enqueues ENRICHMENT.
+        assert attempts == 2
         pending = await NotificationRepository(session).get_by_alert_id(alert_id)
         assert pending.state == NotificationState.PENDING
         outbox = (await session.execute(select(func.count(OutboxEventModel.event_id)))).scalar_one()
@@ -152,10 +187,12 @@ async def test_polling_path_creates_run_completes_rca_and_sends_once(
         session_factory=test_session_factory,
         telegram_client=telegram,
     )
-    sent = await notification_worker.process_next()
-    assert sent.state == NotificationState.SENT
+    sent1 = await notification_worker.process_next()
+    assert sent1.state == NotificationState.SENT
+    sent2 = await notification_worker.process_next()
+    assert sent2.state == NotificationState.SENT
     assert await notification_worker.process_next() is None
-    assert telegram.calls == 1
+    assert telegram.calls == 2
 
     async with test_session_factory() as session:
         from aiops_its.rca.domain import RcaRun
@@ -307,6 +344,11 @@ async def test_concurrent_reanalysis_allocates_sequential_versions(tmp_path):
 async def test_notification_retry_budget_is_three_sends(test_session_factory):
     alert_id = "polling-alert"
     run_id = "polling-run"
+    current_time = datetime(2026, 9, 13, 10, 0, 0, tzinfo=timezone.utc)
+
+    def fake_now():
+        return current_time
+
     async with test_session_factory() as session:
         from aiops_its.alerts.domain import AlertRecord
         from aiops_its.alerts.repository import AlertRepository
@@ -318,7 +360,7 @@ async def test_notification_retry_budget_is_three_sends(test_session_factory):
             service="sample-service",
             environment="development",
             severity="critical",
-            starts_at=datetime.now(timezone.utc),
+            starts_at=current_time,
         )
         alert.id = alert_id
         await AlertRepository(session).save(alert)
@@ -340,22 +382,184 @@ async def test_notification_retry_budget_is_three_sends(test_session_factory):
         )
         from aiops_its.notifications.domain import NotificationAttempt, NotificationChannel
 
-        await NotificationRepository(session).save(
-            NotificationAttempt.create(NotificationChannel.TELEGRAM, alert_id, run_id)
-        )
+        attempt = NotificationAttempt.create(NotificationChannel.TELEGRAM, alert_id, run_id)
+        attempt.created_at = current_time
+        attempt.available_at = current_time
+        await NotificationRepository(session).save(attempt)
         await session.commit()
 
     telegram = RetryingTelegram()
-    worker = NotificationWorker(session_factory=test_session_factory, telegram_client=telegram)
-    assert (await worker.process_next()).state == NotificationState.RETRYING
-    assert (await worker.process_next()).state == NotificationState.RETRYING
-    assert (await worker.process_next()).state == NotificationState.FAILED
+    worker = NotificationWorker(
+        session_factory=test_session_factory,
+        telegram_client=telegram,
+        now_fn=fake_now,
+    )
+    # Attempt 1: fails and transitions to RETRYING with future available_at
+    res1 = await worker.process_next()
+    assert res1 is not None
+    assert res1.state == NotificationState.RETRYING
+
+    async with test_session_factory() as session:
+        attempt1 = await NotificationRepository(session).get_by_alert_id(alert_id)
+        assert attempt1.state == NotificationState.RETRYING
+        assert attempt1.available_at > current_time
+        assert attempt1.attempt == 1
+
+    # Immediate next attempt skipped because available_at is in the future
+    assert await worker.process_next() is None
+    assert telegram.calls == 1
+
+    # Advance clock past attempt 1 backoff
+    current_time += timedelta(seconds=10)
+
+    # Attempt 2: retries and fails again
+    res2 = await worker.process_next()
+    assert res2 is not None
+    assert res2.state == NotificationState.RETRYING
+
+    async with test_session_factory() as session:
+        attempt2 = await NotificationRepository(session).get_by_alert_id(alert_id)
+        assert attempt2.state == NotificationState.RETRYING
+        assert attempt2.available_at > current_time
+        assert attempt2.attempt == 2
+
+    # Still waiting for available_at
+    assert await worker.process_next() is None
+    assert telegram.calls == 2
+
+    # Advance clock past attempt 2 backoff
+    current_time += timedelta(seconds=20)
+
+    # Attempt 3: budget exhausted -> terminal FAILED
+    res3 = await worker.process_next()
+    assert res3 is not None
+    assert res3.state == NotificationState.FAILED
+    assert "exhausted" in res3.last_error.lower()
+
+    # No more work
     assert await worker.process_next() is None
     assert telegram.calls == 3
 
     async with test_session_factory() as session:
         attempt = await NotificationRepository(session).get_by_alert_id(alert_id)
         assert attempt.attempt == 3
+        assert attempt.state == NotificationState.FAILED
+        assert "exhausted" in attempt.last_error.lower()
+
+
+@pytest.mark.asyncio
+async def test_notification_permanent_error_fails_immediately(test_session_factory):
+    alert_id = "perm-alert"
+    run_id = "perm-run"
+    current_time = datetime(2026, 9, 13, 10, 0, 0, tzinfo=timezone.utc)
+
+    async with test_session_factory() as session:
+        from aiops_its.alerts.domain import AlertRecord
+        from aiops_its.alerts.repository import AlertRepository
+        from aiops_its.notifications.domain import NotificationAttempt, NotificationChannel
+        from aiops_its.rca.domain import RcaRun
+
+        alert = AlertRecord.raise_alert(
+            fingerprint="perm-fingerprint",
+            alert_name="HighErrorRate",
+            service="sample-service",
+            environment="development",
+            severity="critical",
+            starts_at=current_time,
+        )
+        alert.id = alert_id
+        await AlertRepository(session).save(alert)
+
+        run = RcaRun.create(alert_id=alert_id)
+        run.id = run_id
+        await RcaRepository(session).save_run(run)
+
+        await NotificationRepository(session).save(
+            NotificationAttempt.create(NotificationChannel.TELEGRAM, alert_id, run_id)
+        )
+        await session.commit()
+
+    telegram = PermanentFailingTelegram()
+    worker = NotificationWorker(session_factory=test_session_factory, telegram_client=telegram)
+    result = await worker.process_next()
+    assert result is not None
+    assert result.state == NotificationState.FAILED
+    assert "rejected" in result.last_error.lower()
+    assert telegram.calls == 1
+
+    # Should not retry
+    assert await worker.process_next() is None
+    assert telegram.calls == 1
+
+    async with test_session_factory() as session:
+        attempt = await NotificationRepository(session).get_by_alert_id(alert_id)
+        assert attempt.state == NotificationState.FAILED
+        assert attempt.attempt == 1
+
+
+@pytest.mark.asyncio
+async def test_notification_retry_honors_telegram_retry_after(test_session_factory):
+    alert_id = "retry-after-alert"
+    run_id = "retry-after-run"
+    current_time = datetime(2026, 9, 13, 10, 0, 0, tzinfo=timezone.utc)
+
+    def fake_now():
+        return current_time
+
+    async with test_session_factory() as session:
+        from aiops_its.alerts.domain import AlertRecord
+        from aiops_its.alerts.repository import AlertRepository
+        from aiops_its.notifications.domain import NotificationAttempt, NotificationChannel
+        from aiops_its.rca.domain import RcaRun
+
+        alert = AlertRecord.raise_alert(
+            fingerprint="retry-after-fingerprint",
+            alert_name="HighErrorRate",
+            service="sample-service",
+            environment="development",
+            severity="critical",
+            starts_at=current_time,
+        )
+        alert.id = alert_id
+        await AlertRepository(session).save(alert)
+
+        run = RcaRun.create(alert_id=alert_id)
+        run.id = run_id
+        await RcaRepository(session).save_run(run)
+
+        attempt = NotificationAttempt.create(NotificationChannel.TELEGRAM, alert_id, run_id)
+        attempt.created_at = current_time
+        attempt.available_at = current_time
+        await NotificationRepository(session).save(attempt)
+        await session.commit()
+
+    telegram = RateLimitedTelegram(retry_after=120.0)
+    worker = NotificationWorker(
+        session_factory=test_session_factory,
+        telegram_client=telegram,
+        now_fn=fake_now,
+    )
+    result = await worker.process_next()
+    assert result is not None
+    assert result.state == NotificationState.RETRYING
+
+    async with test_session_factory() as session:
+        attempt = await NotificationRepository(session).get_by_alert_id(alert_id)
+        assert attempt.state == NotificationState.RETRYING
+        # Provider retry_after of 120s must win over exponential backoff of 2s
+        expected_available_at = current_time + timedelta(seconds=120)
+        assert attempt.available_at == expected_available_at
+
+    # Worker must not claim before 120s
+    current_time += timedelta(seconds=60)
+    assert await worker.process_next() is None
+    assert telegram.calls == 1
+
+    # Worker can claim after 120s
+    current_time += timedelta(seconds=61)
+    result2 = await worker.process_next()
+    assert result2 is not None
+    assert telegram.calls == 2
 
 
 @pytest.mark.asyncio
@@ -428,3 +632,89 @@ async def test_stale_worker_claims_are_returned_to_the_queues(test_session_facto
         assert recovered_run.claimed_at is None
         assert recovered_attempt.state == NotificationState.PENDING
         assert recovered_attempt.claimed_at is None
+
+
+@pytest.mark.asyncio
+async def test_compatibility_boundary_active_ingestion_and_envelope_adapters(test_session_factory):
+    """
+    Compatibility boundary verification (Task 9 Step 6):
+    - Active alert ingestion writes zero outbox rows into OutboxEventModel.
+    - Historical envelope adapters (process_alert_envelope, process_notification_envelope)
+      still function without being used by the new runtime loop.
+    """
+    from aiops_its.platform_kernel.events import EventEnvelope
+    from aiops_its.rca.domain import RcaRun
+
+    alert_id = "compat-boundary-alert-1"
+    run_id = "compat-boundary-run-1"
+    now = datetime.now(timezone.utc)
+
+    # 1. Active alert ingestion writes zero outbox rows
+    payload = {
+        "receiver": "aiops-webhook",
+        "status": "firing",
+        "alerts": [
+            {
+                "status": "firing",
+                "labels": {
+                    "alertname": "ZeroOutboxCheck",
+                    "service": "compat-service",
+                    "environment": "production",
+                    "severity": "critical",
+                    "fingerprint": "fp-compat-zero-outbox",
+                },
+                "annotations": {"summary": "Outbox isolation check"},
+                "startsAt": "2026-09-14T00:00:00Z",
+            }
+        ],
+    }
+    async with test_session_factory() as session:
+        resp = await AlertService(session).ingest_alertmanager_payload(payload)
+        assert resp.accepted == 1
+
+        outbox_count = (await session.execute(select(func.count(OutboxEventModel.event_id)))).scalar_one()
+        assert outbox_count == 0, "Active ingestion must write zero outbox rows"
+
+    # 2. Historical envelope adapters still function for legacy deliveries
+    async with test_session_factory() as session:
+        alert = AlertRecord.raise_alert(
+            fingerprint="fp-legacy-adapter",
+            alert_name="LegacyAlert",
+            service="compat-service",
+            environment="production",
+            severity="critical",
+            starts_at=now,
+        )
+        alert.id = alert_id
+        await AlertRepository(session).save(alert)
+
+        run = RcaRun.create(alert_id=alert_id, analysis_version=1)
+        run.id = run_id
+        await RcaRepository(session).save_run(run)
+        await session.commit()
+
+    alert_envelope = EventEnvelope(
+        event_id="evt-compat-alert-1",
+        event_type="alerts.normalized.v1",
+        partition_key="fp-legacy-adapter",
+        data={"alert_id": alert_id, "fingerprint": "fp-legacy-adapter"},
+    )
+    rca_worker = RcaWorker(
+        session_factory=test_session_factory,
+        evidence_collector=PollingCollector(),
+        llm_provider=FakeLlmProvider(
+            response_payload={
+                "summary": "Legacy adapter RCA complete",
+                "root_causes": [],
+                "suggested_actions": [],
+                "missing_data": [],
+                "overall_confidence": 0.8,
+            }
+        ),
+        use_langgraph=False,
+    )
+    await rca_worker.process_alert_envelope(alert_envelope)
+
+    async with test_session_factory() as session:
+        completed_run = await RcaRepository(session).get_run_by_id(run_id)
+        assert completed_run.state == RcaState.COMPLETED

@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint, text
+from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from aiops_its.platform_kernel.database import Base
@@ -8,10 +8,32 @@ from aiops_its.rca.domain import EvidenceReference, RcaReport, RcaRun, RcaState
 from aiops_its.rca.trace import trace_event_from_dict
 
 
+def _ensure_utc(dt: Optional[datetime]) -> Optional[datetime]:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
 class RcaRunModel(Base):
     __tablename__ = "rca_run"
     __table_args__ = (
         UniqueConstraint("alert_id", "analysis_version", name="uq_rca_run_alert_version"),
+        Index(
+            "ix_rca_run_due",
+            "available_at",
+            "started_at",
+            "id",
+            postgresql_where=text("state = 'QUEUED'"),
+            sqlite_where=text("state = 'QUEUED'"),
+        ),
+        Index(
+            "ix_rca_run_expired_lease",
+            "lease_expires_at",
+            postgresql_where=text("state IN ('COLLECTING_CONTEXT', 'ANALYZING')"),
+            sqlite_where=text("state IN ('COLLECTING_CONTEXT', 'ANALYZING')"),
+        ),
     )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -26,6 +48,17 @@ class RcaRunModel(Base):
     claimed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     error_code: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    available_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+    lease_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    claim_token: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    claimed_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    attempt: Mapped[int] = mapped_column(Integer, default=0, nullable=False, server_default="0")
+    last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
 
     evidences: Mapped[List["EvidenceReferenceModel"]] = relationship(
         "EvidenceReferenceModel", back_populates="run", cascade="all, delete-orphan", lazy="selectin"
@@ -44,12 +77,19 @@ class RcaRunModel(Base):
             state=RcaState(self.state),
             provider=self.provider,
             model=self.model,
-            started_at=self.started_at,
-            completed_at=self.completed_at,
+            started_at=_ensure_utc(self.started_at),
+            completed_at=_ensure_utc(self.completed_at),
             error_code=self.error_code,
             evidences=domain_evidences,
             report=domain_report,
-            claimed_at=self.claimed_at,
+            claimed_at=_ensure_utc(self.claimed_at),
+            available_at=_ensure_utc(self.available_at),
+            lease_expires_at=_ensure_utc(self.lease_expires_at),
+            claim_token=self.claim_token,
+            claimed_by=self.claimed_by,
+            attempt=self.attempt,
+            last_error=self.last_error,
+            updated_at=_ensure_utc(self.updated_at),
         )
 
 

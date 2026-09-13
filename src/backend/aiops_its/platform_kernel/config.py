@@ -1,6 +1,6 @@
 import re
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -10,6 +10,25 @@ class Settings(BaseSettings):
     ENVIRONMENT: str = "development"
     DATABASE_URL: str = "postgresql+asyncpg://aiops_its:aiops_its_secret@localhost:5432/aiops_its"
     DATABASE_SYNC_URL: str = "postgresql://aiops_its:aiops_its_secret@localhost:5432/aiops_its"
+
+    # PostgreSQL LISTEN/NOTIFY wake hints for durable work queues (not a broker).
+    WORK_WAKE_CHANNEL: str = "aiops_work_available"
+    WORK_WAKE_RECONNECT_INITIAL_SECONDS: float = Field(default=0.5, gt=0, le=60)
+    WORK_WAKE_RECONNECT_MAX_SECONDS: float = Field(default=30.0, gt=0, le=300)
+
+    # Durable work queue and worker settings
+    WORK_SWEEP_INTERVAL_SECONDS: float = Field(default=30.0, gt=0, le=3600)
+    RCA_WORKER_BATCH_SIZE: int = Field(default=4, ge=1, le=100)
+    RCA_WORKER_CONCURRENCY: int = Field(default=2, ge=1, le=50)
+    RCA_LEASE_SECONDS: int = Field(default=300, ge=1, le=86400)
+    NOTIFICATION_WORKER_BATCH_SIZE: int = Field(default=20, ge=1, le=100)
+    NOTIFICATION_WORKER_CONCURRENCY: int = Field(default=8, ge=1, le=50)
+    NOTIFICATION_LEASE_SECONDS: int = Field(default=60, ge=1, le=86400)
+    NOTIFICATION_RETRY_BASE_SECONDS: float = Field(default=2.0, gt=0, le=60)
+    NOTIFICATION_RETRY_CAP_SECONDS: float = Field(default=60.0, gt=0, le=3600)
+    NOTIFICATION_MAX_ATTEMPTS: int = Field(default=3, ge=1, le=20)
+    RCA_METRICS_PORT: int = Field(default=9101, ge=1024, le=65535)
+    NOTIFICATION_METRICS_PORT: int = Field(default=9102, ge=1024, le=65535)
 
     PROMETHEUS_URL: str = "http://localhost:9090"
     LOKI_URL: str = "http://localhost:3100"
@@ -53,6 +72,29 @@ class Settings(BaseSettings):
     TELEGRAM_ALLOWED_USER_IDS: str = ""
     TELEGRAM_CHAT_MAX_ATTEMPTS: int = Field(default=3, ge=1, le=10)
     TELEGRAM_CHAT_POLL_INTERVAL_SECONDS: float = Field(default=1.0, gt=0, le=60)
+
+    @field_validator("WORK_WAKE_CHANNEL")
+    @classmethod
+    def validate_work_wake_channel(cls, value: str) -> str:
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value):
+            raise ValueError("WORK_WAKE_CHANNEL must be a simple PostgreSQL identifier")
+        return value
+
+    @model_validator(mode="after")
+    def validate_work_wake_reconnect_bounds(self) -> "Settings":
+        if self.WORK_WAKE_RECONNECT_INITIAL_SECONDS > self.WORK_WAKE_RECONNECT_MAX_SECONDS:
+            raise ValueError(
+                "WORK_WAKE_RECONNECT_INITIAL_SECONDS must be <= WORK_WAKE_RECONNECT_MAX_SECONDS"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def validate_notification_retry_bounds(self) -> "Settings":
+        if self.NOTIFICATION_RETRY_BASE_SECONDS > self.NOTIFICATION_RETRY_CAP_SECONDS:
+            raise ValueError(
+                "NOTIFICATION_RETRY_BASE_SECONDS must be <= NOTIFICATION_RETRY_CAP_SECONDS"
+            )
+        return self
 
     @field_validator("TELEGRAM_ALLOWED_CHAT_IDS", "TELEGRAM_ALLOWED_USER_IDS")
     @classmethod

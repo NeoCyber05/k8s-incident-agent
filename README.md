@@ -96,7 +96,24 @@ curl -X POST "http://localhost:8000/api/v1/demo/simulate-benchmark?scenario_id=m
 
 ---
 
-## 6. Chạy kiểm thử
+## 6. Đo chỉ số agent trên AIOpsLab Orchestrator
+
+Đường này gắn VietOps agent vào vòng `get_action`/`submit` chính thức (Detection / Localization / Analysis). Không dùng Lab UI hay runtime `:1818`.
+
+Yêu cầu: Docker Desktop đang chạy (`docker info` thành công), `kind`, `kubectl`, `helm`, Python 3.11 tại `AIOpsLab/.venv`. Không dùng `.venv` 3.14 của repo.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/bootstrap-aiopslab-kind.ps1
+AIOpsLab\.venv\Scripts\python.exe -m pip install -e src/backend pytest
+AIOpsLab\.venv\Scripts\python.exe scripts/run_aiopslab_benchmark.py --stub --problems misconfig_app_hotel_res-detection-1 --max-steps 4
+AIOpsLab\.venv\Scripts\python.exe scripts/run_aiopslab_benchmark.py
+```
+
+Hoặc `make benchmark-aiopslab`. Kết quả: `AIOpsLab/aiopslab/data/results/latest-summary.md` (Detection Accuracy, TTD/TTL/TTA, steps, tokens). Mitigation/`exec_shell` chưa nằm trong slice này.
+
+---
+
+## 7. Chạy kiểm thử
 
 Chạy toàn bộ kiểm thử hệ thống:
 
@@ -120,7 +137,7 @@ pnpm --dir src/web typecheck
 
 ---
 
-## 7. Dừng hệ thống
+## 8. Dừng hệ thống
 
 Dừng toàn bộ container:
 

@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import inspect
 from typing import Any, Awaitable, Callable, Optional
 import uuid
@@ -7,15 +7,20 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from aiops_its.agent.incident.graph import run_incident_graph
 from aiops_its.agent.incident.state import IncidentGraphState
 from aiops_its.alerts.repository import AlertRepository
-from aiops_its.notifications.domain import NotificationAttempt, NotificationChannel
+from aiops_its.notifications.domain import (
+    NotificationAttempt,
+    NotificationChannel,
+    NotificationPhase,
+)
 from aiops_its.notifications.repository import NotificationRepository
 from aiops_its.platform_kernel.database import get_session_factory
 from aiops_its.platform_kernel.config import settings
 from aiops_its.platform_kernel.observability import get_logger
+from aiops_its.platform_kernel.work_wake import WorkKind, publish_work_wakeup
 from aiops_its.rca.domain import EvidenceReference, RcaReport, RcaRun, RcaState
 from aiops_its.rca.evidence import EvidenceCollector, sanitize_evidence_item
 from aiops_its.rca.providers import LiteLlmProvider, LlmProvider
-from aiops_its.rca.repository import RcaRepository
+from aiops_its.rca.repository import DEFAULT_CLAIM_LEASE_SECONDS, RcaRepository
 from aiops_its.rca.schemas import RcaAnalysisResult
 from aiops_its.rca.trace import (
     TraceEventDraft,
@@ -184,7 +189,11 @@ class RcaService:
         self.graph_runner = graph_runner or run_incident_graph
         self.graph_checkpointer = graph_checkpointer
 
-    async def analyze_run(self, run_id: str) -> RcaRun:
+    async def analyze_run(
+        self,
+        run_id: str,
+        claim_token: Optional[str] = None,
+    ) -> Optional[RcaRun]:
         """Collect and analyze one run without holding a DB transaction open."""
         trace_recorder = TraceRecorder()
         async with self.session_factory() as session:
@@ -208,9 +217,15 @@ class RcaService:
             ):
                 return run
 
+            effective_token = claim_token or run.claim_token
             if run.state == RcaState.QUEUED:
+                effective_token = effective_token or uuid.uuid4().hex
+                now = datetime.now(timezone.utc)
                 run.transition_to(RcaState.COLLECTING_CONTEXT)
-                run.claimed_at = datetime.now(timezone.utc)
+                run.claimed_at = now
+                run.claim_token = effective_token
+                run.lease_expires_at = now + timedelta(seconds=DEFAULT_CLAIM_LEASE_SECONDS)
+                run.attempt += 1
                 await rca_repo.save_run(run)
                 await session.commit()
 
@@ -237,6 +252,13 @@ class RcaService:
                 RcaState.INSUFFICIENT_DATA,
             ):
                 return persisted_run
+
+            if effective_token and persisted_run.claim_token != effective_token:
+                logger.warning(
+                    f"RcaRun {run_id} claim token stale before analysis "
+                    f"(expected {effective_token}, got {persisted_run.claim_token})"
+                )
+                return None
 
             domain_evidences = _domain_evidences(bundle, run_id)
 
@@ -265,6 +287,7 @@ class RcaService:
                     bundle=bundle,
                     analysis_result=None,
                 )
+                now = datetime.now(timezone.utc)
                 report = RcaReport(
                     id=str(uuid.uuid4()),
                     run_id=run_id,
@@ -276,18 +299,57 @@ class RcaService:
                     agent_thoughts=agent_thoughts,
                     tool_calls=tool_calls,
                     trace_events=list(trace_recorder.events),
-                    created_at=datetime.now(timezone.utc),
+                    created_at=now,
                 )
-                await rca_repo.save_report(report)
-                persisted_run.report = report
-                persisted_run.transition_to(RcaState.INSUFFICIENT_DATA, error_code="NO_EVIDENCE_FOUND")
+                if effective_token:
+                    fenced_ok = await rca_repo.complete_run_fenced(
+                        run_id=run_id,
+                        claim_token=effective_token,
+                        state=RcaState.INSUFFICIENT_DATA,
+                        now=now,
+                        error_code="NO_EVIDENCE_FOUND",
+                    )
+                    if not fenced_ok:
+                        logger.warning(f"RcaRun {run_id} completion fenced out (claim token stale)")
+                        await session.rollback()
+                        return None
+                    await rca_repo.save_report(report)
+                    persisted_run.report = report
+                    persisted_run.state = RcaState.INSUFFICIENT_DATA
+                    persisted_run.claim_token = None
+                    persisted_run.claimed_by = None
+                    persisted_run.claimed_at = None
+                    persisted_run.lease_expires_at = None
+                    persisted_run.updated_at = now
+                    persisted_run.completed_at = now
+                    await session.commit()
+                    return persisted_run
+                else:
+                    await rca_repo.save_report(report)
+                    persisted_run.report = report
+                    persisted_run.transition_to(RcaState.INSUFFICIENT_DATA, error_code="NO_EVIDENCE_FOUND")
+                    await rca_repo.save_run(persisted_run)
+                    await session.commit()
+                    return persisted_run
+
+            now = datetime.now(timezone.utc)
+            if effective_token:
+                fenced_ok = await rca_repo.transition_analyzing_fenced(
+                    run_id=run_id,
+                    claim_token=effective_token,
+                    now=now,
+                )
+                if not fenced_ok:
+                    logger.warning(f"RcaRun {run_id} transition to ANALYZING fenced out (claim token stale)")
+                    await session.rollback()
+                    return None
+                persisted_run.state = RcaState.ANALYZING
+                persisted_run.updated_at = now
+                await session.commit()
+            else:
+                persisted_run.transition_to(RcaState.ANALYZING)
                 await rca_repo.save_run(persisted_run)
                 await session.commit()
-                return persisted_run
-
-            persisted_run.transition_to(RcaState.ANALYZING)
-            await rca_repo.save_run(persisted_run)
-            await session.commit()
 
         # Invoke the LLM with the existing two-attempt validation boundary, or
         # opt into the isolated LangGraph runtime. The graph receives the
@@ -461,6 +523,8 @@ class RcaService:
             ):
                 return persisted_run
 
+            now = datetime.now(timezone.utc)
+
             if analysis_result is not None:
                 agent_thoughts, tool_calls = _build_agent_thoughts_and_tools(
                     alert=alert,
@@ -492,37 +556,66 @@ class RcaService:
                     agent_thoughts=agent_thoughts,
                     tool_calls=tool_calls,
                     trace_events=list(trace_recorder.events),
-                    created_at=datetime.now(timezone.utc),
+                    created_at=now,
                 )
+                provider_name = getattr(self.llm_provider, "model", "llm-provider")
+                model_name = getattr(self.llm_provider, "model", "llm-model")
+
+                if effective_token:
+                    fenced_ok = await rca_repo.complete_run_fenced(
+                        run_id=run_id,
+                        claim_token=effective_token,
+                        state=RcaState.COMPLETED,
+                        now=now,
+                        provider=provider_name,
+                        model=model_name,
+                    )
+                    if not fenced_ok:
+                        logger.warning(f"RcaRun {run_id} completion fenced out (claim token stale)")
+                        await session.rollback()
+                        return None
+                    persisted_run.state = RcaState.COMPLETED
+                    persisted_run.claim_token = None
+                    persisted_run.claimed_by = None
+                    persisted_run.claimed_at = None
+                    persisted_run.lease_expires_at = None
+                    persisted_run.updated_at = now
+                    persisted_run.completed_at = now
+                else:
+                    persisted_run.transition_to(RcaState.COMPLETED)
+                    await rca_repo.save_run(persisted_run)
+
                 await rca_repo.save_report(report)
                 persisted_run.report = report
-                persisted_run.provider = getattr(self.llm_provider, "model", "llm-provider")
-                persisted_run.model = getattr(self.llm_provider, "model", "llm-model")
-                persisted_run.transition_to(RcaState.COMPLETED)
-                await rca_repo.save_run(persisted_run)
+                persisted_run.provider = provider_name
+                persisted_run.model = model_name
 
-                dedup_key = f"TELEGRAM:{alert.id}:{run_id}:v1"
-                notification = await notif_repo.get_by_dedup_key(dedup_key)
-                if notification is None:
-                    notification = NotificationAttempt.create(
-                        channel=NotificationChannel.TELEGRAM,
-                        alert_id=alert.id,
-                        run_id=run_id,
-                        template_version="v1",
-                    )
-                    await notif_repo.save(notification)
+                enrich_attempt = NotificationAttempt.create(
+                    channel=NotificationChannel.TELEGRAM,
+                    alert_id=alert.id,
+                    run_id=run_id,
+                    phase=NotificationPhase.ENRICHMENT,
+                    source_revision=persisted_run.analysis_version,
+                    template_version="v1",
+                )
+                existing_enrich = await notif_repo.get_by_dedup_key(enrich_attempt.dedup_key)
+                if existing_enrich is None:
+                    await notif_repo.save(enrich_attempt)
 
                 if settings.ONCALL_ENABLED:
-                    oncall_dedup_key = f"{NotificationChannel.ONCALL.value}:{alert.id}:{run_id}:v1"
-                    oncall_notification = await notif_repo.get_by_dedup_key(oncall_dedup_key)
-                    if oncall_notification is None:
-                        oncall_notification = NotificationAttempt.create(
-                            channel=NotificationChannel.ONCALL,
-                            alert_id=alert.id,
-                            run_id=run_id,
-                            template_version="v1",
-                        )
-                        await notif_repo.save(oncall_notification)
+                    oncall_enrich = NotificationAttempt.create(
+                        channel=NotificationChannel.ONCALL,
+                        alert_id=alert.id,
+                        run_id=run_id,
+                        phase=NotificationPhase.ENRICHMENT,
+                        source_revision=persisted_run.analysis_version,
+                        template_version="v1",
+                    )
+                    existing_oncall = await notif_repo.get_by_dedup_key(oncall_enrich.dedup_key)
+                    if existing_oncall is None:
+                        await notif_repo.save(oncall_enrich)
+
+                await publish_work_wakeup(session, WorkKind.NOTIFICATION)
 
             else:
                 agent_thoughts, tool_calls = _build_agent_thoughts_and_tools(
@@ -542,15 +635,42 @@ class RcaService:
                     agent_thoughts=agent_thoughts,
                     tool_calls=tool_calls,
                     trace_events=list(trace_recorder.events),
-                    created_at=datetime.now(timezone.utc),
+                    created_at=now,
                 )
+                err_code = (last_error or "LLM_ANALYSIS_FAILED")[:64]
+
+                if effective_token:
+                    fenced_ok = await rca_repo.complete_run_fenced(
+                        run_id=run_id,
+                        claim_token=effective_token,
+                        state=RcaState.FAILED,
+                        now=now,
+                        error_code=err_code,
+                        last_error=last_error,
+                    )
+                    if not fenced_ok:
+                        logger.warning(f"RcaRun {run_id} completion fenced out (claim token stale)")
+                        await session.rollback()
+                        return None
+                    persisted_run.state = RcaState.FAILED
+                    persisted_run.claim_token = None
+                    persisted_run.claimed_by = None
+                    persisted_run.claimed_at = None
+                    persisted_run.lease_expires_at = None
+                    persisted_run.error_code = err_code
+                    persisted_run.last_error = last_error
+                    persisted_run.updated_at = now
+                    persisted_run.completed_at = now
+                else:
+                    persisted_run.transition_to(
+                        RcaState.FAILED,
+                        error_code=err_code,
+                    )
+                    persisted_run.last_error = last_error
+                    await rca_repo.save_run(persisted_run)
+
                 await rca_repo.save_report(report)
                 persisted_run.report = report
-                persisted_run.transition_to(
-                    RcaState.FAILED,
-                    error_code=(last_error or "LLM_ANALYSIS_FAILED")[:64],
-                )
-                await rca_repo.save_run(persisted_run)
 
             await session.commit()
             return persisted_run

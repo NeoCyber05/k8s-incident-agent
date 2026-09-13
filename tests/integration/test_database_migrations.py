@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from aiops_its.platform_kernel.database import Base, UnitOfWork
 from aiops_its.platform_kernel.events import EventEnvelope
 from aiops_its.platform_kernel.messaging import InboxRepository, OutboxRepository
-from aiops_its.alerts.domain import AlertRecord, AlertStatus
+from aiops_its.alerts.domain import AlertRecord, AlertStatus, compute_alert_content_hash
 from aiops_its.alerts.events import AlertRaisedV1
 from aiops_its.alerts.repository import AlertRepository
 from aiops_its.rca.domain import EvidenceReference, RcaReport, RcaRun, RcaState
@@ -332,5 +332,260 @@ def test_action_control_plane_migration_upgrade_and_downgrade(monkeypatch):
                 "action_execution",
                 "action_audit_event",
             }.intersection(inspect(connection).get_table_names())
+    finally:
+        engine.dispose()
+
+
+def _table_columns(connection, table_name: str) -> dict:
+    return {
+        column["name"]: column
+        for column in inspect(connection).get_columns(table_name)
+    }
+
+
+def unique_column_sets(inspector, table_name: str) -> list[set[str]]:
+    sets: list[set[str]] = [
+        set(constraint["column_names"])
+        for constraint in inspector.get_unique_constraints(table_name)
+    ]
+    for index in inspector.get_indexes(table_name):
+        if index.get("unique"):
+            sets.append(set(index["column_names"]))
+    return sets
+
+
+def _index_by_name(inspector, table_name: str) -> dict:
+    return {index["name"]: index for index in inspector.get_indexes(table_name)}
+
+
+def _index_where_text(index: dict) -> str:
+    dialect_options = index.get("dialect_options") or {}
+    for key in ("postgresql_where", "sqlite_where"):
+        clause = dialect_options.get(key)
+        if clause is not None:
+            return str(clause)
+    return ""
+
+
+def test_durable_alert_work_queue_migration_upgrade_and_downgrade(monkeypatch):
+    migration = import_module(
+        "aiops_its.migrations.versions.011_durable_alert_work_queue"
+    )
+    engine = create_engine("sqlite:///:memory:")
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                """
+                CREATE TABLE alert_record (
+                    id VARCHAR(64) PRIMARY KEY,
+                    fingerprint VARCHAR(128) NOT NULL,
+                    alert_name VARCHAR(128) NOT NULL,
+                    service VARCHAR(128) NOT NULL,
+                    environment VARCHAR(64) NOT NULL,
+                    severity VARCHAR(32) NOT NULL,
+                    status VARCHAR(32) NOT NULL,
+                    starts_at DATETIME NOT NULL,
+                    ends_at DATETIME,
+                    labels JSON NOT NULL,
+                    annotations JSON NOT NULL,
+                    received_at DATETIME NOT NULL,
+                    version INTEGER NOT NULL DEFAULT 1
+                )
+                """
+            )
+            connection.exec_driver_sql(
+                """
+                CREATE TABLE rca_run (
+                    id VARCHAR(64) PRIMARY KEY,
+                    alert_id VARCHAR(64) NOT NULL,
+                    analysis_version INTEGER NOT NULL DEFAULT 1,
+                    state VARCHAR(32) NOT NULL,
+                    provider VARCHAR(64),
+                    model VARCHAR(128),
+                    started_at DATETIME NOT NULL,
+                    claimed_at DATETIME,
+                    completed_at DATETIME,
+                    error_code VARCHAR(64)
+                )
+                """
+            )
+            connection.exec_driver_sql(
+                """
+                CREATE TABLE notification_attempt (
+                    id VARCHAR(64) PRIMARY KEY,
+                    channel VARCHAR(32) NOT NULL,
+                    alert_id VARCHAR(64) NOT NULL,
+                    run_id VARCHAR(64) NOT NULL,
+                    dedup_key VARCHAR(256) NOT NULL,
+                    state VARCHAR(32) NOT NULL,
+                    attempt INTEGER NOT NULL DEFAULT 0,
+                    provider_message_id VARCHAR(128),
+                    last_error TEXT,
+                    created_at DATETIME NOT NULL,
+                    updated_at DATETIME NOT NULL,
+                    claimed_at DATETIME
+                )
+                """
+            )
+            connection.exec_driver_sql(
+                """
+                INSERT INTO alert_record (
+                    id, fingerprint, alert_name, service, environment, severity,
+                    status, starts_at, ends_at, labels, annotations, received_at, version
+                ) VALUES (
+                    'alert-1', 'fp-1', 'HighErrorRate', 'sample-service', 'development',
+                    'critical', 'FIRING', '2026-09-12T10:00:00Z', NULL,
+                    '{"service":"sample-service"}', '{"summary":"errors"}',
+                    '2026-09-12T10:00:05Z', 1
+                )
+                """
+            )
+            connection.exec_driver_sql(
+                """
+                INSERT INTO rca_run (
+                    id, alert_id, analysis_version, state, started_at, claimed_at
+                ) VALUES (
+                    'run-1', 'alert-1', 1, 'QUEUED', '2026-09-12T10:01:00Z', NULL
+                )
+                """
+            )
+            connection.exec_driver_sql(
+                """
+                INSERT INTO notification_attempt (
+                    id, channel, alert_id, run_id, dedup_key, state, attempt,
+                    created_at, updated_at
+                ) VALUES (
+                    'notif-1', 'TELEGRAM', 'alert-1', 'run-1',
+                    'TELEGRAM:alert-1:run-1:v1', 'PENDING', 0,
+                    '2026-09-12T10:02:00Z', '2026-09-12T10:02:00Z'
+                )
+                """
+            )
+
+            operations = Operations(MigrationContext.configure(connection))
+            monkeypatch.setattr(migration, "op", operations)
+
+            migration.upgrade()
+
+            inspector = inspect(connection)
+            columns = {
+                "alert_record": _table_columns(connection, "alert_record"),
+                "rca_run": _table_columns(connection, "rca_run"),
+                "notification_attempt": _table_columns(connection, "notification_attempt"),
+                "notification_thread": _table_columns(connection, "notification_thread"),
+            }
+
+            assert columns["alert_record"]["last_seen_at"]["nullable"] is False
+            assert columns["alert_record"]["content_hash"]["nullable"] is False
+            assert columns["rca_run"]["available_at"]["nullable"] is False
+            assert columns["rca_run"]["lease_expires_at"]["nullable"] is True
+            assert columns["rca_run"]["claim_token"]["nullable"] is True
+            assert columns["rca_run"]["claimed_by"]["nullable"] is True
+            assert columns["rca_run"]["attempt"]["nullable"] is False
+            assert columns["rca_run"]["last_error"]["nullable"] is True
+            assert columns["rca_run"]["updated_at"]["nullable"] is False
+            assert columns["notification_attempt"]["phase"]["nullable"] is False
+            assert columns["notification_attempt"]["source_revision"]["nullable"] is False
+            assert columns["notification_attempt"]["available_at"]["nullable"] is False
+            assert columns["notification_attempt"]["lease_expires_at"]["nullable"] is True
+            assert columns["notification_attempt"]["claim_token"]["nullable"] is True
+            assert columns["notification_attempt"]["claimed_by"]["nullable"] is True
+
+            assert "notification_thread" in inspector.get_table_names()
+            assert {
+                "id",
+                "alert_id",
+                "run_id",
+                "channel",
+                "chat_id",
+                "provider_message_id",
+                "current_phase",
+                "content_checksum",
+                "created_at",
+                "updated_at",
+            }.issubset(columns["notification_thread"])
+            assert {"run_id", "channel"} in unique_column_sets(
+                inspector, "notification_thread"
+            )
+
+            backfilled_alert = connection.exec_driver_sql(
+                "SELECT last_seen_at, content_hash FROM alert_record WHERE id = 'alert-1'"
+            ).one()
+            assert backfilled_alert[0] == "2026-09-12T10:00:05Z"
+            expected_content_hash = compute_alert_content_hash(
+                severity="critical",
+                service="sample-service",
+                environment="development",
+                labels={"service": "sample-service"},
+                annotations={"summary": "errors"},
+            )
+            assert backfilled_alert[1] == expected_content_hash
+
+            backfilled_rca = connection.exec_driver_sql(
+                "SELECT available_at, attempt, updated_at FROM rca_run WHERE id = 'run-1'"
+            ).one()
+            assert backfilled_rca[0] == "2026-09-12T10:01:00Z"
+            assert backfilled_rca[1] == 0
+            assert backfilled_rca[2] == "2026-09-12T10:01:00Z"
+
+            backfilled_notif = connection.exec_driver_sql(
+                """
+                SELECT phase, source_revision, available_at
+                FROM notification_attempt WHERE id = 'notif-1'
+                """
+            ).one()
+            assert backfilled_notif[0] == "ENRICHMENT"
+            assert backfilled_notif[1] == 1
+            assert backfilled_notif[2] == "2026-09-12T10:02:00Z"
+
+            rca_indexes = _index_by_name(inspector, "rca_run")
+            assert "ix_rca_run_due" in rca_indexes
+            assert rca_indexes["ix_rca_run_due"]["column_names"] == [
+                "available_at",
+                "started_at",
+                "id",
+            ]
+            assert "state = 'QUEUED'" in _index_where_text(rca_indexes["ix_rca_run_due"])
+
+            assert "ix_rca_run_expired_lease" in rca_indexes
+            assert rca_indexes["ix_rca_run_expired_lease"]["column_names"] == [
+                "lease_expires_at"
+            ]
+            expired_lease_where = _index_where_text(
+                rca_indexes["ix_rca_run_expired_lease"]
+            )
+            assert "COLLECTING_CONTEXT" in expired_lease_where
+            assert "ANALYZING" in expired_lease_where
+
+            notif_indexes = _index_by_name(inspector, "notification_attempt")
+            assert "ix_notification_attempt_due" in notif_indexes
+            assert notif_indexes["ix_notification_attempt_due"]["column_names"] == [
+                "available_at",
+                "created_at",
+                "id",
+            ]
+            due_where = _index_where_text(notif_indexes["ix_notification_attempt_due"])
+            assert "PENDING" in due_where
+            assert "RETRYING" in due_where
+
+            assert "ix_notification_attempt_expired_lease" in notif_indexes
+            assert notif_indexes["ix_notification_attempt_expired_lease"][
+                "column_names"
+            ] == ["lease_expires_at"]
+            assert "state = 'SENDING'" in _index_where_text(
+                notif_indexes["ix_notification_attempt_expired_lease"]
+            )
+
+            migration.downgrade()
+            downgraded = inspect(connection)
+            assert "notification_thread" not in downgraded.get_table_names()
+            assert "last_seen_at" not in _table_columns(connection, "alert_record")
+            assert "content_hash" not in _table_columns(connection, "alert_record")
+            assert "available_at" not in _table_columns(connection, "rca_run")
+            assert "claim_token" not in _table_columns(connection, "rca_run")
+            assert "phase" not in _table_columns(connection, "notification_attempt")
+            assert "claim_token" not in _table_columns(
+                connection, "notification_attempt"
+            )
     finally:
         engine.dispose()

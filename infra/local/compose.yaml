@@ -162,6 +162,7 @@ services:
       dockerfile: infra/local/Dockerfile.backend
     container_name: aiops-its-action-worker
     command: python -m aiops_its.apps.action_worker
+    restart: unless-stopped
     environment:
       - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
       - ACTION_RUNNER_URL=${ACTION_RUNNER_URL:-http://aiops-its-action-runner:8020}
@@ -173,6 +174,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      aiops-its-api:
+        condition: service_healthy
       aiops-its-action-runner:
         condition: service_healthy
 
@@ -182,6 +185,7 @@ services:
       dockerfile: infra/local/Dockerfile.backend
     container_name: aiops-its-provider-runner
     command: uvicorn aiops_its.apps.provider_runner:app --host 0.0.0.0 --port 8010
+    restart: unless-stopped
     environment:
       - PROVIDER_RUNNER_TOKEN=${PROVIDER_RUNNER_TOKEN:-local-provider-runner-token}
       - PROVIDER_PROTOCOL_VERSION=${PROVIDER_PROTOCOL_VERSION:-v1}
@@ -202,6 +206,7 @@ services:
       dockerfile: infra/local/Dockerfile.backend
     container_name: aiops-its-integration-worker
     command: python -m aiops_its.apps.integration_worker
+    restart: unless-stopped
     environment:
       - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
       - PROVIDER_GATEWAY_ENABLED=${PROVIDER_GATEWAY_ENABLED:-false}
@@ -210,6 +215,8 @@ services:
       - ../../src/backend:/app/src/backend
     depends_on:
       postgres:
+        condition: service_healthy
+      aiops-its-api:
         condition: service_healthy
       aiops-its-provider-runner:
         condition: service_healthy
@@ -220,6 +227,9 @@ services:
       dockerfile: infra/local/Dockerfile.backend
     container_name: aiops-its-rca-worker
     command: python -m aiops_its.apps.rca_worker
+    restart: unless-stopped
+    ports:
+      - "9101:9101"
     environment:
       - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
       - PROMETHEUS_URL=http://prometheus:9090
@@ -236,11 +246,18 @@ services:
       - ONCALL_ENABLED=${ONCALL_ENABLED:-false}
       - LLM_API_KEY=${LLM_API_KEY:-fake-key}
       - LLM_MODEL=${LLM_MODEL:-gemini/gemini-2.0-flash}
+      - WORK_SWEEP_INTERVAL_SECONDS=${WORK_SWEEP_INTERVAL_SECONDS:-30}
+      - RCA_WORKER_BATCH_SIZE=${RCA_WORKER_BATCH_SIZE:-4}
+      - RCA_WORKER_CONCURRENCY=${RCA_WORKER_CONCURRENCY:-2}
+      - RCA_LEASE_SECONDS=${RCA_LEASE_SECONDS:-300}
+      - RCA_METRICS_PORT=${RCA_METRICS_PORT:-9101}
     volumes:
       - ../../src/backend:/app/src/backend
       - ../../config:/app/config
     depends_on:
       postgres:
+        condition: service_healthy
+      aiops-its-api:
         condition: service_healthy
 
   aiops-its-lab-worker:
@@ -249,6 +266,7 @@ services:
       dockerfile: infra/local/Dockerfile.backend
     container_name: aiops-its-lab-worker
     command: python -m aiops_its.lab.worker
+    restart: unless-stopped
     environment:
       - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
       - AIOPSLAB_RUNTIME_URL=${AIOPSLAB_RUNTIME_URL:-http://host.docker.internal:1818}
@@ -261,6 +279,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      aiops-its-api:
+        condition: service_healthy
 
   aiops-its-notification-worker:
     build:
@@ -268,6 +288,9 @@ services:
       dockerfile: infra/local/Dockerfile.backend
     container_name: aiops-its-notification-worker
     command: python -m aiops_its.apps.notification_worker
+    restart: unless-stopped
+    ports:
+      - "9102:9102"
     environment:
       - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
       - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-fake-bot-token}
@@ -275,10 +298,17 @@ services:
       - ONCALL_ENABLED=${ONCALL_ENABLED:-false}
       - ONCALL_WEBHOOK_URL=${ONCALL_WEBHOOK_URL:-}
       - ONCALL_TIMEOUT_SECONDS=${ONCALL_TIMEOUT_SECONDS:-5.0}
+      - WORK_SWEEP_INTERVAL_SECONDS=${WORK_SWEEP_INTERVAL_SECONDS:-30}
+      - NOTIFICATION_WORKER_BATCH_SIZE=${NOTIFICATION_WORKER_BATCH_SIZE:-20}
+      - NOTIFICATION_WORKER_CONCURRENCY=${NOTIFICATION_WORKER_CONCURRENCY:-8}
+      - NOTIFICATION_LEASE_SECONDS=${NOTIFICATION_LEASE_SECONDS:-60}
+      - NOTIFICATION_METRICS_PORT=${NOTIFICATION_METRICS_PORT:-9102}
     volumes:
       - ../../src/backend:/app/src/backend
     depends_on:
       postgres:
+        condition: service_healthy
+      aiops-its-api:
         condition: service_healthy
 
   aiops-its-telegram-chat-worker:
@@ -287,6 +317,7 @@ services:
       dockerfile: infra/local/Dockerfile.backend
     container_name: aiops-its-telegram-chat-worker
     command: python -m aiops_its.apps.telegram_chat_worker
+    restart: unless-stopped
     environment:
       - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
       - PROMETHEUS_URL=http://prometheus:9090
@@ -299,6 +330,11 @@ services:
       - LLM_MODEL=${LLM_MODEL:-gemini/gemini-2.0-flash}
       - LLM_BASE_URL=${LLM_BASE_URL:-}
       - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-fake-bot-token}
+      - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-fake-chat-id}
+      - TELEGRAM_ALLOWED_CHAT_IDS=${TELEGRAM_ALLOWED_CHAT_IDS:-}
+      - TELEGRAM_ALLOWED_USER_IDS=${TELEGRAM_ALLOWED_USER_IDS:-}
+      - TELEGRAM_WEBHOOK_URL=${TELEGRAM_WEBHOOK_URL:-}
+      - TELEGRAM_WEBHOOK_SECRET=${TELEGRAM_WEBHOOK_SECRET:-}
       - TELEGRAM_CHAT_MAX_ATTEMPTS=${TELEGRAM_CHAT_MAX_ATTEMPTS:-3}
       - TELEGRAM_CHAT_POLL_INTERVAL_SECONDS=${TELEGRAM_CHAT_POLL_INTERVAL_SECONDS:-1.0}
     volumes:
@@ -306,6 +342,8 @@ services:
       - ../../config:/app/config
     depends_on:
       postgres:
+        condition: service_healthy
+      aiops-its-api:
         condition: service_healthy
 
   aiops-its-web:

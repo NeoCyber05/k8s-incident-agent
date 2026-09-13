@@ -1,27 +1,56 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import hashlib
 from typing import Any, Optional
+import uuid
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from aiops_its.alerts.repository import AlertRepository
-from aiops_its.notifications.domain import NotificationAttempt, NotificationChannel, NotificationState
+from aiops_its.notifications.domain import (
+    NotificationAttempt,
+    NotificationChannel,
+    NotificationPhase,
+    NotificationState,
+    NotificationThread,
+    compute_scheduled_retry,
+)
 from aiops_its.notifications.repository import NotificationRepository
 from aiops_its.notifications.telegram import (
     TelegramClient,
     TelegramDeliveryReceipt,
+    format_enrichment_message,
+    format_initial_message,
+    format_resolved_message,
     format_telegram_message,
 )
 from aiops_its.notifications.oncall import OnCallClient, OnCallDeliveryReceipt, format_oncall_payload
 from aiops_its.platform_kernel.config import settings
 from aiops_its.platform_kernel.database import get_session_factory
 from aiops_its.platform_kernel.observability import get_logger
+from aiops_its.platform_kernel.work_wake import WorkKind, publish_work_wakeup
 from aiops_its.providers.contracts import InvocationContext, ProviderCapability, ProviderError
 from aiops_its.rca.domain import RcaState
 from aiops_its.rca.repository import RcaRepository
 
 logger = get_logger("aiops_its.notifications.service")
 
-MAX_DELIVERY_ATTEMPTS = 3
+MAX_DELIVERY_ATTEMPTS = settings.NOTIFICATION_MAX_ATTEMPTS
+
+
+def sanitize_error(error: Optional[str]) -> Optional[str]:
+    """Sanitize and redact sensitive information from error strings."""
+    if not error:
+        return error
+    sanitized = str(error)
+    if settings.TELEGRAM_BOT_TOKEN:
+        sanitized = sanitized.replace(settings.TELEGRAM_BOT_TOKEN, "[REDACTED]")
+    try:
+        from aiops_its.rca.evidence import redact_sensitive_text
+        sanitized = redact_sensitive_text(sanitized)
+    except Exception:
+        pass
+    return sanitized[:1000]
 
 
 @dataclass
@@ -29,6 +58,7 @@ class _GatewayReceipt:
     provider_message_id: Optional[str]
     status: str
     error: Optional[str] = None
+    retry_after: Optional[float] = None
 
 
 class NotificationService:
@@ -38,11 +68,19 @@ class NotificationService:
         telegram_client: Optional[TelegramClient] = None,
         oncall_client: Optional[OnCallClient] = None,
         provider_gateway: Optional[Any] = None,
+        now_fn: Optional[Callable[[], datetime]] = None,
     ):
         self.session_factory = session_factory or get_session_factory()
         self.telegram_client = telegram_client or TelegramClient()
         self.oncall_client = oncall_client or OnCallClient()
         self.provider_gateway = provider_gateway
+        self._now_fn = now_fn or (lambda: datetime.now(timezone.utc))
+
+    def _now(self) -> datetime:
+        now = self._now_fn()
+        if now.tzinfo is None:
+            return now.replace(tzinfo=timezone.utc)
+        return now
 
     async def dispatch_notification(
         self,
@@ -71,19 +109,26 @@ class NotificationService:
             if not run or run.state != RcaState.COMPLETED or not run.report:
                 raise ValueError(f"Completed RCA report not found for run {run_id}")
 
-            dedup_key = f"{channel.value}:{alert_id}:{run_id}:v1"
-            attempt = await notif_repo.get_by_dedup_key(dedup_key)
+            new_dedup_key = f"{channel.value}:{alert_id}:{run_id}:{NotificationPhase.INITIAL.value}:1:v1"
+            legacy_dedup_key = f"{channel.value}:{alert_id}:{run_id}:v1"
+            enrich_dedup_key = f"{channel.value}:{alert_id}:{run_id}:{NotificationPhase.ENRICHMENT.value}:1:v1"
+            attempt = (
+                await notif_repo.get_by_dedup_key(new_dedup_key)
+                or await notif_repo.get_by_dedup_key(legacy_dedup_key)
+                or await notif_repo.get_by_dedup_key(enrich_dedup_key)
+            )
             if attempt is None:
                 attempt = NotificationAttempt.create(
                     channel=channel,
                     alert_id=alert_id,
                     run_id=run_id,
+                    phase=NotificationPhase.ENRICHMENT if (run and run.report) else NotificationPhase.INITIAL,
                     template_version="v1",
                 )
                 await notif_repo.save(attempt)
                 await session.commit()
 
-            if attempt.state in (NotificationState.SENT, NotificationState.FAILED):
+            if attempt.state in (NotificationState.SENT, NotificationState.FAILED, NotificationState.SUPERSEDED):
                 return attempt
 
             if attempt.state == NotificationState.SENDING:
@@ -95,14 +140,16 @@ class NotificationService:
                 current = await notif_repo.get_by_id(attempt.id)
                 return current or attempt
             attempt_id = claimed.id
+            claim_token = claimed.claim_token
 
-        return await self.deliver_attempt(attempt_id, chat_id=chat_id)
+        return await self.deliver_attempt(attempt_id, chat_id=chat_id, claim_token=claim_token)
 
     async def deliver_attempt(
         self,
         attempt_id: str,
         chat_id: Optional[str] = None,
-    ) -> NotificationAttempt:
+        claim_token: Optional[str] = None,
+    ) -> Optional[NotificationAttempt]:
         """Deliver a claimed attempt and persist its terminal/retry state."""
         target_chat_id = chat_id or settings.TELEGRAM_CHAT_ID
 
@@ -112,6 +159,8 @@ class NotificationService:
             if not attempt:
                 raise ValueError(f"Notification attempt {attempt_id} not found")
 
+            effective_token = claim_token or attempt.claim_token
+
             if attempt.state in (NotificationState.PENDING, NotificationState.RETRYING):
                 claimed = await notif_repo.claim_by_id(attempt_id)
                 if claimed is None:
@@ -120,31 +169,155 @@ class NotificationService:
                         raise ValueError(f"Notification attempt {attempt_id} not found")
                     return current
                 attempt = claimed
+                effective_token = claimed.claim_token
 
-            if attempt.state in (NotificationState.SENT, NotificationState.FAILED):
+            if attempt.state in (NotificationState.SENT, NotificationState.FAILED, NotificationState.SUPERSEDED):
                 return attempt
 
             if attempt.state != NotificationState.SENDING:
                 return attempt
 
+            if effective_token and attempt.claim_token and attempt.claim_token != effective_token:
+                logger.warning(
+                    f"Notification attempt {attempt_id} claim token stale before send "
+                    f"(expected {effective_token}, got {attempt.claim_token})"
+                )
+                return None
+
             alert = await AlertRepository(session).get_by_id(attempt.alert_id)
             run = await RcaRepository(session).get_run_by_id(attempt.run_id)
-            if not alert or not run or run.state != RcaState.COMPLETED or not run.report:
-                attempt.mark_failed("Completed RCA report not found")
-                await notif_repo.save(attempt)
-                await session.commit()
-                return attempt
+            now = self._now()
 
-            report = run.report
+            if not alert:
+                err_msg = sanitize_error(f"Alert {attempt.alert_id} not found") or "Alert not found"
+                if effective_token:
+                    fenced_ok = await notif_repo.complete_attempt_fenced(
+                        attempt_id=attempt_id,
+                        claim_token=effective_token,
+                        state=NotificationState.FAILED,
+                        now=now,
+                        last_error=err_msg,
+                    )
+                    if fenced_ok:
+                        await session.commit()
+                        attempt.state = NotificationState.FAILED
+                        attempt.last_error = err_msg
+                        attempt.claim_token = None
+                        attempt.claimed_by = None
+                        attempt.claimed_at = None
+                        attempt.lease_expires_at = None
+                        attempt.updated_at = now
+                        return attempt
+                    else:
+                        await session.rollback()
+                        return None
+                else:
+                    attempt.mark_failed(err_msg)
+                    await notif_repo.save(attempt)
+                    await session.commit()
+                    return attempt
+
+            if attempt.phase == NotificationPhase.ENRICHMENT:
+                if not run or run.state != RcaState.COMPLETED or not run.report:
+                    err_msg = sanitize_error("Completed RCA report not found") or "Completed RCA report not found"
+                    if effective_token:
+                        fenced_ok = await notif_repo.complete_attempt_fenced(
+                            attempt_id=attempt_id,
+                            claim_token=effective_token,
+                            state=NotificationState.FAILED,
+                            now=now,
+                            last_error=err_msg,
+                        )
+                        if fenced_ok:
+                            await session.commit()
+                            attempt.state = NotificationState.FAILED
+                            attempt.last_error = err_msg
+                            attempt.claim_token = None
+                            attempt.claimed_by = None
+                            attempt.claimed_at = None
+                            attempt.lease_expires_at = None
+                            attempt.updated_at = now
+                            return attempt
+                        else:
+                            await session.rollback()
+                            return None
+                    else:
+                        attempt.mark_failed(err_msg)
+                        await notif_repo.save(attempt)
+                        await session.commit()
+                        return attempt
+
+            report = run.report if (run and run.state == RcaState.COMPLETED) else None
+
             if attempt.channel == NotificationChannel.TELEGRAM:
-                message_text = format_telegram_message(alert, report)
+                if attempt.phase == NotificationPhase.INITIAL:
+                    message_text = format_initial_message(alert)
+                elif attempt.phase == NotificationPhase.ENRICHMENT:
+                    message_text = format_enrichment_message(alert, report)  # type: ignore[arg-type]
+                elif attempt.phase == NotificationPhase.RESOLVED:
+                    message_text = format_resolved_message(alert, report)
+                else:
+                    message_text = (
+                        format_enrichment_message(alert, report)  # type: ignore[arg-type]
+                        if report
+                        else format_initial_message(alert)
+                    )
             elif attempt.channel == NotificationChannel.ONCALL:
                 message_text = None
             else:
-                attempt.mark_failed(f"Unsupported notification channel: {attempt.channel.value}")
-                await notif_repo.save(attempt)
-                await session.commit()
-                return attempt
+                err_msg = (
+                    sanitize_error(f"Unsupported notification channel: {attempt.channel.value}")
+                    or "Unsupported notification channel"
+                )
+                if effective_token:
+                    fenced_ok = await notif_repo.complete_attempt_fenced(
+                        attempt_id=attempt_id,
+                        claim_token=effective_token,
+                        state=NotificationState.FAILED,
+                        now=now,
+                        last_error=err_msg,
+                    )
+                    if fenced_ok:
+                        await session.commit()
+                        attempt.state = NotificationState.FAILED
+                        attempt.last_error = err_msg
+                        attempt.claim_token = None
+                        attempt.claimed_by = None
+                        attempt.claimed_at = None
+                        attempt.lease_expires_at = None
+                        attempt.updated_at = now
+                        return attempt
+                    else:
+                        await session.rollback()
+                        return None
+                else:
+                    attempt.mark_failed(err_msg)
+                    await notif_repo.save(attempt)
+                    await session.commit()
+                    return attempt
+
+            content_checksum = (
+                hashlib.sha256(message_text.encode("utf-8")).hexdigest()
+                if message_text
+                else None
+            )
+
+            thread = await notif_repo.get_thread(run_id=attempt.run_id, channel=attempt.channel)
+            if thread is None and attempt.phase in (NotificationPhase.ENRICHMENT, NotificationPhase.RESOLVED):
+                thread = await notif_repo.get_thread_by_alert(
+                    alert_id=attempt.alert_id, channel=attempt.channel
+                )
+
+            is_edit = False
+            target_message_id = None
+            if (
+                attempt.channel == NotificationChannel.TELEGRAM
+                and thread is not None
+                and thread.provider_message_id
+            ):
+                if attempt.phase in (NotificationPhase.ENRICHMENT, NotificationPhase.RESOLVED):
+                    is_edit = True
+                    target_message_id = thread.provider_message_id
 
         try:
             if self.provider_gateway is not None and getattr(settings, "PROVIDER_GATEWAY_ENABLED", False):
@@ -182,10 +355,17 @@ class NotificationService:
                     error=value.get("error"),
                 )
             elif attempt.channel == NotificationChannel.TELEGRAM:
-                receipt = await self.telegram_client.send_message(
-                    chat_id=target_chat_id,
-                    text=message_text or "",
-                )
+                if is_edit and target_message_id and hasattr(self.telegram_client, "edit_message"):
+                    receipt = await self.telegram_client.edit_message(
+                        chat_id=target_chat_id,
+                        message_id=target_message_id,
+                        text=message_text or "",
+                    )
+                else:
+                    receipt = await self.telegram_client.send_message(
+                        chat_id=target_chat_id,
+                        text=message_text or "",
+                    )
             else:
                 receipt = await self.oncall_client.send_incident(alert, report)
         except ProviderError as ex:
@@ -216,7 +396,7 @@ class NotificationService:
             if not attempt_to_update:
                 raise ValueError(f"Notification attempt {attempt_id} not found")
 
-            if attempt_to_update.state in (NotificationState.SENT, NotificationState.FAILED):
+            if attempt_to_update.state in (NotificationState.SENT, NotificationState.FAILED, NotificationState.SUPERSEDED):
                 return attempt_to_update
 
             receipt_id = (
@@ -224,15 +404,116 @@ class NotificationService:
                 or getattr(receipt, "message_id", None)
                 or getattr(receipt, "event_id", None)
             )
-            if receipt.status == "SENT":
-                attempt_to_update.mark_sent(receipt_id or "accepted")
-            elif receipt.status == "FAILED":
-                attempt_to_update.mark_failed(receipt.error or "Delivery failed")
-            elif attempt_to_update.attempt + 1 >= MAX_DELIVERY_ATTEMPTS:
-                attempt_to_update.mark_failed(receipt.error or "Delivery retry budget exhausted")
-            else:
-                attempt_to_update.mark_retrying(receipt.error or "Delivery retrying")
+            now = self._now()
 
-            await notif_repo.save(attempt_to_update)
-            await session.commit()
-            return attempt_to_update
+            next_available_at: Optional[datetime] = None
+            if receipt.status == "SENT":
+                next_state = NotificationState.SENT
+                provider_msg_id = receipt_id or target_message_id or "accepted"
+                err = None
+            elif receipt.status == "FAILED":
+                next_state = NotificationState.FAILED
+                provider_msg_id = None
+                err = sanitize_error(receipt.error or "Delivery failed")
+            elif attempt_to_update.attempt >= settings.NOTIFICATION_MAX_ATTEMPTS:
+                next_state = NotificationState.FAILED
+                provider_msg_id = None
+                raw_err = receipt.error
+                err = sanitize_error(
+                    f"Delivery retry budget exhausted: {raw_err}"
+                    if raw_err
+                    else "Delivery retry budget exhausted"
+                )
+            else:
+                next_state = NotificationState.RETRYING
+                provider_msg_id = None
+                err = sanitize_error(receipt.error or "Delivery retrying")
+                next_available_at = compute_scheduled_retry(
+                    now,
+                    attempt=attempt_to_update.attempt + 1,
+                    retry_after=getattr(receipt, "retry_after", None),
+                    base=settings.NOTIFICATION_RETRY_BASE_SECONDS,
+                    cap=settings.NOTIFICATION_RETRY_CAP_SECONDS,
+                )
+
+            if next_state == NotificationState.SENT and attempt_to_update.channel == NotificationChannel.TELEGRAM:
+                final_msg_id = provider_msg_id if provider_msg_id != "accepted" else None
+                current_thread = await notif_repo.get_thread(
+                    run_id=attempt_to_update.run_id, channel=attempt_to_update.channel
+                )
+                if current_thread is None and attempt_to_update.phase in (
+                    NotificationPhase.ENRICHMENT,
+                    NotificationPhase.RESOLVED,
+                ):
+                    current_thread = await notif_repo.get_thread_by_alert(
+                        alert_id=attempt_to_update.alert_id, channel=attempt_to_update.channel
+                    )
+
+                if current_thread is None:
+                    current_thread = NotificationThread(
+                        id=str(uuid.uuid4()),
+                        alert_id=attempt_to_update.alert_id,
+                        run_id=attempt_to_update.run_id,
+                        channel=attempt_to_update.channel,
+                        chat_id=target_chat_id,
+                        provider_message_id=final_msg_id,
+                        current_phase=attempt_to_update.phase,
+                        content_checksum=content_checksum,
+                        created_at=now,
+                        updated_at=now,
+                    )
+                else:
+                    if final_msg_id:
+                        current_thread.provider_message_id = final_msg_id
+                    current_thread.current_phase = attempt_to_update.phase
+                    current_thread.content_checksum = content_checksum
+                    current_thread.chat_id = target_chat_id
+                    current_thread.updated_at = now
+
+                await notif_repo.save_thread(current_thread)
+
+            if effective_token:
+                fenced_ok = await notif_repo.complete_attempt_fenced(
+                    attempt_id=attempt_id,
+                    claim_token=effective_token,
+                    state=next_state,
+                    now=now,
+                    provider_message_id=provider_msg_id,
+                    last_error=err,
+                    available_at=next_available_at if next_state == NotificationState.RETRYING else None,
+                )
+                if not fenced_ok:
+                    logger.warning(
+                        f"Notification attempt {attempt_id} update fenced out (claim token stale)"
+                    )
+                    await session.rollback()
+                    return None
+
+                if next_state == NotificationState.RETRYING:
+                    await publish_work_wakeup(session, WorkKind.NOTIFICATION)
+
+                await session.commit()
+                attempt_to_update.state = next_state
+                attempt_to_update.claim_token = None
+                attempt_to_update.claimed_by = None
+                attempt_to_update.claimed_at = None
+                attempt_to_update.lease_expires_at = None
+                attempt_to_update.updated_at = now
+                if next_state == NotificationState.RETRYING and next_available_at is not None:
+                    attempt_to_update.available_at = next_available_at
+                if provider_msg_id:
+                    attempt_to_update.provider_message_id = provider_msg_id
+                if err:
+                    attempt_to_update.last_error = err
+                return attempt_to_update
+            else:
+                if next_state == NotificationState.SENT:
+                    attempt_to_update.mark_sent(provider_msg_id or "accepted")
+                elif next_state == NotificationState.FAILED:
+                    attempt_to_update.mark_failed(err or "Delivery failed")
+                else:
+                    attempt_to_update.mark_retrying(err or "Delivery retrying", available_at=next_available_at)
+                    await publish_work_wakeup(session, WorkKind.NOTIFICATION)
+                await notif_repo.save(attempt_to_update)
+                await session.commit()
+                return attempt_to_update

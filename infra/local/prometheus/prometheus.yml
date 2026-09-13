@@ -28,3 +28,14 @@ scrape_configs:
     metrics_path: "/metrics"
     static_configs:
       - targets: ["aiops-its-api:8000", "host.docker.internal:8000"]
+
+  - job_name: "aiops-its-rca-worker"
+    scrape_interval: 5s
+    static_configs:
+      - targets: ["aiops-its-rca-worker:9101", "host.docker.internal:9101"]
+
+  - job_name: "aiops-its-notification-worker"
+    scrape_interval: 5s
+    static_configs:
+      - targets: ["aiops-its-notification-worker:9102", "host.docker.internal:9102"]
+

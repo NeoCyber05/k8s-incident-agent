@@ -1,6 +1,7 @@
 import hashlib
 from datetime import datetime, timedelta, timezone
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
+import uuid
 from sqlalchemy import desc, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -48,6 +49,199 @@ class RcaRepository:
         latest_version = result.scalar_one_or_none()
         return (latest_version or 0) + 1
 
+    async def claim_due(
+        self,
+        worker_id: str,
+        now: datetime,
+        lease_seconds: int,
+        limit: int,
+    ) -> list[RcaRun]:
+        stmt = (
+            select(RcaRunModel)
+            .options(selectinload(RcaRunModel.evidences), selectinload(RcaRunModel.report))
+            .where(
+                RcaRunModel.state == RcaState.QUEUED.value,
+                RcaRunModel.available_at <= now,
+            )
+            .order_by(
+                RcaRunModel.available_at.asc(),
+                RcaRunModel.started_at.asc(),
+                RcaRunModel.id.asc(),
+            )
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+        )
+        result = await self.session.execute(stmt)
+        models = list(result.scalars().all())
+        if not models:
+            return []
+
+        claimed_items: list[RcaRun] = []
+        for model in models:
+            token = uuid.uuid4().hex
+            lease_expires = now + timedelta(seconds=lease_seconds)
+            next_attempt = model.attempt + 1
+            claimed = await self.session.execute(
+                update(RcaRunModel)
+                .where(
+                    RcaRunModel.id == model.id,
+                    RcaRunModel.state == RcaState.QUEUED.value,
+                )
+                .values(
+                    state=RcaState.COLLECTING_CONTEXT.value,
+                    claim_token=token,
+                    claimed_by=worker_id,
+                    claimed_at=now,
+                    lease_expires_at=lease_expires,
+                    attempt=next_attempt,
+                    updated_at=now,
+                )
+            )
+            if claimed.rowcount == 1:
+                self.session.expunge(model)
+                model.state = RcaState.COLLECTING_CONTEXT.value
+                model.claim_token = token
+                model.claimed_by = worker_id
+                model.claimed_at = now
+                model.lease_expires_at = lease_expires
+                model.attempt = next_attempt
+                model.updated_at = now
+                claimed_items.append(model.to_domain())
+
+        await self.session.commit()
+        return claimed_items
+
+    async def next_due_at(self) -> Optional[datetime]:
+        stmt = (
+            select(func.min(RcaRunModel.available_at))
+            .where(RcaRunModel.state == RcaState.QUEUED.value)
+        )
+        result = await self.session.execute(stmt)
+        val = result.scalar_one_or_none()
+        if val is not None and val.tzinfo is None:
+            return val.replace(tzinfo=timezone.utc)
+        return val
+
+    async def renew_lease(
+        self,
+        work_id: str,
+        claim_token: str,
+        now: datetime,
+        lease_seconds: int,
+    ) -> bool:
+        stmt = (
+            update(RcaRunModel)
+            .where(
+                RcaRunModel.id == work_id,
+                RcaRunModel.claim_token == claim_token,
+                RcaRunModel.state.in_((
+                    RcaState.COLLECTING_CONTEXT.value,
+                    RcaState.ANALYZING.value,
+                )),
+            )
+            .values(
+                lease_expires_at=now + timedelta(seconds=lease_seconds),
+                updated_at=now,
+            )
+        )
+        result = await self.session.execute(stmt)
+        await self.session.commit()
+        return (result.rowcount or 0) == 1
+
+    async def recover_expired_leases(self, now: datetime) -> int:
+        stmt = (
+            update(RcaRunModel)
+            .where(
+                RcaRunModel.state.in_((
+                    RcaState.COLLECTING_CONTEXT.value,
+                    RcaState.ANALYZING.value,
+                )),
+                RcaRunModel.lease_expires_at.is_not(None),
+                RcaRunModel.lease_expires_at <= now,
+            )
+            .values(
+                state=RcaState.QUEUED.value,
+                claim_token=None,
+                claimed_by=None,
+                claimed_at=None,
+                lease_expires_at=None,
+                updated_at=now,
+            )
+        )
+        result = await self.session.execute(stmt)
+        await self.session.commit()
+        return result.rowcount or 0
+
+    async def transition_analyzing_fenced(
+        self,
+        run_id: str,
+        claim_token: str,
+        now: datetime,
+    ) -> bool:
+        stmt = (
+            update(RcaRunModel)
+            .where(
+                RcaRunModel.id == run_id,
+                RcaRunModel.claim_token == claim_token,
+                RcaRunModel.state == RcaState.COLLECTING_CONTEXT.value,
+            )
+            .values(
+                state=RcaState.ANALYZING.value,
+                updated_at=now,
+            )
+        )
+        result = await self.session.execute(stmt)
+        return (result.rowcount or 0) == 1
+
+    async def complete_run_fenced(
+        self,
+        run_id: str,
+        claim_token: str,
+        state: RcaState,
+        now: datetime,
+        completed_at: Optional[datetime] = None,
+        provider: Optional[str] = None,
+        model: Optional[str] = None,
+        error_code: Optional[str] = None,
+        last_error: Optional[str] = None,
+        summary: Optional[str] = None,
+        error: Optional[str] = None,
+    ) -> bool:
+        values: dict[str, Any] = {
+            "state": state.value,
+            "claim_token": None,
+            "claimed_by": None,
+            "claimed_at": None,
+            "lease_expires_at": None,
+            "updated_at": now,
+            "completed_at": completed_at or now,
+        }
+        if provider is not None:
+            values["provider"] = provider
+        if model is not None:
+            values["model"] = model
+        if error_code is not None:
+            values["error_code"] = error_code
+        if last_error is not None:
+            values["last_error"] = last_error
+        elif error is not None:
+            values["last_error"] = error
+
+        stmt = (
+            update(RcaRunModel)
+            .where(
+                RcaRunModel.id == run_id,
+                RcaRunModel.claim_token == claim_token,
+                RcaRunModel.state.in_((
+                    RcaState.COLLECTING_CONTEXT.value,
+                    RcaState.ANALYZING.value,
+                )),
+            )
+            .values(**values)
+        )
+        result = await self.session.execute(stmt)
+        return (result.rowcount or 0) == 1
+
     async def claim_next_queued(self) -> Optional[RcaRun]:
         """Claim and commit the oldest queued run.
 
@@ -69,6 +263,9 @@ class RcaRepository:
             return None
 
         claimed_at = datetime.now(timezone.utc)
+        token = uuid.uuid4().hex
+        lease_expires = claimed_at + timedelta(seconds=DEFAULT_CLAIM_LEASE_SECONDS)
+        next_attempt = model.attempt + 1
         claimed = await self.session.execute(
             update(RcaRunModel)
             .where(
@@ -78,14 +275,23 @@ class RcaRepository:
             .values(
                 state=RcaState.COLLECTING_CONTEXT.value,
                 claimed_at=claimed_at,
+                claim_token=token,
+                lease_expires_at=lease_expires,
+                attempt=next_attempt,
+                updated_at=claimed_at,
             )
         )
         if claimed.rowcount != 1:
             await self.session.rollback()
             return None
 
+        self.session.expunge(model)
         model.state = RcaState.COLLECTING_CONTEXT.value
         model.claimed_at = claimed_at
+        model.claim_token = token
+        model.lease_expires_at = lease_expires
+        model.attempt = next_attempt
+        model.updated_at = claimed_at
         run = model.to_domain()
         await self.session.commit()
         return run
@@ -139,6 +345,9 @@ class RcaRepository:
             return None
 
         claimed_at = datetime.now(timezone.utc)
+        token = uuid.uuid4().hex
+        lease_expires = claimed_at + timedelta(seconds=DEFAULT_CLAIM_LEASE_SECONDS)
+        next_attempt = model.attempt + 1
         claimed = await self.session.execute(
             update(RcaRunModel)
             .where(
@@ -148,14 +357,23 @@ class RcaRepository:
             .values(
                 state=RcaState.COLLECTING_CONTEXT.value,
                 claimed_at=claimed_at,
+                claim_token=token,
+                lease_expires_at=lease_expires,
+                attempt=next_attempt,
+                updated_at=claimed_at,
             )
         )
         if claimed.rowcount != 1:
             await self.session.rollback()
             return None
 
+        self.session.expunge(model)
         model.state = RcaState.COLLECTING_CONTEXT.value
         model.claimed_at = claimed_at
+        model.claim_token = token
+        model.lease_expires_at = lease_expires
+        model.attempt = next_attempt
+        model.updated_at = claimed_at
         run = model.to_domain()
         await self.session.commit()
         return run
@@ -170,6 +388,13 @@ class RcaRepository:
             existing.model = entity.model
             existing.completed_at = entity.completed_at
             existing.error_code = entity.error_code
+            existing.available_at = entity.available_at
+            existing.lease_expires_at = entity.lease_expires_at
+            existing.claim_token = entity.claim_token
+            existing.claimed_by = entity.claimed_by
+            existing.attempt = entity.attempt
+            existing.last_error = entity.last_error
+            existing.updated_at = entity.updated_at
         else:
             model = RcaRunModel(
                 id=entity.id,
@@ -182,6 +407,13 @@ class RcaRepository:
                 claimed_at=entity.claimed_at,
                 completed_at=entity.completed_at,
                 error_code=entity.error_code,
+                available_at=entity.available_at,
+                lease_expires_at=entity.lease_expires_at,
+                claim_token=entity.claim_token,
+                claimed_by=entity.claimed_by,
+                attempt=entity.attempt,
+                last_error=entity.last_error,
+                updated_at=entity.updated_at,
             )
             self.session.add(model)
 

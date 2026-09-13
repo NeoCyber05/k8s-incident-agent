@@ -32,6 +32,77 @@ http_request_duration_seconds = Histogram(
     registry=AIOPS_REGISTRY,
 )
 
+# Work queue observability metrics (strict bounded label cardinality)
+ALLOWED_WORK_QUEUE_LABEL_NAMES = frozenset({"kind", "result", "channel", "phase"})
+FORBIDDEN_WORK_QUEUE_LABEL_NAMES = frozenset({
+    "alert_id",
+    "run_id",
+    "id",
+    "work_id",
+    "fingerprint",
+    "service",
+    "error",
+    "error_code",
+    "error_message",
+    "last_error",
+    "payload",
+    "token",
+    "dsn",
+})
+
+aiops_work_claim_total = Counter(
+    "aiops_work_claim_total",
+    "Total count of claimed work items",
+    ["kind", "result"],
+    registry=AIOPS_REGISTRY,
+)
+
+aiops_work_complete_total = Counter(
+    "aiops_work_complete_total",
+    "Total count of completed work items",
+    ["kind", "result"],
+    registry=AIOPS_REGISTRY,
+)
+
+aiops_work_recovered_total = Counter(
+    "aiops_work_recovered_total",
+    "Total count of recovered stale leases",
+    ["kind"],
+    registry=AIOPS_REGISTRY,
+)
+
+aiops_work_wake_total = Counter(
+    "aiops_work_wake_total",
+    "Total count of wake events and timeouts",
+    ["result"],
+    registry=AIOPS_REGISTRY,
+)
+
+aiops_work_queue_age_seconds = Histogram(
+    "aiops_work_queue_age_seconds",
+    "Queue age at claim time in seconds",
+    ["kind"],
+    buckets=(0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 300.0),
+    registry=AIOPS_REGISTRY,
+)
+
+aiops_work_duration_seconds = Histogram(
+    "aiops_work_duration_seconds",
+    "Work execution duration in seconds",
+    ["kind", "result"],
+    buckets=(0.1, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0),
+    registry=AIOPS_REGISTRY,
+)
+
+aiops_notification_delivery_seconds = Histogram(
+    "aiops_notification_delivery_seconds",
+    "Notification delivery duration in seconds",
+    ["channel", "phase", "result"],
+    buckets=(0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0),
+    registry=AIOPS_REGISTRY,
+)
+
+
 
 def get_metrics_response(registry: CollectorRegistry = AIOPS_REGISTRY) -> Response:
     """Generate Prometheus exposition format response."""

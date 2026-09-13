@@ -62,6 +62,13 @@ class RcaRun:
         evidences: Optional[List[EvidenceReference]] = None,
         report: Optional[RcaReport] = None,
         claimed_at: Optional[datetime] = None,
+        available_at: Optional[datetime] = None,
+        lease_expires_at: Optional[datetime] = None,
+        claim_token: Optional[str] = None,
+        claimed_by: Optional[str] = None,
+        attempt: int = 0,
+        last_error: Optional[str] = None,
+        updated_at: Optional[datetime] = None,
     ):
         self.id = id
         self.alert_id = alert_id
@@ -69,27 +76,43 @@ class RcaRun:
         self.state = state
         self.provider = provider
         self.model = model
-        self.started_at = started_at or datetime.now(timezone.utc)
+        now = datetime.now(timezone.utc)
+        self.started_at = started_at or now
         self.completed_at = completed_at
         self.error_code = error_code
         self.evidences = evidences or []
         self.report = report
         self.claimed_at = claimed_at
+        self.available_at = available_at or self.started_at
+        self.lease_expires_at = lease_expires_at
+        self.claim_token = claim_token
+        self.claimed_by = claimed_by
+        self.attempt = attempt
+        self.last_error = last_error
+        self.updated_at = updated_at or self.started_at
 
     @classmethod
     def create(cls, alert_id: str, analysis_version: int = 1) -> "RcaRun":
+        now = datetime.now(timezone.utc)
         return cls(
             id=str(uuid.uuid4()),
             alert_id=alert_id,
             analysis_version=analysis_version,
             state=RcaState.QUEUED,
-            started_at=datetime.now(timezone.utc),
+            started_at=now,
+            available_at=now,
+            updated_at=now,
+            attempt=0,
         )
 
     def transition_to(self, new_state: RcaState, error_code: Optional[str] = None) -> None:
         self.state = new_state
+        self.updated_at = datetime.now(timezone.utc)
         if error_code is not None:
             self.error_code = error_code
         if new_state in (RcaState.COMPLETED, RcaState.FAILED, RcaState.INSUFFICIENT_DATA):
             self.completed_at = datetime.now(timezone.utc)
             self.claimed_at = None
+            self.claim_token = None
+            self.claimed_by = None
+            self.lease_expires_at = None

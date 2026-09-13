@@ -2,7 +2,7 @@ from typing import List, Optional, Tuple
 from sqlalchemy import and_, desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from aiops_its.alerts.domain import AlertRecord
+from aiops_its.alerts.domain import AlertRecord, compute_alert_content_hash
 from aiops_its.alerts.persistence import AlertRecordModel
 
 
@@ -37,9 +37,21 @@ class AlertRepository:
             existing.status = entity.status.value
             existing.starts_at = entity.starts_at
             existing.ends_at = entity.ends_at
+            existing.alert_name = entity.alert_name
+            existing.service = entity.service
+            existing.environment = entity.environment
+            existing.severity = entity.severity
             existing.labels = entity.labels
             existing.annotations = entity.annotations
             existing.version = entity.version
+            existing.last_seen_at = entity.last_seen_at
+            existing.content_hash = entity.content_hash or compute_alert_content_hash(
+                severity=entity.severity,
+                service=entity.service,
+                environment=entity.environment,
+                labels=entity.labels,
+                annotations=entity.annotations,
+            )
         else:
             model = AlertRecordModel.from_domain(entity)
             self.session.add(model)
