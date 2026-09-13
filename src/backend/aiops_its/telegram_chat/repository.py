@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import delete, desc, exists, or_, select, update
+from sqlalchemy import delete, desc, exists, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -237,3 +237,8 @@ class TelegramChatRepository:
             )
         )
         await self.session.commit()
+
+    async def get_max_update_id(self) -> int | None:
+        statement = select(func.max(TelegramChatUpdateModel.update_id))
+        result = await self.session.execute(statement)
+        return result.scalar_one_or_none()

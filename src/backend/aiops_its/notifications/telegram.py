@@ -135,9 +135,12 @@ class TelegramClient:
             },
         )
 
-    async def _control_request(self, method: str, payload: dict[str, Any]) -> dict[str, Any]:
+    async def _control_request(
+        self, method: str, payload: dict[str, Any], timeout: Optional[float] = None
+    ) -> dict[str, Any]:
+        req_timeout = timeout or self.timeout
         try:
-            async with httpx.AsyncClient(timeout=self.timeout, transport=self.transport) as client:
+            async with httpx.AsyncClient(timeout=req_timeout, transport=self.transport) as client:
                 response = await client.post(f"{self.base_url}/{method}", json=payload)
         except Exception as exc:
             raise RuntimeError(f"Telegram network error: {self._redact(str(exc))}") from exc
@@ -150,6 +153,22 @@ class TelegramClient:
             raise RuntimeError(f"Telegram {method} failed ({response.status_code}): {description}")
         result = data.get("result")
         return result if isinstance(result, dict) else {"result": result}
+
+    async def get_updates(
+        self, offset: Optional[int] = None, limit: int = 100, timeout: int = 5
+    ) -> list[dict[str, Any]]:
+        payload: dict[str, Any] = {"limit": limit, "timeout": timeout}
+        if offset is not None:
+            payload["offset"] = offset
+        try:
+            res = await self._control_request("getUpdates", payload, timeout=float(timeout + 5))
+            if isinstance(res, dict) and "result" in res:
+                return res["result"] if isinstance(res["result"], list) else []
+            if isinstance(res, list):
+                return res
+        except Exception as exc:
+            logger.warning(f"Telegram getUpdates failed: {self._redact(str(exc))}")
+        return []
 
     async def set_webhook(self, url: str, secret_token: str) -> dict[str, Any]:
         return await self._control_request(
