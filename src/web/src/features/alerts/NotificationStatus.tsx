@@ -39,7 +39,7 @@ export const NotificationStatus: React.FC<Props> = ({ notifications = [] }) => (
               </dl>
               {notification.state === 'SENT' && <div className="progress-state"><CheckCircle2 size={16} /><span>Đã được provider xác nhận gửi.</span></div>}
               {['PENDING', 'SENDING', 'RETRYING'].includes(notification.state) && <div className="progress-state"><RotateCw size={16} className="is-spinning" /><span>Thông báo đang nằm trong hàng đợi gửi.</span></div>}
-              {notification.last_error && <div className="progress-state" data-tone="danger"><AlertTriangle size={16} /><span>{notification.last_error}</span></div>}
+              {notification.last_error && notification.state !== 'SENT' && <div className="progress-state" data-tone="danger"><AlertTriangle size={16} /><span>{notification.last_error}</span></div>}
             </article>
           ))}
         </div>

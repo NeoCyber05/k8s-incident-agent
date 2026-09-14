@@ -1,4 +1,4 @@
-.PHONY: help install test test-unit test-integration test-e2e test-web up down logs verify demo
+.PHONY: help install test test-unit test-integration test-e2e test-web up down logs verify demo benchmark-aiopslab
 
 help:
 	@echo "AIOps Development Commands:"
@@ -8,6 +8,7 @@ help:
 	@echo "  make down           - Stop local developer stack"
 	@echo "  make verify         - Run health verification on running stack"
 	@echo "  make demo           - Trigger high_error mode demo on sample service"
+	@echo "  make benchmark-aiopslab - Bootstrap kind and score VietOps on Hotel Reservation"
 
 install:
 	uv sync
@@ -42,3 +43,7 @@ verify:
 
 demo:
 	powershell -ExecutionPolicy Bypass -File scripts/demo-trigger-alert.ps1 -Mode high_error
+
+benchmark-aiopslab:
+	powershell -ExecutionPolicy Bypass -File scripts/bootstrap-aiopslab-kind.ps1
+	AIOpsLab\.venv\Scripts\python.exe scripts/run_aiopslab_benchmark.py

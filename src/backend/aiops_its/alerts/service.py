@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sqlalchemy.exc import IntegrityError, OperationalError
@@ -9,7 +9,15 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from aiops_its.alerts.domain import AlertRecord
 from aiops_its.alerts.repository import AlertRepository
 from aiops_its.alerts.schemas import WebhookIngestionResponse
+from aiops_its.notifications.domain import (
+    NotificationAttempt,
+    NotificationChannel,
+    NotificationPhase,
+)
+from aiops_its.notifications.repository import NotificationRepository
+from aiops_its.platform_kernel.config import settings
 from aiops_its.platform_kernel.observability import get_logger
+from aiops_its.platform_kernel.work_wake import WorkKind, publish_work_wakeup
 from aiops_its.rca.domain import RcaRun
 from aiops_its.rca.repository import RcaRepository
 
@@ -107,6 +115,7 @@ class AlertService:
         self.session = session
         self.repo = AlertRepository(session)
         self.rca_repo = RcaRepository(session)
+        self.notification_repo = NotificationRepository(session)
 
     async def ingest_alertmanager_payload(self, payload: Dict[str, Any]) -> WebhookIngestionResponse:
         for retry in range(3):
@@ -125,6 +134,47 @@ class AlertService:
 
         raise RuntimeError("Alert ingestion retry loop exhausted")
 
+    async def _enqueue_notification(
+        self,
+        *,
+        alert: AlertRecord,
+        run_id: str,
+        phase: NotificationPhase,
+        wake_kinds: Set[WorkKind],
+    ) -> None:
+        if phase == NotificationPhase.RESOLVED:
+            await self.notification_repo.supersede_pending_attempts(
+                run_id=run_id,
+                channel=NotificationChannel.TELEGRAM,
+                before_phase=NotificationPhase.RESOLVED,
+            )
+            if settings.ONCALL_ENABLED:
+                await self.notification_repo.supersede_pending_attempts(
+                    run_id=run_id,
+                    channel=NotificationChannel.ONCALL,
+                    before_phase=NotificationPhase.RESOLVED,
+                )
+
+        attempt = NotificationAttempt.create(
+            channel=NotificationChannel.TELEGRAM,
+            alert_id=alert.id,
+            run_id=run_id,
+            phase=phase,
+            source_revision=alert.version,
+        )
+        await self.notification_repo.save(attempt)
+        wake_kinds.add(WorkKind.NOTIFICATION)
+
+        if settings.ONCALL_ENABLED:
+            oncall_attempt = NotificationAttempt.create(
+                channel=NotificationChannel.ONCALL,
+                alert_id=alert.id,
+                run_id=run_id,
+                phase=phase,
+                source_revision=alert.version,
+            )
+            await self.notification_repo.save(oncall_attempt)
+
     async def _ingest_alertmanager_payload(self, payload: Dict[str, Any]) -> WebhookIngestionResponse:
         alerts_list = payload.get("alerts", [])
         if not alerts_list and "labels" in payload:
@@ -134,6 +184,7 @@ class AlertService:
         duplicate = 0
         resolved = 0
         rejected = 0
+        wake_kinds: Set[WorkKind] = set()
 
         normalized_items: List[NormalizedAlertItem] = []
         for raw_item in alerts_list:
@@ -159,7 +210,17 @@ class AlertService:
                     if transition.changed:
                         await self.repo.save(existing_alert)
                         resolved += 1
-
+                        if transition.should_enqueue_resolved:
+                            latest_run = await self.rca_repo.get_latest_run_for_alert(
+                                existing_alert.id
+                            )
+                            if latest_run is not None:
+                                await self._enqueue_notification(
+                                    alert=existing_alert,
+                                    run_id=latest_run.id,
+                                    phase=NotificationPhase.RESOLVED,
+                                    wake_kinds=wake_kinds,
+                                )
                     else:
                         duplicate += 1
                 else:
@@ -168,18 +229,38 @@ class AlertService:
             else:
                 # Firing status
                 if existing_alert:
-                    transition = existing_alert.apply_firing(starts_at=norm.starts_at)
-                    if transition.changed:
-                        await self.repo.save(existing_alert)
-                        accepted += 1
-                        if transition.should_start_rca:
-                            next_version = await self.rca_repo.get_next_analysis_version(existing_alert.id)
-                            await self.rca_repo.save_run(
-                                RcaRun.create(
-                                    alert_id=existing_alert.id,
-                                    analysis_version=next_version,
-                                )
+                    transition = existing_alert.apply_firing(
+                        starts_at=norm.starts_at,
+                        severity=norm.severity,
+                        service=norm.service,
+                        environment=norm.environment,
+                        labels=norm.labels,
+                        annotations=norm.annotations,
+                        alert_name=norm.alert_name,
+                    )
+                    # Always persist last_seen_at / content snapshot updates.
+                    await self.repo.save(existing_alert)
+
+                    if transition.should_start_rca:
+                        next_version = await self.rca_repo.get_next_analysis_version(
+                            existing_alert.id
+                        )
+                        new_run = RcaRun.create(
+                            alert_id=existing_alert.id,
+                            analysis_version=next_version,
+                        )
+                        await self.rca_repo.save_run(new_run)
+                        wake_kinds.add(WorkKind.RCA)
+                        if transition.should_enqueue_initial:
+                            await self._enqueue_notification(
+                                alert=existing_alert,
+                                run_id=new_run.id,
+                                phase=NotificationPhase.INITIAL,
+                                wake_kinds=wake_kinds,
                             )
+                        accepted += 1
+                    elif transition.content_changed:
+                        duplicate += 1
                     else:
                         duplicate += 1
                 else:
@@ -196,10 +277,20 @@ class AlertService:
                     new_run = RcaRun.create(alert_id=new_alert.id, analysis_version=1)
                     await self.repo.save(new_alert)
                     await self.rca_repo.save_run(new_run)
+                    await self._enqueue_notification(
+                        alert=new_alert,
+                        run_id=new_run.id,
+                        phase=NotificationPhase.INITIAL,
+                        wake_kinds=wake_kinds,
+                    )
+                    wake_kinds.add(WorkKind.RCA)
                     accepted += 1
 
-        # Alert and its queued run are committed together. No outbox row is
-        # written by the active ingestion path.
+        if wake_kinds:
+            await publish_work_wakeup(self.session, *sorted(wake_kinds, key=lambda k: k.value))
+
+        # Alert, queued RCA, and notification attempts commit together. No
+        # outbox row and no external Telegram/telemetry/LLM I/O on this path.
         await self.session.commit()
 
         return WebhookIngestionResponse(

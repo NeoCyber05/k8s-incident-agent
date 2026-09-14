@@ -1,10 +1,9 @@
-import json
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
-from sqlalchemy import DateTime, Index, Integer, JSON, String, Text
+from sqlalchemy import DateTime, Index, Integer, JSON, String
 from sqlalchemy.orm import Mapped, mapped_column
 
-from aiops_its.alerts.domain import AlertRecord, AlertStatus
+from aiops_its.alerts.domain import AlertRecord, AlertStatus, compute_alert_content_hash
 from aiops_its.platform_kernel.database import Base
 
 
@@ -29,6 +28,10 @@ class AlertRecordModel(Base):
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
     )
     version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
 
     def to_domain(self) -> AlertRecord:
         return AlertRecord(
@@ -45,6 +48,8 @@ class AlertRecordModel(Base):
             annotations=self.annotations or {},
             received_at=self.received_at,
             version=self.version,
+            last_seen_at=self.last_seen_at,
+            content_hash=self.content_hash,
         )
 
     @classmethod
@@ -63,4 +68,13 @@ class AlertRecordModel(Base):
             annotations=entity.annotations,
             received_at=entity.received_at,
             version=entity.version,
+            last_seen_at=entity.last_seen_at,
+            content_hash=entity.content_hash
+            or compute_alert_content_hash(
+                severity=entity.severity,
+                service=entity.service,
+                environment=entity.environment,
+                labels=entity.labels,
+                annotations=entity.annotations,
+            ),
         )

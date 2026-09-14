@@ -18,7 +18,21 @@ class TelegramDeliveryReceipt:
     retry_after: Optional[float] = None
 
 
-def format_telegram_message(alert: AlertRecord, report: RcaReport, ui_base_url: Optional[str] = None) -> str:
+def format_initial_message(alert: AlertRecord, ui_base_url: Optional[str] = None) -> str:
+    base_url = (ui_base_url or settings.UI_BASE_URL).rstrip("/")
+    status_icon = "🔴" if alert.status.value == "FIRING" else "🟢"
+
+    msg = f"""{status_icon} {alert.status.value} — {alert.alert_name}
+Service: {alert.service} / {alert.environment}
+Severity: {alert.severity}
+
+Status: RCA in progress...
+
+Details: {base_url}/alerts/{alert.id}"""
+    return msg.strip()
+
+
+def format_enrichment_message(alert: AlertRecord, report: RcaReport, ui_base_url: Optional[str] = None) -> str:
     base_url = (ui_base_url or settings.UI_BASE_URL).rstrip("/")
     status_icon = "🔴" if alert.status.value == "FIRING" else "🟢"
 
@@ -44,6 +58,37 @@ Suggested next action:
 Details: {base_url}/alerts/{alert.id}"""
 
     return msg.strip()
+
+
+def format_resolved_message(
+    alert: AlertRecord, report: Optional[RcaReport] = None, ui_base_url: Optional[str] = None
+) -> str:
+    base_url = (ui_base_url or settings.UI_BASE_URL).rstrip("/")
+    status_icon = "🟢"
+
+    lines = [
+        f"{status_icon} RESOLVED — {alert.alert_name}",
+        f"Service: {alert.service} / {alert.environment}",
+        f"Severity: {alert.severity}",
+        "",
+        "Status: Incident resolved",
+    ]
+
+    if report:
+        if report.root_causes:
+            top_cause = report.root_causes[0]
+            lines.append(f"RCA: {top_cause['title']} ({int(top_cause['confidence'] * 100)}%)")
+        if report.summary:
+            lines.append(f"Summary: {report.summary}")
+
+    lines.append("")
+    lines.append(f"Details: {base_url}/alerts/{alert.id}")
+
+    return "\n".join(lines).strip()
+
+
+def format_telegram_message(alert: AlertRecord, report: RcaReport, ui_base_url: Optional[str] = None) -> str:
+    return format_enrichment_message(alert, report, ui_base_url=ui_base_url)
 
 
 class TelegramClient:
@@ -135,9 +180,12 @@ class TelegramClient:
             },
         )
 
-    async def _control_request(self, method: str, payload: dict[str, Any]) -> dict[str, Any]:
+    async def _control_request(
+        self, method: str, payload: dict[str, Any], timeout: Optional[float] = None
+    ) -> dict[str, Any]:
+        req_timeout = timeout or self.timeout
         try:
-            async with httpx.AsyncClient(timeout=self.timeout, transport=self.transport) as client:
+            async with httpx.AsyncClient(timeout=req_timeout, transport=self.transport) as client:
                 response = await client.post(f"{self.base_url}/{method}", json=payload)
         except Exception as exc:
             raise RuntimeError(f"Telegram network error: {self._redact(str(exc))}") from exc
@@ -150,6 +198,22 @@ class TelegramClient:
             raise RuntimeError(f"Telegram {method} failed ({response.status_code}): {description}")
         result = data.get("result")
         return result if isinstance(result, dict) else {"result": result}
+
+    async def get_updates(
+        self, offset: Optional[int] = None, limit: int = 100, timeout: int = 5
+    ) -> list[dict[str, Any]]:
+        payload: dict[str, Any] = {"limit": limit, "timeout": timeout}
+        if offset is not None:
+            payload["offset"] = offset
+        try:
+            res = await self._control_request("getUpdates", payload, timeout=float(timeout + 5))
+            if isinstance(res, dict) and "result" in res:
+                return res["result"] if isinstance(res["result"], list) else []
+            if isinstance(res, list):
+                return res
+        except Exception as exc:
+            logger.warning(f"Telegram getUpdates failed: {self._redact(str(exc))}")
+        return []
 
     async def set_webhook(self, url: str, secret_token: str) -> dict[str, Any]:
         return await self._control_request(
