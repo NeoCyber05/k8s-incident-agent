@@ -71,13 +71,39 @@ class FrozenModel(BaseModel):
 
 class TelemetrySource(FrozenModel):
     source_id: IdentifierString
-    type: Literal["prometheus"]
-    url: AnyHttpUrl
+    prometheus_url: AnyHttpUrl
+    alertmanager_url: AnyHttpUrl
+    loki_url: AnyHttpUrl
+    cluster: IdentifierString = "kind-kind"
+
+    @property
+    def url(self) -> AnyHttpUrl:
+        return self.prometheus_url
+
+
+class BaselineTraffic(FrozenModel):
+    enabled: bool = True
+    requests_per_second: int = Field(ge=1, le=100)
+    readiness_success_ratio: float = Field(gt=0, le=1)
+
+
+class HealthPolicy(FrozenModel):
+    telemetry_freshness_seconds: int = Field(ge=15, le=600)
+    required_workloads: tuple[IdentifierString, ...]
+    required_services: tuple[IdentifierString, ...]
+
+    @field_validator("required_workloads", "required_services", mode="before")
+    @classmethod
+    def collections_must_not_be_empty(cls, value: Any) -> Any:
+        if value is None or not isinstance(value, (list, tuple)) or not value:
+            raise ValueError("must be a non-empty list or tuple")
+        return tuple(value)
 
 
 class FrontendEndpoint(FrozenModel):
     service: IdentifierString
     port: int = Field(ge=1, le=65535)
+    gateway_port: int = Field(ge=30000, le=32767)
 
 
 class ApplicationService(FrozenModel):
@@ -105,9 +131,14 @@ class LabApplication(FrozenModel):
     application_id: IdentifierString
     display_name: NonBlankString
     runtime: Literal["aiopslab_kubernetes"]
+    enabled: bool = True
+    cluster: IdentifierString = "kind-kind"
     namespace: KubernetesNamespace
+    reconcile_interval_seconds: int = Field(ge=5, le=3600, default=30)
     telemetry_source: IdentifierString
     frontend: FrontendEndpoint
+    baseline_traffic: BaselineTraffic
+    health: HealthPolicy
     services: tuple[ApplicationService, ...]
     signals: CanonicalSignals
     log_type: IdentifierString
@@ -132,6 +163,7 @@ class LabApplication(FrozenModel):
 
     def to_public_dict(self) -> dict[str, Any]:
         return self.model_dump(mode="json")
+
 
 
 def _load_yaml(path: Path) -> Any:
@@ -209,6 +241,8 @@ class ApplicationCatalog:
         files = sorted((*directory.glob("*.yaml"), *directory.glob("*.yml")))
         applications: list[LabApplication] = []
         application_ids: set[str] = set()
+        namespaces: set[str] = set()
+        gateway_ports: set[int] = set()
         for application_path in files:
             document = _load_yaml(application_path)
             if not isinstance(document, Mapping):
@@ -225,6 +259,14 @@ class ApplicationCatalog:
                 raise ApplicationCatalogConfigurationError(
                     f"{application_path}: duplicate application_id {application.application_id!r}"
                 )
+            if application.namespace in namespaces:
+                raise ApplicationCatalogConfigurationError(
+                    f"{application_path}: duplicate namespace {application.namespace!r}"
+                )
+            if application.frontend.gateway_port in gateway_ports:
+                raise ApplicationCatalogConfigurationError(
+                    f"{application_path}: duplicate gateway_port {application.frontend.gateway_port!r}"
+                )
             try:
                 telemetry_sources.get(application.telemetry_source)
             except TelemetrySourceNotFoundError as exc:
@@ -232,6 +274,8 @@ class ApplicationCatalog:
                     f"{application_path}: unknown telemetry source {application.telemetry_source!r}"
                 ) from exc
             application_ids.add(application.application_id)
+            namespaces.add(application.namespace)
+            gateway_ports.add(application.frontend.gateway_port)
             applications.append(application)
         return cls(
             tuple(sorted(applications, key=lambda application: application.application_id)),

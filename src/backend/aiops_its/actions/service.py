@@ -59,13 +59,16 @@ class ActionService:
         blast_radius: str | None = None,
         planned_verification: str | None = None,
         rollback_guidance: str | None = None,
+        preconditions: Mapping[str, Any] | None = None,
     ) -> ActionRequest:
         definition = self.registry.get(action_name, action_version)
         validated = definition.arguments_schema.model_validate(dict(arguments))
         canonical_arguments = validated.model_dump()
-        preconditions = dict(
+        all_preconditions = dict(
             await self.precondition_gateway.collect(definition.name, target)
         )
+        if preconditions:
+            all_preconditions.update(preconditions)
         request = ActionRequest.create(
             action_name=definition.name,
             action_version=definition.version,
@@ -84,7 +87,7 @@ class ActionService:
             or (f"propose {definition.rollback_action}" if definition.rollback_action else "no automatic rollback"),
             idempotency_key=idempotency_key
             or f"{source.value}:{action_name}:{target.namespace}:{target.resource_name}",
-            preconditions=preconditions,
+            preconditions=all_preconditions,
         )
         decision = self.policy.evaluate(definition, target, self.actor_scopes)
         if not decision.allowed:

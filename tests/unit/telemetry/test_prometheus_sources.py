@@ -16,12 +16,14 @@ SOURCES_PATH = REPO_ROOT / "config" / "lab" / "telemetry_sources.yaml"
 
 
 def test_factory_routes_aiopslab_to_its_configured_prometheus() -> None:
-    factory = PrometheusClientFactory(TelemetrySourceCatalog.from_file(SOURCES_PATH))
+    source_catalog = TelemetrySourceCatalog.from_file(SOURCES_PATH)
+    expected_url = str(source_catalog.get("aiopslab-cluster").prometheus_url).rstrip("/")
+    factory = PrometheusClientFactory(source_catalog)
 
     client = factory.client("aiopslab-cluster")
 
     assert client.source_id == "aiopslab-cluster"
-    assert client.base_url == "http://prometheus-server.observe.svc.cluster.local"
+    assert client.base_url == expected_url
 
 
 def test_factory_routes_local_source_without_implicit_fallback() -> None:
@@ -111,9 +113,8 @@ async def test_rca_query_uses_source_from_evidence_parameters(monkeypatch) -> No
         start + timedelta(minutes=5),
     )
 
-    assert requested_urls == [
-        "http://prometheus-server.observe.svc.cluster.local/api/v1/query_range"
-    ]
+    expected_url = f"{str(source_catalog.get('aiopslab-cluster').prometheus_url).rstrip('/')}/api/v1/query_range"
+    assert requested_urls == [expected_url]
 
 
 @pytest.mark.asyncio

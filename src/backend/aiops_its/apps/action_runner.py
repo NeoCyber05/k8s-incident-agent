@@ -62,6 +62,18 @@ def create_action_runner_app(
             kubernetes_executor = KubernetesActionExecutor()
         except Exception:
             kubernetes_executor = None
+    if aiopslab_executor is None:
+        try:
+            from aiops_its.actions.executors.aiopslab import AIOpsLabActionExecutor
+            from aiops_its.lab.runtime_client import AIOpsLabRuntimeClient
+            from aiops_its.platform_kernel.config import settings
+
+            aiopslab_executor = AIOpsLabActionExecutor(
+                AIOpsLabRuntimeClient(settings.AIOPSLAB_RUNTIME_URL),
+                registry=action_registry,
+            )
+        except Exception:
+            aiopslab_executor = None
     executors = {
         "kubernetes": kubernetes_executor,
         "aiopslab": aiopslab_executor,

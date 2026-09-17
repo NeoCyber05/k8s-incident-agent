@@ -1,0 +1,108 @@
+import pytest
+from pathlib import Path
+from aiops_its.lab.application_catalog import ApplicationCatalog
+from aiops_its.aiopslab_runtime.application_adapter import KubernetesApplicationAdapter
+
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+APPLICATIONS_PATH = REPO_ROOT / "config" / "lab" / "applications"
+TELEMETRY_SOURCES_PATH = REPO_ROOT / "config" / "lab" / "telemetry_sources.yaml"
+
+
+class MockKubeCtl:
+    def __init__(self, pods_json: str):
+        self.pods_json = pods_json
+        self.commands = []
+
+    def exec_command(self, cmd: str) -> str:
+        self.commands.append(cmd)
+        if "get pods" in cmd:
+            return self.pods_json
+        return ""
+
+
+class MockApp:
+    def __init__(self):
+        self.prereqs_called = False
+        self.deploy_called = False
+
+    def ensure_prerequisites(self):
+        self.prereqs_called = True
+
+    def deploy(self):
+        self.deploy_called = True
+
+
+@pytest.fixture
+def catalog():
+    return ApplicationCatalog.from_directory(APPLICATIONS_PATH, TELEMETRY_SOURCES_PATH)
+
+
+@pytest.mark.asyncio
+async def test_adapter_observe_ready_pods(catalog):
+    spec = catalog.get("hotel-reservation")
+    # Generate pods json where all required workloads have a ready pod
+    pod_items = []
+    for w in spec.health.required_workloads:
+        pod_items.append({
+            "metadata": {"name": f"{w}-12345-abcde"},
+            "status": {
+                "phase": "Running",
+                "conditions": [{"type": "Ready", "status": "True"}],
+            },
+        })
+    import json
+    pods_json = json.dumps({"items": pod_items})
+
+    kubectl = MockKubeCtl(pods_json)
+    adapter = KubernetesApplicationAdapter(kubectl=kubectl)
+    obs = await adapter.observe(spec)
+
+    assert obs.is_ready is True
+    assert all(w.ready for w in obs.workloads)
+    assert all(e.ready for e in obs.endpoints)
+
+
+@pytest.mark.asyncio
+async def test_adapter_observe_unready_pods(catalog):
+    spec = catalog.get("hotel-reservation")
+    import json
+    pods_json = json.dumps({"items": []})  # no pods
+
+    kubectl = MockKubeCtl(pods_json)
+    adapter = KubernetesApplicationAdapter(kubectl=kubectl)
+    obs = await adapter.observe(spec)
+
+    assert obs.is_ready is False
+    assert obs.reason_code == "WORKLOADS_UNREADY"
+
+
+@pytest.mark.asyncio
+async def test_adapter_observe_kubectl_error(catalog):
+    spec = catalog.get("hotel-reservation")
+    kubectl = MockKubeCtl("Error from server (NotFound): namespaces not found")
+    adapter = KubernetesApplicationAdapter(kubectl=kubectl)
+    obs = await adapter.observe(spec)
+
+    assert obs.is_ready is False
+    assert obs.reason_code == "KUBERNETES_UNAVAILABLE"
+
+
+@pytest.mark.asyncio
+async def test_adapter_reconcile_calls_prereqs_and_deploy(catalog):
+    spec = catalog.get("hotel-reservation")
+    import json
+    pods_json = json.dumps({"items": []})
+    kubectl = MockKubeCtl(pods_json)
+    mock_app = MockApp()
+
+    adapter = KubernetesApplicationAdapter(
+        apps={"hotel-reservation": mock_app},
+        kubectl=kubectl,
+    )
+    obs = await adapter.observe(spec)
+    assert obs.is_ready is False
+
+    await adapter.reconcile(spec, obs)
+    assert mock_app.prereqs_called is True
+    assert mock_app.deploy_called is True

@@ -23,7 +23,7 @@ _ALLOWED_FIELD_SELECTORS = {
 
 
 class _StrictArgs(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
+    model_config = ConfigDict(extra="ignore")
 
 
 def _validate_field_selector(value: str | None) -> str | None:
@@ -37,8 +37,6 @@ def _validate_field_selector(value: str | None) -> str | None:
 
 
 class InspectKubernetesWorkloadsArgs(_StrictArgs):
-    cluster: str = Field(min_length=1, max_length=128)
-    namespace: str = Field(min_length=1, max_length=128)
     limit: int = Field(default=20, ge=1, le=100)
     field_selector: str | None = None
 
@@ -49,8 +47,6 @@ class InspectKubernetesWorkloadsArgs(_StrictArgs):
 
 
 class InspectKubernetesEventsArgs(_StrictArgs):
-    cluster: str = Field(min_length=1, max_length=128)
-    namespace: str = Field(min_length=1, max_length=128)
     limit: int = Field(default=20, ge=1, le=100)
     field_selector: str | None = None
 
@@ -61,8 +57,6 @@ class InspectKubernetesEventsArgs(_StrictArgs):
 
 
 class InspectKubernetesServiceArgs(_StrictArgs):
-    cluster: str = Field(min_length=1, max_length=128)
-    namespace: str = Field(min_length=1, max_length=128)
     name: str = Field(min_length=1, max_length=253)
 
 
@@ -85,16 +79,30 @@ class InspectKubernetesWorkloadsTool(AgentTool):
     )
     args_schema = InspectKubernetesWorkloadsArgs
 
-    def __init__(self, runner_client: Any) -> None:
+    def __init__(
+        self,
+        runner_client: Any,
+        context: Any | None = None,
+        cluster: str = "kind-kind",
+        namespace: str = "default",
+    ) -> None:
         self.runner_client = runner_client
+        self.context = context
+        self.cluster = cluster
+        self.namespace = namespace
 
     async def execute(self, **kwargs: Any) -> ToolResult:
-        payload = _sanitize(await self.runner_client.inspect_kubernetes_workloads(**kwargs))
+        cluster = kwargs.pop("cluster", None) or (self.context.cluster if self.context else self.cluster)
+        namespace = kwargs.pop("namespace", None) or (self.context.namespace if self.context else self.namespace)
+        call_kwargs = dict(kwargs)
+        call_kwargs["cluster"] = cluster
+        call_kwargs["namespace"] = namespace
+        payload = _sanitize(await self.runner_client.inspect_kubernetes_workloads(**call_kwargs))
         items = list(payload.get("items") or [])[: int(kwargs.get("limit") or 20)]
         return ToolResult(
             status="success" if items else "empty",
-            summary=f"Found {len(items)} workload(s) in {kwargs['namespace']}.",
-            data={"items": items, "cluster": kwargs["cluster"], "namespace": kwargs["namespace"]},
+            summary=f"Found {len(items)} workload(s) in {namespace}.",
+            data={"items": items, "cluster": cluster, "namespace": namespace},
         )
 
 
@@ -106,17 +114,31 @@ class InspectKubernetesEventsTool(AgentTool):
     )
     args_schema = InspectKubernetesEventsArgs
 
-    def __init__(self, runner_client: Any) -> None:
+    def __init__(
+        self,
+        runner_client: Any,
+        context: Any | None = None,
+        cluster: str = "kind-kind",
+        namespace: str = "default",
+    ) -> None:
         self.runner_client = runner_client
+        self.context = context
+        self.cluster = cluster
+        self.namespace = namespace
 
     async def execute(self, **kwargs: Any) -> ToolResult:
         limit = int(kwargs.get("limit") or 20)
-        payload = _sanitize(await self.runner_client.inspect_kubernetes_events(**kwargs))
+        cluster = kwargs.pop("cluster", None) or (self.context.cluster if self.context else self.cluster)
+        namespace = kwargs.pop("namespace", None) or (self.context.namespace if self.context else self.namespace)
+        call_kwargs = dict(kwargs)
+        call_kwargs["cluster"] = cluster
+        call_kwargs["namespace"] = namespace
+        payload = _sanitize(await self.runner_client.inspect_kubernetes_events(**call_kwargs))
         items = list(payload.get("items") or [])[:limit]
         return ToolResult(
             status="success" if items else "empty",
-            summary=f"Found {len(items)} event(s) in {kwargs['namespace']}.",
-            data={"items": items, "cluster": kwargs["cluster"], "namespace": kwargs["namespace"]},
+            summary=f"Found {len(items)} event(s) in {namespace}.",
+            data={"items": items, "cluster": cluster, "namespace": namespace},
         )
 
 
@@ -125,13 +147,27 @@ class InspectKubernetesServiceTool(AgentTool):
     description = "Inspect a Kubernetes Service's ports, selectors, and endpoints."
     args_schema = InspectKubernetesServiceArgs
 
-    def __init__(self, runner_client: Any) -> None:
+    def __init__(
+        self,
+        runner_client: Any,
+        context: Any | None = None,
+        cluster: str = "kind-kind",
+        namespace: str = "default",
+    ) -> None:
         self.runner_client = runner_client
+        self.context = context
+        self.cluster = cluster
+        self.namespace = namespace
 
     async def execute(self, **kwargs: Any) -> ToolResult:
-        payload = _sanitize(await self.runner_client.inspect_kubernetes_service(**kwargs))
+        cluster = kwargs.pop("cluster", None) or (self.context.cluster if self.context else self.cluster)
+        namespace = kwargs.pop("namespace", None) or (self.context.namespace if self.context else self.namespace)
+        call_kwargs = dict(kwargs)
+        call_kwargs["cluster"] = cluster
+        call_kwargs["namespace"] = namespace
+        payload = _sanitize(await self.runner_client.inspect_kubernetes_service(**call_kwargs))
         return ToolResult(
             status="success",
-            summary=f"Inspected service {kwargs.get('name')} in {kwargs['namespace']}.",
+            summary=f"Inspected service {kwargs.get('name')} in {namespace}.",
             data=payload if isinstance(payload, dict) else {"service": payload},
         )
