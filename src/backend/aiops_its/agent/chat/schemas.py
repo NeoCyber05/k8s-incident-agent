@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Any, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -22,6 +22,13 @@ ChatEventType = Literal[
     "answer_delta",
     "run_completed",
     "error",
+    "user_message",
+    "scope_changed",
+    "session_updated",
+    "session_archived",
+    "session_activated",
+    "incident_status_changed",
+    "channel_message_linked",
 ]
 
 
@@ -31,8 +38,17 @@ class ChatHistoryMessage(BaseModel):
 
 
 class ChatRequest(BaseModel):
+    target_id: str = Field(min_length=1, max_length=128)
     message: str = Field(min_length=1, max_length=8_000)
     history: list[ChatHistoryMessage] = Field(default_factory=list, max_length=20)
+
+    @field_validator("target_id")
+    @classmethod
+    def non_blank_target_id(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("target_id must not be blank")
+        return value
 
     @field_validator("message")
     @classmethod
@@ -64,6 +80,7 @@ class ChatDecision(BaseModel):
 
 
 class ChatEventEnvelope(BaseModel):
+    session_id: UUID = Field(default_factory=uuid4)
     run_id: UUID
     sequence: int = Field(ge=1)
     timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

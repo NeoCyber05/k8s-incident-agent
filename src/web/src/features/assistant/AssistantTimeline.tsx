@@ -13,9 +13,26 @@ export const AssistantTimeline: React.FC<AssistantTimelineProps> = ({ items, onA
   <div className="assistant-timeline" aria-live="polite" aria-label="Luồng hội thoại Agent">
     {items.map((item, index) => {
       if (item.kind === 'user') {
+        let actorLabel: string | null = null;
+        if (item.actor) {
+          if (item.actor.source === 'TELEGRAM') {
+            if (item.actor.display_name?.startsWith('@')) {
+              actorLabel = item.actor.display_name;
+            } else if (item.actor.display_name) {
+              actorLabel = `@${item.actor.display_name}`;
+            } else {
+              actorLabel = `telegram:${item.actor.actor_id}`;
+            }
+          } else {
+            actorLabel = item.actor.actor_id || 'web-operator';
+          }
+        }
         return (
           <div className="assistant-user-row" data-testid="assistant-timeline-item" key={`user-${item.sequence}-${index}`}>
-            <div className="assistant-user-bubble">{item.content}</div>
+            <div className="assistant-user-content-wrapper">
+              {actorLabel ? <span className="assistant-user-actor-badge">{actorLabel}</span> : null}
+              <div className="assistant-user-bubble">{item.content}</div>
+            </div>
           </div>
         );
       }

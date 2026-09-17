@@ -84,3 +84,71 @@ async def test_webhook_enqueues_text_once_and_acknowledges_duplicate(app_and_fac
     assert first.json() == {"ok": True, "accepted": True}
     assert duplicate.json() == {"ok": True, "accepted": False}
     assert count == 1
+
+
+@pytest.mark.asyncio
+async def test_webhook_enqueues_reply_to_message_id(app_and_factory):
+    app, factory = app_and_factory
+    headers = {"X-Telegram-Bot-Api-Secret-Token": "telegram-secret_123"}
+    payload = update_payload(update_id=505)
+    payload["message"]["reply_to_message"] = {"message_id": 99}
+
+    with TestClient(app) as client:
+        res = client.post("/api/v1/telegram/webhook", headers=headers, json=payload)
+
+    assert res.status_code == 200
+    assert res.json() == {"ok": True, "accepted": True}
+
+    async with factory() as session:
+        stored = await session.get(TelegramChatUpdateModel, 505)
+    assert stored is not None
+    assert stored.reply_to_message_id == 99
+
+
+@pytest.mark.asyncio
+async def test_webhook_enqueues_callback_query(app_and_factory):
+    from datetime import datetime, timezone
+    from aiops_its.chat_sessions.domain import BindingKind
+    from aiops_its.chat_sessions.repository import SessionRepository
+
+    app, factory = app_and_factory
+    headers = {"X-Telegram-Bot-Api-Secret-Token": "telegram-secret_123"}
+    session_id = "12345678-1234-5678-1234-567812345678"
+
+    async with factory() as session:
+        await SessionRepository(session).add_binding(
+            session_id=session_id,
+            chat_id="2001",
+            message_id="88",
+            kind=BindingKind.ALERT_NOTIFICATION,
+            notification_thread_id=None,
+            now=datetime.now(timezone.utc),
+        )
+        await session.commit()
+
+    payload = {
+        "update_id": 506,
+        "callback_query": {
+            "id": "cb_query_999",
+            "from": {"id": 3001, "username": "operator", "is_bot": False},
+            "message": {
+                "message_id": 88,
+                "chat": {"id": 2001, "type": "private"},
+            },
+            "data": f"discuss:{session_id}",
+        },
+    }
+
+    with TestClient(app) as client:
+        res = client.post("/api/v1/telegram/webhook", headers=headers, json=payload)
+
+    assert res.status_code == 200
+    assert res.json() == {"ok": True, "accepted": True}
+
+    async with factory() as session:
+        stored = await session.get(TelegramChatUpdateModel, 506)
+    assert stored is not None
+    assert stored.callback_query_id == "cb_query_999"
+    assert stored.callback_data == "discuss:12345678-1234-5678-1234-567812345678"
+    assert stored.chat_id == 2001
+    assert stored.user_id == 3001

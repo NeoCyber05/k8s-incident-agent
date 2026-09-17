@@ -234,7 +234,7 @@ async def test_client_registers_webhook_with_secret_and_message_updates_only():
     assert requests[0].url.path.endswith("/setWebhook")
     assert requests[0].content == (
         b'{"url":"https://ops.example/api/v1/telegram/webhook",'
-        b'"secret_token":"hook_secret","allowed_updates":["message"],'
+        b'"secret_token":"hook_secret","allowed_updates":["message","callback_query"],'
         b'"drop_pending_updates":false}'
     )
 

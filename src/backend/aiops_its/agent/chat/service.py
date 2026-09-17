@@ -22,12 +22,20 @@ from aiops_its.platform_kernel.config import settings
 
 
 class _SessionActionGateway:
-    """Open a short-lived session for each assistant proposal."""
+    """Open a short-lived session for each assistant proposal, binding correlations."""
 
-    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+    def __init__(
+        self,
+        session_factory: async_sessionmaker[AsyncSession],
+        correlation_ids: dict[str, str] | None = None,
+    ) -> None:
         self.session_factory = session_factory
+        self.correlation_ids = dict(correlation_ids or {})
 
     async def propose(self, **kwargs: Any):
+        supplied = dict(kwargs.pop("source_correlation_ids", {}) or {})
+        supplied.update(self.correlation_ids)
+        kwargs["source_correlation_ids"] = supplied
         from aiops_its.actions.service import ActionService
 
         async with self.session_factory() as session:
@@ -78,8 +86,13 @@ class ChatRunService:
         session_factory: async_sessionmaker[AsyncSession] | None = None,
         *,
         max_iterations: int = 5,
+        target_resolver: Any | None = None,
     ) -> None:
         self.provider = provider or LiteLlmChatProvider()
+        self.session_factory = session_factory
+        self.custom_tool_registry = tool_registry
+        from aiops_its.targets.resolver import OperationalTargetResolver
+        self.target_resolver = target_resolver or OperationalTargetResolver()
         if tool_registry is None:
             action_service = (
                 _SessionActionGateway(session_factory) if session_factory is not None else None
@@ -87,6 +100,7 @@ class ChatRunService:
             tool_registry = build_default_tool_registry(
                 session_factory=session_factory,
                 action_service=action_service,
+                target_resolver=self.target_resolver,
             )
         self.tool_registry = tool_registry
         self.max_iterations = max_iterations
@@ -111,17 +125,38 @@ class ChatRunService:
         sink = SequencedEventSink(run_id, queue)
 
         async def run() -> None:
-            sink.emit("run_started", {"message": request.message})
+            sink.emit("run_started", {"target_id": request.target_id, "message": request.message})
             try:
+                target_context = await self.target_resolver.resolve(request.target_id)
+                if self.custom_tool_registry is not None:
+                    active_registry = self.custom_tool_registry
+                else:
+                    action_service = (
+                        _SessionActionGateway(self.session_factory)
+                        if self.session_factory is not None
+                        else None
+                    )
+                    from aiops_its.agent.tools import build_target_tool_registry
+                    active_registry = build_target_tool_registry(
+                        context=target_context,
+                        session_factory=self.session_factory,
+                        action_service=action_service,
+                        target_resolver=self.target_resolver,
+                    )
+                    if self.skill_runtime is not None and self.skill_runtime.skills:
+                        if active_registry.get("load_skill") is None:
+                            active_registry.register(LoadSkillTool(self.skill_runtime.skills.values()))
+
                 await run_chat_graph(
                     request.message,
                     [item.model_dump() for item in request.history],
                     self.provider,
-                    self.tool_registry,
+                    active_registry,
                     sink,
                     run_id=run_id,
                     max_iterations=self.max_iterations,
                     skill_runtime=self.skill_runtime,
+                    target_context=target_context,
                 )
                 sink.emit("run_completed", {"status": "completed"})
             except asyncio.CancelledError:

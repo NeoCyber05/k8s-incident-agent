@@ -9,6 +9,9 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from aiops_its.alerts.domain import AlertRecord
 from aiops_its.alerts.repository import AlertRepository
 from aiops_its.alerts.schemas import WebhookIngestionResponse
+from aiops_its.chat_sessions.correlation import CorrelationInput, IncidentCorrelationPolicy
+from aiops_its.chat_sessions.domain import IncidentStatus
+from aiops_its.chat_sessions.repository import IncidentRepository
 from aiops_its.notifications.domain import (
     NotificationAttempt,
     NotificationChannel,
@@ -46,6 +49,7 @@ class NormalizedAlertItem:
     ends_at: Optional[datetime]
     labels: Dict[str, str]
     annotations: Dict[str, str]
+    alertmanager_group_key: Optional[str] = None
 
 
 def parse_rfc3339_timestamp(ts_str: Optional[str]) -> Optional[datetime]:
@@ -67,7 +71,7 @@ def generate_fingerprint_fallback(alert_name: str, service: str, environment: st
     return hashlib.sha256(seed.encode("utf-8")).hexdigest()
 
 
-def normalize_alertmanager_item(item: Dict[str, Any]) -> NormalizedAlertItem:
+def normalize_alertmanager_item(item: Dict[str, Any], group_key: Optional[str] = None) -> NormalizedAlertItem:
     labels = item.get("labels", {})
     annotations = item.get("annotations", {})
     status_str = item.get("status", "firing").lower()
@@ -107,6 +111,7 @@ def normalize_alertmanager_item(item: Dict[str, Any]) -> NormalizedAlertItem:
         ends_at=ends_at,
         labels=filtered_labels,
         annotations=filtered_annotations,
+        alertmanager_group_key=group_key,
     )
 
 
@@ -116,6 +121,10 @@ class AlertService:
         self.repo = AlertRepository(session)
         self.rca_repo = RcaRepository(session)
         self.notification_repo = NotificationRepository(session)
+        self.incident_repo = IncidentRepository(session)
+        self.incident_policy = IncidentCorrelationPolicy(
+            use_alertmanager_group_key=settings.INCIDENT_USE_ALERTMANAGER_GROUP_KEY
+        )
 
     async def ingest_alertmanager_payload(self, payload: Dict[str, Any]) -> WebhookIngestionResponse:
         for retry in range(3):
@@ -180,6 +189,8 @@ class AlertService:
         if not alerts_list and "labels" in payload:
             alerts_list = [payload]
 
+        top_level_group_key = payload.get("groupKey")
+
         accepted = 0
         duplicate = 0
         resolved = 0
@@ -189,7 +200,7 @@ class AlertService:
         normalized_items: List[NormalizedAlertItem] = []
         for raw_item in alerts_list:
             try:
-                norm = normalize_alertmanager_item(raw_item)
+                norm = normalize_alertmanager_item(raw_item, group_key=top_level_group_key)
             except Exception as ex:
                 logger.warning(f"Failed to normalize alert item: {ex}")
                 rejected += 1
@@ -209,6 +220,11 @@ class AlertService:
                     transition = existing_alert.apply_resolved(ends_at=ends_at)
                     if transition.changed:
                         await self.repo.save(existing_alert)
+                        incident = await self.incident_repo.mark_alert_resolved(
+                            existing_alert.id, ends_at, settings.INCIDENT_CLOSE_GRACE_SECONDS
+                        )
+                        if incident is not None and incident.status == IncidentStatus.RECOVERY_PENDING:
+                            wake_kinds.add(WorkKind.CHAT_SESSION)
                         resolved += 1
                         if transition.should_enqueue_resolved:
                             latest_run = await self.rca_repo.get_latest_run_for_alert(
@@ -229,6 +245,10 @@ class AlertService:
             else:
                 # Firing status
                 if existing_alert:
+                    reopened_inc = await self.incident_repo.reopen_for_alert(existing_alert.id, norm.starts_at)
+                    if reopened_inc is not None:
+                        wake_kinds.add(WorkKind.CHAT_SESSION)
+
                     transition = existing_alert.apply_firing(
                         starts_at=norm.starts_at,
                         severity=norm.severity,
@@ -240,6 +260,23 @@ class AlertService:
                     )
                     # Always persist last_seen_at / content snapshot updates.
                     await self.repo.save(existing_alert)
+
+                    correlation_key = self.incident_policy.key_for(
+                        CorrelationInput(
+                            fingerprint=existing_alert.fingerprint,
+                            target_id=existing_alert.labels.get("application_id") or existing_alert.service,
+                            labels=existing_alert.labels,
+                            alertmanager_group_key=norm.alertmanager_group_key,
+                        )
+                    )
+                    attachment = await self.incident_repo.attach_alert(
+                        alert=existing_alert,
+                        correlation_key=correlation_key,
+                        title=f"{existing_alert.service} · {existing_alert.alert_name}",
+                        now=existing_alert.last_seen_at,
+                    )
+                    if attachment.created:
+                        wake_kinds.add(WorkKind.CHAT_SESSION)
 
                     if transition.should_start_rca:
                         next_version = await self.rca_repo.get_next_analysis_version(
@@ -274,8 +311,26 @@ class AlertService:
                         labels=norm.labels,
                         annotations=norm.annotations,
                     )
-                    new_run = RcaRun.create(alert_id=new_alert.id, analysis_version=1)
                     await self.repo.save(new_alert)
+
+                    correlation_key = self.incident_policy.key_for(
+                        CorrelationInput(
+                            fingerprint=new_alert.fingerprint,
+                            target_id=new_alert.labels.get("application_id") or new_alert.service,
+                            labels=new_alert.labels,
+                            alertmanager_group_key=norm.alertmanager_group_key,
+                        )
+                    )
+                    attachment = await self.incident_repo.attach_alert(
+                        alert=new_alert,
+                        correlation_key=correlation_key,
+                        title=f"{new_alert.service} · {new_alert.alert_name}",
+                        now=new_alert.last_seen_at,
+                    )
+                    if attachment.created:
+                        wake_kinds.add(WorkKind.CHAT_SESSION)
+
+                    new_run = RcaRun.create(alert_id=new_alert.id, analysis_version=1)
                     await self.rca_repo.save_run(new_run)
                     await self._enqueue_notification(
                         alert=new_alert,
@@ -289,8 +344,7 @@ class AlertService:
         if wake_kinds:
             await publish_work_wakeup(self.session, *sorted(wake_kinds, key=lambda k: k.value))
 
-        # Alert, queued RCA, and notification attempts commit together. No
-        # outbox row and no external Telegram/telemetry/LLM I/O on this path.
+        # Alert, queued RCA, incident attachment, and notification attempts commit together.
         await self.session.commit()
 
         return WebhookIngestionResponse(

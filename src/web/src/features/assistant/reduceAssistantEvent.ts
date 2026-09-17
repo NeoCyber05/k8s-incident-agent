@@ -71,6 +71,23 @@ function upsertAction(items: TimelineItem[], event: AssistantStreamEvent): Timel
 
 export function reduceAssistantEvent(items: TimelineItem[], event: AssistantStreamEvent): TimelineItem[] {
   switch (event.type) {
+    case 'user_message': {
+      const content = asString(event.payload.content ?? event.payload.message);
+      const actor =
+        event.actor_source && event.actor_id
+          ? {
+              source: event.actor_source as any,
+              actor_id: event.actor_id,
+              display_name:
+                typeof event.payload.display_name === 'string'
+                  ? event.payload.display_name
+                  : typeof event.payload.username === 'string'
+                  ? event.payload.username
+                  : undefined,
+            }
+          : undefined;
+      return content ? [...items, { kind: 'user', sequence: event.sequence, content, actor }] : items;
+    }
     case 'agent_message': {
       const content = textOf(event);
       return content ? [...items, { kind: 'agent', sequence: event.sequence, content }] : items;

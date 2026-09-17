@@ -30,6 +30,13 @@ class Settings(BaseSettings):
     RCA_METRICS_PORT: int = Field(default=9101, ge=1024, le=65535)
     NOTIFICATION_METRICS_PORT: int = Field(default=9102, ge=1024, le=65535)
 
+    # Incident and Chat Session settings
+    INCIDENT_CLOSE_GRACE_SECONDS: int = Field(default=600, ge=0, le=86400)
+    INCIDENT_USE_ALERTMANAGER_GROUP_KEY: bool = False
+    CHAT_SESSION_ARCHIVE_HOURS: int = Field(default=24, ge=1, le=8760)
+    CHAT_RUN_LEASE_SECONDS: int = Field(default=300, ge=1, le=86400)
+    CHAT_SESSION_WORKER_BATCH_SIZE: int = Field(default=20, ge=1, le=100)
+
     PROMETHEUS_URL: str = "http://localhost:9090"
     LOKI_URL: str = "http://localhost:3100"
     LOG_PROFILES_PATH: str | None = None
@@ -139,6 +146,12 @@ class Settings(BaseSettings):
 
     # UI Settings
     UI_BASE_URL: str = "http://localhost:3000"
+
+    # Chat Session Maintenance Settings
+    CHAT_SESSION_MAINTENANCE_LEASE_SECONDS: int = Field(default=300, ge=1, le=86400)
+    CHAT_SESSION_TITLE_MAX_ATTEMPTS: int = Field(default=3, ge=1, le=10)
+    CHAT_SESSION_TITLE_RETRY_SECONDS: int = Field(default=30, ge=1, le=3600)
+    CHAT_SESSION_MAINTENANCE_POLL_INTERVAL_SECONDS: float = Field(default=15.0, ge=0.5, le=300.0)
 
 
 settings = Settings()

@@ -41,7 +41,7 @@ async def execute(
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Manage the VietOps Telegram webhook")
+    parser = argparse.ArgumentParser(description="Manage the AIOps-ITS Telegram webhook")
     parser.add_argument("action", choices=("setup", "info", "delete"))
     return parser
 

@@ -84,6 +84,103 @@
   }
 }
 
+@media (min-width: 1200px) {
+  .investigation-workspace.has-chat-panel {
+    grid-template-columns: minmax(0, 1.4fr) minmax(250px, .65fr) minmax(320px, .85fr);
+    grid-template-areas: "main context chat";
+  }
+  .investigation-chat-column {
+    grid-area: chat;
+    position: sticky;
+    top: 18px;
+  }
+}
+
+.incident-chat-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 480px;
+  max-height: 640px;
+}
+
+.incident-chat-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.incident-chat-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.incident-recovery-countdown {
+  font-size: 11px;
+  font-family: var(--token-mono);
+  color: var(--token-warning);
+  background: color-mix(in srgb, var(--token-warning) 12%, transparent);
+  padding: 3px 7px;
+  border-radius: 4px;
+}
+
+.incident-closed-tag {
+  font-size: 11px;
+  font-family: var(--token-mono);
+  color: var(--token-muted);
+  background: var(--token-surface-soft, #1e293b);
+  padding: 3px 7px;
+  border-radius: 4px;
+}
+
+.incident-chat-fullscreen-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--token-accent);
+  text-decoration: none;
+}
+
+.incident-chat-fullscreen-link:hover {
+  text-decoration: underline;
+}
+
+.incident-chat-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  padding: 12px;
+  gap: 10px;
+}
+
+.incident-chat-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.incident-chat-empty {
+  padding: 24px 12px;
+  text-align: center;
+  color: var(--token-muted);
+  font-size: 12.5px;
+}
+
+.incident-chat-empty-sub {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--token-subtle);
+}
+
+.incident-chat-composer-wrap {
+  flex-shrink: 0;
+}
+
 .investigation-activity,
 .investigation-conclusions,
 .investigation-actions {

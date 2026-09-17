@@ -29,8 +29,7 @@ services:
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./prometheus/rules.yml:/etc/prometheus/rules.yml:ro
-      - ../../config/prometheus/recording_rules:/etc/prometheus/recording_rules:ro
-      - ../../config/prometheus/alert_rules:/etc/prometheus/alert_rules:ro
+
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
       - "--storage.tsdb.path=/prometheus"
@@ -108,8 +107,9 @@ services:
       - METRIC_QUERIES_PATH=/app/config/metric_queries.yaml
       - SERVICE_CATALOG_PATH=/app/config/service_catalog.yaml
       - SIGNAL_FAMILIES_PATH=/app/config/signal_families.yaml
-      - AIOPSLAB_RUNTIME_URL=${AIOPSLAB_RUNTIME_URL:-http://host.docker.internal:1818}
+      - AIOPSLAB_RUNTIME_URL=${AIOPSLAB_RUNTIME_URL:-http://aiopslab-runtime:1818}
       - WEBHOOK_SECRET=aiops-its-webhook-secret-local
+
       - INTEGRATIONS_ADMIN_TOKEN=${INTEGRATIONS_ADMIN_TOKEN:-aiops-its-integrations-admin-local}
       - LLM_API_KEY=${LLM_API_KEY:-fake-key}
       - LLM_MODEL=${LLM_MODEL:-gemini/gemini-2.0-flash}
@@ -260,6 +260,28 @@ services:
       aiops-its-api:
         condition: service_healthy
 
+  aiopslab-runtime:
+    build:
+      context: ../..
+      dockerfile: infra/local/Dockerfile.aiopslab-runtime
+    container_name: aiops-its-aiopslab-runtime
+    restart: unless-stopped
+    ports:
+      - "1818:1818"
+    environment:
+      - KUBECONFIG=/kube/config
+      - LAB_APPLICATIONS_PATH=/app/config/lab/applications
+      - TELEMETRY_SOURCES_PATH=/app/config/lab/telemetry_sources.yaml
+      - SERVICE_WORKERS=1
+    volumes:
+      - ${KUBECONFIG_HOST_PATH:-./kubeconfig.placeholder}:/kube/config:ro
+      - ../../config/lab:/app/config/lab:ro
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:1818/runtime/readiness')\""]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
   aiops-its-lab-worker:
     build:
       context: ../..
@@ -269,7 +291,7 @@ services:
     restart: unless-stopped
     environment:
       - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
-      - AIOPSLAB_RUNTIME_URL=${AIOPSLAB_RUNTIME_URL:-http://host.docker.internal:1818}
+      - AIOPSLAB_RUNTIME_URL=${AIOPSLAB_RUNTIME_URL:-http://aiopslab-runtime:1818}
       - LAB_SUITES_PATH=/app/config/lab/suites
       - LAB_APPLICATIONS_PATH=/app/config/lab/applications
       - TELEMETRY_SOURCES_PATH=/app/config/lab/telemetry_sources.yaml
@@ -281,6 +303,9 @@ services:
         condition: service_healthy
       aiops-its-api:
         condition: service_healthy
+      aiopslab-runtime:
+        condition: service_healthy
+
 
   aiops-its-notification-worker:
     build:
@@ -337,6 +362,32 @@ services:
       - TELEGRAM_WEBHOOK_SECRET=${TELEGRAM_WEBHOOK_SECRET:-}
       - TELEGRAM_CHAT_MAX_ATTEMPTS=${TELEGRAM_CHAT_MAX_ATTEMPTS:-3}
       - TELEGRAM_CHAT_POLL_INTERVAL_SECONDS=${TELEGRAM_CHAT_POLL_INTERVAL_SECONDS:-1.0}
+    volumes:
+      - ../../src/backend:/app/src/backend
+      - ../../config:/app/config
+    depends_on:
+      postgres:
+        condition: service_healthy
+      aiops-its-api:
+        condition: service_healthy
+
+  aiops-its-chat-session-worker:
+    build:
+      context: ../..
+      dockerfile: infra/local/Dockerfile.backend
+    container_name: aiops-its-chat-session-worker
+    command: python -m aiops_its.apps.chat_session_worker
+    restart: unless-stopped
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
+      - LLM_API_KEY=${LLM_API_KEY:-fake-key}
+      - LLM_MODEL=${LLM_MODEL:-gemini/gemini-2.0-flash}
+      - LLM_BASE_URL=${LLM_BASE_URL:-}
+      - LLM_TIMEOUT_SECONDS=${LLM_TIMEOUT_SECONDS:-30.0}
+      - CHAT_SESSION_MAINTENANCE_LEASE_SECONDS=${CHAT_SESSION_MAINTENANCE_LEASE_SECONDS:-300}
+      - CHAT_SESSION_TITLE_MAX_ATTEMPTS=${CHAT_SESSION_TITLE_MAX_ATTEMPTS:-3}
+      - CHAT_SESSION_TITLE_RETRY_SECONDS=${CHAT_SESSION_TITLE_RETRY_SECONDS:-30}
+      - CHAT_SESSION_MAINTENANCE_POLL_INTERVAL_SECONDS=${CHAT_SESSION_MAINTENANCE_POLL_INTERVAL_SECONDS:-15.0}
     volumes:
       - ../../src/backend:/app/src/backend
       - ../../config:/app/config

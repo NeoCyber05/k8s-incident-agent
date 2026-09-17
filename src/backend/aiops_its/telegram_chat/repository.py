@@ -12,6 +12,7 @@ from sqlalchemy.orm import aliased
 from aiops_its.agent.chat.schemas import ChatHistoryMessage
 from aiops_its.telegram_chat.persistence import (
     TelegramChatMessageModel,
+    TelegramChatTargetModel,
     TelegramChatUpdateModel,
     TelegramToolMessageModel,
 )
@@ -33,6 +34,9 @@ class TelegramChatRepository:
                 user_id=message.user_id,
                 username=message.username,
                 text=message.text,
+                reply_to_message_id=message.reply_to_message_id,
+                callback_query_id=message.callback_query_id,
+                callback_data=message.callback_data,
             )
         )
         try:
@@ -236,4 +240,53 @@ class TelegramChatRepository:
                 last_error_code=error_code,
             )
         )
+        await self.session.commit()
+
+    async def get_target(self, chat_id: int, user_id: int) -> str | None:
+        result = await self.session.execute(
+            select(TelegramChatTargetModel.target_id).where(
+                TelegramChatTargetModel.chat_id == chat_id,
+                TelegramChatTargetModel.user_id == user_id,
+            )
+        )
+        return result.scalar_one_or_none()
+
+    async def set_target(self, chat_id: int, user_id: int, target_id: str) -> None:
+        target = await self.session.get(TelegramChatTargetModel, (chat_id, user_id))
+        if target is None:
+            self.session.add(
+                TelegramChatTargetModel(
+                    chat_id=chat_id,
+                    user_id=user_id,
+                    target_id=target_id,
+                )
+            )
+        else:
+            target.target_id = target_id
+            target.updated_at = datetime.now(timezone.utc)
+        await self.session.commit()
+
+    async def get_adhoc_session(self, chat_id: int, user_id: int) -> str | None:
+        result = await self.session.execute(
+            select(TelegramChatTargetModel.adhoc_session_id).where(
+                TelegramChatTargetModel.chat_id == chat_id,
+                TelegramChatTargetModel.user_id == user_id,
+            )
+        )
+        return result.scalar_one_or_none()
+
+    async def set_adhoc_session(self, chat_id: int, user_id: int, adhoc_session_id: str) -> None:
+        target = await self.session.get(TelegramChatTargetModel, (chat_id, user_id))
+        if target is None:
+            self.session.add(
+                TelegramChatTargetModel(
+                    chat_id=chat_id,
+                    user_id=user_id,
+                    target_id="",
+                    adhoc_session_id=adhoc_session_id,
+                )
+            )
+        else:
+            target.adhoc_session_id = adhoc_session_id
+            target.updated_at = datetime.now(timezone.utc)
         await self.session.commit()

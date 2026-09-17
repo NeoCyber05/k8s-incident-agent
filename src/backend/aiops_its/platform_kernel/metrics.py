@@ -9,6 +9,7 @@ from prometheus_client import (
     CONTENT_TYPE_LATEST,
     CollectorRegistry,
     Counter,
+    Gauge,
     Histogram,
     REGISTRY,
     generate_latest,
@@ -102,6 +103,52 @@ aiops_notification_delivery_seconds = Histogram(
     registry=AIOPS_REGISTRY,
 )
 
+# ----------------------------------------------------------------------
+# AIOpsLab Operational Prometheus Metrics (Bounded Cardinality)
+# ----------------------------------------------------------------------
+ALL_TARGET_STATES = ("UNKNOWN", "PROVISIONING", "READY", "DEGRADED", "RECONCILING", "FAILED")
+
+aiopslab_fleet_target_state = Gauge(
+    "aiopslab_fleet_target_state",
+    "Current state of target application (1 for active state, 0 for other states)",
+    ["target", "state"],
+    registry=AIOPS_REGISTRY,
+)
+
+aiopslab_reconcile_total = Counter(
+    "aiopslab_reconcile_total",
+    "Total count of target reconciliation executions",
+    ["target", "outcome"],
+    registry=AIOPS_REGISTRY,
+)
+
+aiopslab_session_active = Gauge(
+    "aiopslab_session_active",
+    "Count of active scenario sessions per target (forbidden to label by run_id)",
+    ["target"],
+    registry=AIOPS_REGISTRY,
+)
+
+aiopslab_recovery_total = Counter(
+    "aiopslab_recovery_total",
+    "Total count of scenario recoveries executed",
+    ["target", "outcome"],
+    registry=AIOPS_REGISTRY,
+)
+
+aiopslab_telemetry_age_seconds = Gauge(
+    "aiopslab_telemetry_age_seconds",
+    "Age of freshest canonical telemetry sample in seconds",
+    ["target", "source"],
+    registry=AIOPS_REGISTRY,
+)
+
+
+def record_target_state(target: str, current_state: str) -> None:
+    """Helper to set current target state gauge values atomically."""
+    for s in ALL_TARGET_STATES:
+        val = 1.0 if s == current_state else 0.0
+        aiopslab_fleet_target_state.labels(target=target, state=s).set(val)
 
 
 def get_metrics_response(registry: CollectorRegistry = AIOPS_REGISTRY) -> Response:

@@ -1,13 +1,40 @@
-import React, { useCallback, useRef, useState } from 'react';
-import { CircleCheck, LockKeyhole, Radar, RotateCw } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useNavigate, useParams } from 'react-router-dom';
+import { CircleCheck, LockKeyhole, Menu, Radar, RotateCw } from 'lucide-react';
 import { AssistantTimeline } from './AssistantTimeline';
 import { AgentActivity } from './AgentActivity';
 import { ChatComposer } from './ChatComposer';
-import { streamAssistant } from './api';
+import { SessionRail } from './SessionRail';
+import { ScopePicker } from './ScopePicker';
+import {
+  activateSession,
+  archiveSession,
+  createSession,
+  fetchSession,
+  fetchSessionEvents,
+  fetchSessions,
+  SessionApiError,
+  streamSession,
+  updateSessionScope,
+} from './sessionApi';
 import { reduceAssistantEvent } from './reduceAssistantEvent';
-import type { ActionTimelineItem, AssistantStreamEvent, TimelineItem } from './types';
+import type {
+  ActionTimelineItem,
+  AssistantEventType,
+  AssistantStreamEvent,
+  TimelineItem,
+} from './types';
+import type { SessionScope } from './sessionTypes';
 import { toolLabel } from './toolPresentation';
 import './assistant.css';
+
+export const sessionKeys = {
+  all: ['chat-sessions'] as const,
+  list: (filters: Record<string, string>) => ['chat-sessions', 'list', filters] as const,
+  detail: (id: string) => ['chat-sessions', 'detail', id] as const,
+  events: (id: string) => ['chat-sessions', 'events', id] as const,
+};
 
 const SUGGESTIONS = [
   'Tìm các dịch vụ có mức sử dụng CPU lệch baseline nhiều nhất trong 2 giờ qua.',
@@ -21,13 +48,69 @@ function eventText(event: AssistantStreamEvent): string {
 }
 
 export const AssistantPage: React.FC = () => {
+  const { sessionId } = useParams<{ sessionId?: string }>();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+
+  const [isRailCollapsed, setIsRailCollapsed] = useState(false);
+  const [draftScope, setDraftScope] = useState<SessionScope>({ type: 'SYSTEM' });
   const [input, setInput] = useState('');
   const [timeline, setTimeline] = useState<TimelineItem[]>([]);
   const [running, setRunning] = useState(false);
   const [activityPhase, setActivityPhase] = useState('Đang phân tích yêu cầu');
   const [error, setError] = useState<string | null>(null);
+  const [busyError, setBusyError] = useState<{ activeRunId?: string } | null>(null);
+  const [isCreatingSession, setIsCreatingSession] = useState(false);
   const controllerRef = useRef<AbortController | null>(null);
   const orderRef = useRef(0);
+
+  const { data: sessionListData } = useQuery({
+    queryKey: sessionKeys.list({}),
+    queryFn: () => fetchSessions(),
+  });
+  const sessions = sessionListData?.items ?? [];
+
+  const { data: activeSessionData } = useQuery({
+    queryKey: sessionKeys.detail(sessionId!),
+    queryFn: () => fetchSession(sessionId!),
+    enabled: Boolean(sessionId),
+  });
+  const activeSession = activeSessionData ?? sessions.find((s) => s.id === sessionId);
+
+  const { data: serverEvents } = useQuery({
+    queryKey: sessionKeys.events(sessionId!),
+    queryFn: () => fetchSessionEvents(sessionId!),
+    enabled: Boolean(sessionId),
+  });
+
+  // Derive initial timeline from persisted events
+  useEffect(() => {
+    if (!sessionId) {
+      setTimeline((prev) => (prev.length > 0 ? [] : prev));
+      setBusyError(null);
+      setError(null);
+      return;
+    }
+    if (serverEvents && serverEvents.length > 0) {
+      let derived: TimelineItem[] = [];
+      for (const ev of serverEvents) {
+        derived = reduceAssistantEvent(derived, {
+          session_id: ev.session_id,
+          run_id: ev.run_id || '',
+          sequence: ev.sequence,
+          timestamp: ev.created_at,
+          type: ev.type as AssistantEventType,
+          payload: ev.payload,
+          actor_source: ev.actor_source,
+          actor_id: ev.actor_id,
+        });
+      }
+      setTimeline(derived);
+      orderRef.current = Math.max(0, ...serverEvents.map((e) => e.sequence)) + 1;
+    } else {
+      setTimeline((prev) => (prev.length > 0 ? [] : prev));
+    }
+  }, [serverEvents, sessionId]);
 
   const nextSequence = () => {
     const sequence = orderRef.current;
@@ -38,26 +121,79 @@ export const AssistantPage: React.FC = () => {
   const append = (item: TimelineItem) => setTimeline((items) => [...items, item]);
 
   const handleActionUpdated = useCallback((updated: ActionTimelineItem) => {
-    setTimeline((items) => items.map((item) => (
-      item.kind === 'action' && item.id === updated.id
-        ? { ...item, ...updated, sequence: item.sequence }
-        : item
-    )));
+    setTimeline((items) =>
+      items.map((item) =>
+        item.kind === 'action' && item.id === updated.id
+          ? { ...item, ...updated, sequence: item.sequence }
+          : item,
+      ),
+    );
   }, []);
+
+  const handleNewSession = async () => {
+    try {
+      setIsCreatingSession(true);
+      const newSession = await createSession({ type: 'SYSTEM' });
+      queryClient.invalidateQueries({ queryKey: sessionKeys.all });
+      navigate(`/assistant/${newSession.id}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không thể tạo phiên mới');
+    } finally {
+      setIsCreatingSession(false);
+    }
+  };
+
+  const handleArchiveSession = async (sId: string) => {
+    try {
+      await archiveSession(sId);
+      queryClient.invalidateQueries({ queryKey: sessionKeys.all });
+      if (sessionId === sId) {
+        navigate('/assistant');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không thể lưu trữ phiên');
+    }
+  };
+
+  const handleActivateSession = async () => {
+    if (!activeSession) return;
+    try {
+      await activateSession(activeSession.id);
+      queryClient.invalidateQueries({ queryKey: sessionKeys.all });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không thể kích hoạt lại phiên');
+    }
+  };
+
+  const handleScopeChange = async (newScope: SessionScope) => {
+    if (activeSession) {
+      if (activeSession.kind === 'ADHOC' && activeSession.status === 'ACTIVE') {
+        try {
+          const updated = await updateSessionScope(activeSession.id, newScope);
+          queryClient.setQueryData(sessionKeys.detail(activeSession.id), updated);
+          queryClient.invalidateQueries({ queryKey: sessionKeys.list({}) });
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'Không thể cập nhật phạm vi');
+        }
+      }
+    } else {
+      setDraftScope(newScope);
+    }
+  };
 
   const applyEvent = (event: AssistantStreamEvent) => {
     if (
-      event.type === 'agent_message'
-      || event.type === 'tool_started'
-      || event.type === 'tool_completed'
-      || event.type === 'action_proposed'
-      || event.type === 'approval_resolved'
-      || event.type === 'action_started'
-      || event.type === 'action_completed'
-      || event.type === 'verification_completed'
-      || event.type === 'answer_started'
-      || event.type === 'answer_delta'
-      || event.type === 'error'
+      event.type === 'agent_message' ||
+      event.type === 'tool_started' ||
+      event.type === 'tool_completed' ||
+      event.type === 'action_proposed' ||
+      event.type === 'approval_resolved' ||
+      event.type === 'action_started' ||
+      event.type === 'action_completed' ||
+      event.type === 'verification_completed' ||
+      event.type === 'answer_started' ||
+      event.type === 'answer_delta' ||
+      event.type === 'error'
     ) {
       setTimeline((items) => reduceAssistantEvent(items, event));
     }
@@ -104,27 +240,83 @@ export const AssistantPage: React.FC = () => {
 
   const send = async () => {
     const message = input.trim();
-    if (!message || running) return;
-    const history = timeline
-      .filter((item): item is Extract<TimelineItem, { kind: 'user' | 'agent' | 'answer' }> => item.kind === 'user' || item.kind === 'agent' || item.kind === 'answer')
-      .map((item) => ({ role: item.kind === 'user' ? 'user' as const : 'assistant' as const, content: item.content }));
-    append({ kind: 'user', sequence: nextSequence(), content: message });
+    if (!message || running || activeSession?.status === 'CLOSED') return;
+
+    let targetSessionId = sessionId;
+    if (!targetSessionId) {
+      try {
+        const newSession = await createSession(draftScope);
+        targetSessionId = newSession.id;
+        queryClient.invalidateQueries({ queryKey: sessionKeys.all });
+        navigate(`/assistant/${newSession.id}`, { replace: true });
+      } catch (createErr) {
+        setError(createErr instanceof Error ? createErr.message : 'Không thể khởi tạo phiên làm việc.');
+        return;
+      }
+    }
+
+    append({
+      kind: 'user',
+      sequence: nextSequence(),
+      content: message,
+      actor: { source: 'WEB', actor_id: 'web-operator' },
+    });
     setInput('');
     setError(null);
+    setBusyError(null);
     setRunning(true);
     setActivityPhase('Đang phân tích yêu cầu');
+
     const controller = new AbortController();
     controllerRef.current = controller;
+
     try {
-      await streamAssistant(message, history, {
-        onEvent: applyEvent,
-        onError: (streamError) => setError(streamError.message),
-      }, controller.signal);
+      await streamSession(
+        targetSessionId,
+        message,
+        {
+          onEvent: (event) => {
+            applyEvent(event);
+            if (event.type === 'session_updated') {
+              const nextTitle = typeof event.payload.title === 'string' ? event.payload.title : undefined;
+              if (nextTitle && targetSessionId) {
+                queryClient.setQueryData(sessionKeys.detail(targetSessionId), (old: any) =>
+                  old ? { ...old, title: nextTitle } : old,
+                );
+                queryClient.setQueryData(sessionKeys.list({}), (old: any) => {
+                  if (!old?.items) return old;
+                  return {
+                    ...old,
+                    items: old.items.map((s: any) =>
+                      s.id === targetSessionId ? { ...s, title: nextTitle } : s,
+                    ),
+                  };
+                });
+              }
+            }
+          },
+          onError: (streamError) => setError(streamError.message),
+        },
+        controller.signal,
+      );
+      queryClient.invalidateQueries({ queryKey: sessionKeys.detail(targetSessionId) });
+      queryClient.invalidateQueries({ queryKey: sessionKeys.list({}) });
+      queryClient.invalidateQueries({ queryKey: sessionKeys.events(targetSessionId) });
     } catch (streamError) {
       if (!controller.signal.aborted) {
-        const messageText = streamError instanceof Error ? streamError.message : 'Không thể kết nối tới dịch vụ phân tích.';
-        setError(messageText);
-        append({ kind: 'error', sequence: nextSequence(), content: messageText });
+        const isBusy =
+          (streamError instanceof SessionApiError ||
+            (streamError as any)?.name === 'SessionApiError' ||
+            (streamError as any)?.code === 'SESSION_BUSY') &&
+          (streamError as any)?.code === 'SESSION_BUSY';
+        if (isBusy) {
+          setBusyError({ activeRunId: (streamError as any)?.active_run_id });
+        } else {
+          const messageText =
+            streamError instanceof Error ? streamError.message : 'Không thể kết nối tới dịch vụ phân tích.';
+          setError(messageText);
+          append({ kind: 'error', sequence: nextSequence(), content: messageText });
+        }
       }
     } finally {
       if (controllerRef.current === controller) controllerRef.current = null;
@@ -133,52 +325,136 @@ export const AssistantPage: React.FC = () => {
   };
 
   return (
-    <div className="assistant-page">
-      <header className="assistant-header">
-        <div className="assistant-title-lockup">
-          <span className="assistant-header-icon"><Radar size={17} /></span>
-          <div>
-            <p className="assistant-eyebrow">Metrics · Logs · Runbooks</p>
-            <h1>Phân tích vận hành</h1>
-            <p className="assistant-header-description">Điều tra tín hiệu hệ thống dựa trên dữ liệu quan sát được.</p>
-          </div>
-        </div>
-        <div className="assistant-header-meta">
-          <span className="assistant-capability"><LockKeyhole size={12} /> Có kiểm soát phê duyệt</span>
-          <span className="assistant-capability"><CircleCheck size={12} /> Sẵn sàng</span>
-        </div>
-      </header>
+    <div className="assistant-shell">
+      <SessionRail
+        sessions={sessions}
+        activeSessionId={sessionId}
+        onSelectSession={(s) => navigate(`/assistant/${s.id}`)}
+        onNewSession={handleNewSession}
+        onArchiveSession={handleArchiveSession}
+        isCreating={isCreatingSession}
+        collapsed={isRailCollapsed}
+      />
 
-      <main className="assistant-chat-scroll">
-        {timeline.length === 0 ? (
-          <section className="assistant-empty-state" aria-label="Bắt đầu phiên điều tra">
-            <span className="assistant-empty-mark"><Radar size={22} /></span>
-            <p className="assistant-eyebrow">Điều tra dựa trên dữ liệu</p>
-            <h2>Bắt đầu một phiên điều tra.</h2>
-            <p>Mô tả tín hiệu cần kiểm tra. Trợ lý sẽ nêu hướng phân tích, truy vấn nguồn dữ liệu phù hợp và trình bày kết luận theo đúng thứ tự thực thi.</p>
-            <div className="assistant-suggestions">
-              {SUGGESTIONS.map((suggestion) => (
-                <button type="button" key={suggestion} onClick={() => setInput(suggestion)}>{suggestion}<RotateCw size={13} /></button>
-              ))}
+      <div className="assistant-page">
+        <button
+          type="button"
+          className="assistant-rail-toggle"
+          aria-expanded={!isRailCollapsed}
+          aria-label="Danh sách phiên làm việc"
+          onClick={() => setIsRailCollapsed((prev) => !prev)}
+        >
+          <Menu size={14} style={{ marginRight: 6 }} />
+          {isRailCollapsed ? 'Hiện danh sách phiên' : 'Ẩn danh sách phiên'}
+        </button>
+
+        <header className="assistant-header">
+          <div className="assistant-title-lockup">
+            <span className="assistant-header-icon">
+              <Radar size={17} />
+            </span>
+            <div>
+              <p className="assistant-eyebrow">
+                {activeSession?.kind === 'INCIDENT' ? 'Sự cố vận hành' : 'Điều tra riêng'}
+              </p>
+              <h1>{activeSession?.title || 'Phân tích vận hành'}</h1>
+              <p className="assistant-header-description">
+                {activeSession?.kind === 'INCIDENT'
+                  ? 'Kênh trao đổi và đối soát xử lý sự cố.'
+                  : 'Điều tra tín hiệu hệ thống dựa trên dữ liệu quan sát được.'}
+              </p>
             </div>
-          </section>
-        ) : (
-          <div className="assistant-conversation">
-            <AssistantTimeline items={timeline} onActionUpdated={handleActionUpdated} />
-            {running ? <AgentActivity phase={activityPhase} /> : null}
+          </div>
+          <div className="assistant-header-meta">
+            <ScopePicker
+              value={activeSession?.scope ?? draftScope}
+              onChange={handleScopeChange}
+              disabled={running || Boolean(activeSession && activeSession.kind === 'INCIDENT')}
+            />
+            <span className="assistant-capability">
+              <LockKeyhole size={12} /> Có kiểm soát phê duyệt
+            </span>
+            <span className="assistant-capability">
+              <CircleCheck size={12} /> Sẵn sàng
+            </span>
+          </div>
+        </header>
+
+        {activeSession?.status === 'ARCHIVED' && (
+          <div className="assistant-banner-archived" role="status">
+            <span>Phiên này đã được lưu trữ do không hoạt động.</span>
+            <button
+              type="button"
+              className="assistant-banner-action-btn"
+              onClick={handleActivateSession}
+            >
+              Tiếp tục cuộc hội thoại
+            </button>
           </div>
         )}
-      </main>
 
-      {error ? <div className="assistant-error-banner" role="alert">{error}</div> : null}
-      <ChatComposer
-        value={input}
-        disabled={false}
-        running={running}
-        onChange={setInput}
-        onSubmit={() => void send()}
-        onCancel={() => controllerRef.current?.abort()}
-      />
+        {activeSession?.status === 'CLOSED' && (
+          <div className="assistant-banner-closed" role="status">
+            <span>Phiên sự cố này đã kết thúc và được lưu trữ phục vụ đối soát.</span>
+          </div>
+        )}
+
+        {busyError && (
+          <div className="assistant-banner-busy" role="alert">
+            <span>
+              Phiên làm việc đang bận xử lý yêu cầu khác (Run ID: {busyError.activeRunId || 'đang chạy'}). Vui lòng chờ...
+            </span>
+          </div>
+        )}
+
+        <main className="assistant-chat-scroll">
+          {timeline.length === 0 ? (
+            <section className="assistant-empty-state" aria-label="Bắt đầu phiên điều tra">
+              <span className="assistant-empty-mark">
+                <Radar size={22} />
+              </span>
+              <p className="assistant-eyebrow">Điều tra dựa trên dữ liệu</p>
+              <h2>Bắt đầu một phiên điều tra.</h2>
+              <p>
+                Mô tả tín hiệu cần kiểm tra. Trợ lý sẽ nêu hướng phân tích, truy vấn nguồn dữ liệu phù
+                hợp và trình bày kết luận theo đúng thứ tự thực thi.
+              </p>
+              <div className="assistant-suggestions">
+                {SUGGESTIONS.map((suggestion) => (
+                  <button
+                    type="button"
+                    key={suggestion}
+                    onClick={() => setInput(suggestion)}
+                  >
+                    {suggestion}
+                    <RotateCw size={13} />
+                  </button>
+                ))}
+              </div>
+            </section>
+          ) : (
+            <div className="assistant-conversation">
+              <AssistantTimeline items={timeline} onActionUpdated={handleActionUpdated} />
+              {running ? <AgentActivity phase={activityPhase} /> : null}
+            </div>
+          )}
+        </main>
+
+        {error ? (
+          <div className="assistant-error-banner" role="alert">
+            {error}
+          </div>
+        ) : null}
+
+        <ChatComposer
+          value={input}
+          disabled={activeSession?.status === 'CLOSED'}
+          running={running}
+          onChange={setInput}
+          onSubmit={() => void send()}
+          onCancel={() => controllerRef.current?.abort()}
+        />
+      </div>
     </div>
   );
 };

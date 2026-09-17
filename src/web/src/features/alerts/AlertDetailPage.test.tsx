@@ -19,6 +19,11 @@ vi.mock('../dashboard/api', () => ({
   fetchTelemetryQueryRange: vi.fn().mockResolvedValue({ result: [] }),
 }));
 
+vi.mock('../assistant/sessionApi', () => ({
+  fetchSessionEvents: vi.fn().mockResolvedValue([]),
+  streamSession: vi.fn().mockResolvedValue(undefined),
+}));
+
 const FOLLOWS = Node.DOCUMENT_POSITION_FOLLOWING;
 
 const baseAlert: AlertDetail = {
@@ -44,6 +49,12 @@ const baseAlert: AlertDetail = {
     runbook_hint: 'inspect_benchmark_high_cpu',
   },
   notifications: [],
+  incident: {
+    id: 'inc-1',
+    status: 'OPEN',
+    session_id: 'session-1',
+    recovery_close_after: null,
+  },
 };
 
 const traceEvents: TraceEvent[] = [

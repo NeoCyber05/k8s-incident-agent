@@ -8,7 +8,7 @@ help:
 	@echo "  make down           - Stop local developer stack"
 	@echo "  make verify         - Run health verification on running stack"
 	@echo "  make demo           - Trigger high_error mode demo on sample service"
-	@echo "  make benchmark-aiopslab - Bootstrap kind and score VietOps on Hotel Reservation"
+	@echo "  make benchmark-aiopslab - Bootstrap kind and score AIOps-ITS on Hotel Reservation"
 
 install:
 	uv sync
@@ -30,7 +30,7 @@ test-web:
 test: test-unit test-integration test-e2e test-web
 
 up:
-	docker compose -f infra/local/compose.yaml up -d --build --remove-orphans
+	powershell -ExecutionPolicy Bypass -File scripts/start-aiops-its.ps1
 
 down:
 	docker compose -f infra/local/compose.yaml down --remove-orphans
@@ -39,7 +39,8 @@ logs:
 	docker compose -f infra/local/compose.yaml logs -f
 
 verify:
-	powershell -ExecutionPolicy Bypass -File scripts/verify-stack.ps1
+	powershell -ExecutionPolicy Bypass -File scripts/verify-aiopslab-fleet.ps1
+
 
 demo:
 	powershell -ExecutionPolicy Bypass -File scripts/demo-trigger-alert.ps1 -Mode high_error

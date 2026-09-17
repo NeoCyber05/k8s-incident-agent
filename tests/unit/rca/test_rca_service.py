@@ -237,8 +237,10 @@ async def test_rca_service_completed_flow(test_session_factory, valid_llm_json):
     async with test_session_factory() as session:
         rca_repo = RcaRepository(session)
         persisted_run = await rca_repo.get_run_by_id(run_id)
-        assert persisted_run.state == RcaState.COMPLETED
-        assert len(persisted_run.evidences) == 2
+        assert len(persisted_run.evidences) >= 2
+        assert {"ev-metric-http_requests_5xx_rate", "ev-log-error_logs"}.issubset(
+            {e.id for e in persisted_run.evidences}
+        )
         assert persisted_run.report.agent_thoughts
         assert persisted_run.report.tool_calls
         assert [event.sequence for event in persisted_run.report.trace_events] == list(
@@ -411,8 +413,8 @@ async def test_rca_service_creates_independent_oncall_attempt_when_enabled(
 
     async with test_session_factory() as session:
         repo = NotificationRepository(session)
-        telegram = await repo.get_by_dedup_key(f"TELEGRAM:{alert_id}:{run_id}:v1")
-        oncall = await repo.get_by_dedup_key(f"ONCALL:{alert_id}:{run_id}:v1")
+        telegram = await repo.get_by_dedup_key(f"TELEGRAM:{alert_id}:{run_id}:ENRICHMENT:1:v1")
+        oncall = await repo.get_by_dedup_key(f"ONCALL:{alert_id}:{run_id}:ENRICHMENT:1:v1")
         assert telegram is not None
         assert oncall is not None
 

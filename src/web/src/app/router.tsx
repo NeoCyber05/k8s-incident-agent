@@ -8,6 +8,7 @@ import { LabPage } from '../features/lab/LabPage';
 import { DashboardPage } from '../features/dashboard/DashboardPage';
 import { MarketplacePage } from '../features/integrations/MarketplacePage';
 import { AssistantPage } from '../features/assistant/AssistantPage';
+import { TargetListPage } from '../features/targets/TargetListPage';
 
 export const AppRouter: React.FC = () => {
   return (
@@ -17,9 +18,11 @@ export const AppRouter: React.FC = () => {
         <Route element={<AppLayout />}>
           <Route path="/" element={<AlertListPage />} />
           <Route path="/dashboard" element={<DashboardPage />} />
+          <Route path="/targets" element={<TargetListPage />} />
           <Route path="/lab" element={<LabPage />} />
           <Route path="/integrations" element={<MarketplacePage />} />
           <Route path="/assistant" element={<AssistantPage />} />
+          <Route path="/assistant/:sessionId" element={<AssistantPage />} />
           <Route path="/alerts/:id" element={<AlertDetailPage />} />
         </Route>
       </Routes>

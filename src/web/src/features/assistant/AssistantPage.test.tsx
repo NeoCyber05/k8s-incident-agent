@@ -1,13 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AssistantTimeline } from './AssistantTimeline';
 import { AssistantPage } from './AssistantPage';
 import { ToolCallCard } from './ToolCallCard';
-import { streamAssistant } from './api';
+import * as sessionApi from './sessionApi';
+import { SessionApiError } from './sessionApi';
 import { reduceAssistantEvent as reduceEvent } from './reduceAssistantEvent';
 import type { AssistantStreamEvent } from './types';
+import type { ChatSessionSummary, SessionEventItem } from './sessionTypes';
 
-function actionEvent(type: AssistantStreamEvent['type'], payload: Record<string, unknown>): AssistantStreamEvent {
+function actionEvent(
+  type: AssistantStreamEvent['type'],
+  payload: Record<string, unknown>,
+): AssistantStreamEvent {
   return {
     run_id: 'r-1',
     sequence: 1,
@@ -17,34 +24,105 @@ function actionEvent(type: AssistantStreamEvent['type'], payload: Record<string,
   };
 }
 
-vi.mock('./api', () => ({
-  streamAssistant: vi.fn().mockResolvedValue(undefined),
+vi.mock('./sessionApi', () => {
+  class MockSessionApiError extends Error {
+    code: string;
+    active_run_id?: string;
+    audit_url?: string;
+    constructor(message: string, code: string, active_run_id?: string, audit_url?: string) {
+      super(message);
+      this.name = 'SessionApiError';
+      this.code = code;
+      this.active_run_id = active_run_id;
+      this.audit_url = audit_url;
+    }
+  }
+
+  return {
+    SessionApiError: MockSessionApiError,
+    createSession: vi.fn(),
+    fetchSessions: vi.fn(),
+    fetchSession: vi.fn(),
+    fetchSessionEvents: vi.fn(),
+    updateSessionScope: vi.fn(),
+    archiveSession: vi.fn(),
+    activateSession: vi.fn(),
+    streamSession: vi.fn(),
+  };
+});
+
+vi.mock('../targets/api', () => ({
+  fetchTargets: vi.fn().mockResolvedValue([
+    {
+      target_id: 'hotel-reservation',
+      application_id: 'hotel-reservation',
+      namespace: 'hotel-res',
+      observed_state: 'ready',
+      observed_at: '2026-09-14T10:00:00Z',
+    },
+    {
+      target_id: 'social-network',
+      application_id: 'social-network',
+      namespace: 'social-net',
+      observed_state: 'ready',
+      observed_at: '2026-09-14T10:00:00Z',
+    },
+  ]),
 }));
+
+vi.mock('../lab/api', () => ({
+  fetchLabSuites: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+  fetchLabScenarios: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+}));
+
+function renderAssistant(initialRoute = '/assistant') {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={[initialRoute]}>
+        <Routes>
+          <Route path="/assistant" element={<AssistantPage />} />
+          <Route path="/assistant/:sessionId" element={<AssistantPage />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
 
 describe('AssistantPage', () => {
   beforeEach(() => {
-    vi.mocked(streamAssistant).mockResolvedValue(undefined);
+    vi.clearAllMocks();
+    localStorage.clear();
+    vi.mocked(sessionApi.fetchSessions).mockResolvedValue({ items: [] });
+    vi.mocked(sessionApi.fetchSessionEvents).mockResolvedValue([]);
+    vi.mocked(sessionApi.streamSession).mockResolvedValue(undefined);
   });
 
   it('renders a practical empty state and suggestion buttons', () => {
-    render(<AssistantPage />);
+    renderAssistant();
     expect(screen.getByRole('heading', { name: /bắt đầu một phiên điều tra/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /dịch vụ có mức sử dụng cpu/i })).toBeInTheDocument();
   });
 
   it('uses operator-facing language instead of implementation terminology', () => {
-    render(<AssistantPage />);
+    renderAssistant();
     expect(screen.getByRole('heading', { name: /phân tích vận hành/i })).toBeInTheDocument();
     expect(screen.queryByText(/agent runtime/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/tin nhắn cho agent/i)).not.toBeInTheDocument();
   });
 
   it('puts agent narration before the tool card and answer in one timeline', () => {
-    render(<AssistantTimeline items={[
-      { kind: 'agent', sequence: 1, content: 'Mình sẽ kiểm tra metric.' },
-      { kind: 'tool', sequence: 2, id: 'call-1', name: 'query_prometheus', status: 'success' },
-      { kind: 'answer', sequence: 3, content: 'Baseline đã lệch.' },
-    ]} />);
+    render(
+      <AssistantTimeline
+        items={[
+          { kind: 'agent', sequence: 1, content: 'Mình sẽ kiểm tra metric.' },
+          { kind: 'tool', sequence: 2, id: 'call-1', name: 'query_prometheus', status: 'success' },
+          { kind: 'answer', sequence: 3, content: 'Baseline đã lệch.' },
+        ]}
+      />,
+    );
     const items = screen.getAllByTestId('assistant-timeline-item');
     expect(items).toHaveLength(3);
     expect(items[0]).toHaveTextContent('Mình sẽ kiểm tra metric.');
@@ -53,19 +131,27 @@ describe('AssistantPage', () => {
   });
 
   it('shows a bot avatar for every assistant message', () => {
-    render(<AssistantTimeline items={[
-      { kind: 'agent', sequence: 1, content: 'Đang kiểm tra.' },
-      { kind: 'answer', sequence: 2, content: 'Đã kiểm tra xong.' },
-    ]} />);
+    render(
+      <AssistantTimeline
+        items={[
+          { kind: 'agent', sequence: 1, content: 'Đang kiểm tra.' },
+          { kind: 'answer', sequence: 2, content: 'Đã kiểm tra xong.' },
+        ]}
+      />,
+    );
 
     expect(screen.getAllByLabelText('Trợ lý AI')).toHaveLength(2);
   });
 
   it('labels analysis narration but leaves the final answer unlabeled', () => {
-    render(<AssistantTimeline items={[
-      { kind: 'agent', sequence: 1, content: 'Đang kiểm tra.' },
-      { kind: 'answer', sequence: 2, content: 'Đã kiểm tra xong.' },
-    ]} />);
+    render(
+      <AssistantTimeline
+        items={[
+          { kind: 'agent', sequence: 1, content: 'Đang kiểm tra.' },
+          { kind: 'answer', sequence: 2, content: 'Đã kiểm tra xong.' },
+        ]}
+      />,
+    );
     const items = screen.getAllByTestId('assistant-timeline-item');
 
     expect(items[0]).toHaveTextContent('Phân tích');
@@ -73,17 +159,34 @@ describe('AssistantPage', () => {
   });
 
   it('puts a suggestion into the composer without sending it', () => {
-    render(<AssistantPage />);
+    renderAssistant();
     fireEvent.click(screen.getByRole('button', { name: /dịch vụ có mức sử dụng cpu/i }));
     expect((screen.getByRole('textbox', { name: /yêu cầu điều tra/i }) as HTMLTextAreaElement).value).toContain('CPU');
   });
 
   it('shows analysis activity while the streamed turn is pending', async () => {
+    const mockSession: ChatSessionSummary = {
+      id: 's-123',
+      kind: 'ADHOC',
+      status: 'ACTIVE',
+      title: 'Cuộc hội thoại mới',
+      scope: { type: 'SYSTEM' },
+      has_operator_activity: false,
+      last_activity_at: '2026-09-15T10:00:00Z',
+    };
+    vi.mocked(sessionApi.fetchSessions).mockResolvedValue({ items: [mockSession] });
+    vi.mocked(sessionApi.fetchSession).mockResolvedValue(mockSession);
+
     let finishStream: (() => void) | undefined;
-    vi.mocked(streamAssistant).mockImplementation(() => new Promise<void>((resolve) => {
-      finishStream = resolve;
-    }));
-    render(<AssistantPage />);
+    vi.mocked(sessionApi.streamSession).mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          finishStream = resolve;
+        }),
+    );
+    renderAssistant('/assistant/s-123');
+
+    await screen.findByRole('heading', { name: 'Cuộc hội thoại mới' });
 
     fireEvent.change(screen.getByRole('textbox', { name: /yêu cầu điều tra/i }), {
       target: { value: 'Hệ thống đang như thế nào?' },
@@ -96,14 +199,18 @@ describe('AssistantPage', () => {
   });
 
   it('presents the executed tool and distinguishes its query template', () => {
-    render(<ToolCallCard item={{
-      kind: 'tool',
-      sequence: 1,
-      id: 'call-1',
-      name: 'query_prometheus_metric',
-      status: 'running',
-      arguments: { template_id: 'container_cpu_usage' },
-    }} />);
+    render(
+      <ToolCallCard
+        item={{
+          kind: 'tool',
+          sequence: 1,
+          id: 'call-1',
+          name: 'query_prometheus_metric',
+          status: 'running',
+          arguments: { template_id: 'container_cpu_usage' },
+        }}
+      />,
+    );
 
     expect(screen.getByText('Công cụ sử dụng')).toBeInTheDocument();
     expect(screen.queryByText('Nguồn dữ liệu')).not.toBeInTheDocument();
@@ -113,20 +220,24 @@ describe('AssistantPage', () => {
   });
 
   it('presents simulation inspection as an operator-facing data source', () => {
-    render(<ToolCallCard item={{
-      kind: 'tool',
-      sequence: 1,
-      id: 'call-lab',
-      name: 'inspect_lab_runs',
-      status: 'success',
-    }} />);
+    render(
+      <ToolCallCard
+        item={{
+          kind: 'tool',
+          sequence: 1,
+          id: 'call-lab',
+          name: 'inspect_lab_runs',
+          status: 'success',
+        }}
+      />,
+    );
 
     expect(screen.getByText('Phiên vận hành')).toBeInTheDocument();
     expect(screen.getByText('Hoàn tất')).toBeInTheDocument();
   });
 
   it('does not show environment classification copy', () => {
-    render(<AssistantPage />);
+    renderAssistant();
     expect(screen.getByText(/có kiểm soát phê duyệt/i)).toBeInTheDocument();
     expect(screen.queryByText(/production|lab|local|sandbox|mô phỏng|fixture/i)).not.toBeInTheDocument();
   });
@@ -137,5 +248,145 @@ describe('AssistantPage', () => {
     const done = reduceEvent(approved, actionEvent('verification_completed', { action_id: 'a-1', state: 'succeeded' }));
     expect(done).toHaveLength(1);
     expect(done[0]).toMatchObject({ kind: 'action', id: 'a-1', state: 'succeeded' });
+  });
+
+  it('replaces Cuộc hội thoại mới when session_updated event arrives', async () => {
+    const mockSession: ChatSessionSummary = {
+      id: 'session-up',
+      kind: 'ADHOC',
+      status: 'ACTIVE',
+      title: 'Cuộc hội thoại mới',
+      scope: { type: 'SYSTEM' },
+      has_operator_activity: false,
+      last_activity_at: '2026-09-15T10:00:00Z',
+    };
+    vi.mocked(sessionApi.fetchSessions).mockResolvedValue({ items: [mockSession] });
+    vi.mocked(sessionApi.fetchSession).mockResolvedValue(mockSession);
+
+    vi.mocked(sessionApi.streamSession).mockImplementation(
+      async (_id, _msg, callbacks) => {
+        callbacks.onEvent({
+          run_id: 'run-1',
+          sequence: 1,
+          timestamp: '2026-09-15T10:00:01Z',
+          type: 'session_updated',
+          payload: { title: 'Kiểm tra lỗi CPU của Checkout' },
+        });
+      },
+    );
+
+    renderAssistant('/assistant/session-up');
+    expect(await screen.findByRole('heading', { name: 'Cuộc hội thoại mới' })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole('textbox', { name: /yêu cầu điều tra/i }), {
+      target: { value: 'Phân tích CPU checkout' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /gửi yêu cầu/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Kiểm tra lỗi CPU của Checkout' })).toBeInTheDocument();
+    });
+  });
+
+  it('shows a non-destructive banner on SESSION_BUSY with active_run_id', async () => {
+    const mockSession: ChatSessionSummary = {
+      id: 'session-busy',
+      kind: 'ADHOC',
+      status: 'ACTIVE',
+      title: 'Phiên điều tra bận',
+      scope: { type: 'SYSTEM' },
+      has_operator_activity: true,
+      last_activity_at: '2026-09-15T10:00:00Z',
+    };
+    vi.mocked(sessionApi.fetchSessions).mockResolvedValue({ items: [mockSession] });
+    vi.mocked(sessionApi.fetchSession).mockResolvedValue(mockSession);
+
+    vi.mocked(sessionApi.streamSession).mockRejectedValue(
+      new SessionApiError('Session is busy', 'SESSION_BUSY', 'run-active-999'),
+    );
+
+    renderAssistant('/assistant/session-busy');
+    await screen.findByRole('heading', { name: 'Phiên điều tra bận' });
+
+    fireEvent.change(screen.getByRole('textbox', { name: /yêu cầu điều tra/i }), {
+      target: { value: 'Tin nhắn khi đang bận' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /gửi yêu cầu/i }));
+
+    const busyBanner = await screen.findByRole('alert');
+    expect(busyBanner).toHaveTextContent(/Phiên làm việc đang bận xử lý yêu cầu khác/);
+    expect(busyBanner).toHaveTextContent(/run-active-999/);
+    // User message remains visible in timeline
+    expect(screen.getByText('Tin nhắn khi đang bận')).toBeInTheDocument();
+  });
+
+  it('offers Tiếp tục cuộc hội thoại on an archived session and calls activateSession', async () => {
+    const mockSession: ChatSessionSummary = {
+      id: 'session-archived',
+      kind: 'ADHOC',
+      status: 'ARCHIVED',
+      title: 'Phiên cũ đã lưu trữ',
+      scope: { type: 'SYSTEM' },
+      has_operator_activity: true,
+      last_activity_at: '2026-09-14T10:00:00Z',
+    };
+    vi.mocked(sessionApi.fetchSessions).mockResolvedValue({ items: [mockSession] });
+    vi.mocked(sessionApi.fetchSession).mockResolvedValue(mockSession);
+    vi.mocked(sessionApi.activateSession).mockResolvedValue({
+      ...mockSession,
+      status: 'ACTIVE',
+    });
+
+    renderAssistant('/assistant/session-archived');
+    await screen.findByRole('heading', { name: 'Phiên cũ đã lưu trữ' });
+
+    const activateBtn = screen.getByRole('button', { name: 'Tiếp tục cuộc hội thoại' });
+    expect(activateBtn).toBeInTheDocument();
+
+    fireEvent.click(activateBtn);
+    await waitFor(() => {
+      expect(sessionApi.activateSession).toHaveBeenCalledWith('session-archived');
+    });
+  });
+
+  it('derives timeline from persisted events on session reload', async () => {
+    const mockSession: ChatSessionSummary = {
+      id: 'session-durable',
+      kind: 'ADHOC',
+      status: 'ACTIVE',
+      title: 'Phiên có lịch sử',
+      scope: { type: 'SYSTEM' },
+      has_operator_activity: true,
+      last_activity_at: '2026-09-15T10:00:00Z',
+    };
+    const mockEvents: SessionEventItem[] = [
+      {
+        id: 'ev-1',
+        session_id: 'session-durable',
+        sequence: 1,
+        type: 'user_message',
+        payload: { message: 'Kiểm tra lỗi pod payment' },
+        actor_source: 'WEB',
+        actor_id: 'web-operator',
+        created_at: '2026-09-15T10:00:00Z',
+      },
+      {
+        id: 'ev-2',
+        session_id: 'session-durable',
+        sequence: 2,
+        type: 'agent_message',
+        payload: { message: 'Đang kiểm tra pod payment...' },
+        actor_source: 'AGENT',
+        actor_id: 'agent',
+        created_at: '2026-09-15T10:00:01Z',
+      },
+    ];
+    vi.mocked(sessionApi.fetchSessions).mockResolvedValue({ items: [mockSession] });
+    vi.mocked(sessionApi.fetchSession).mockResolvedValue(mockSession);
+    vi.mocked(sessionApi.fetchSessionEvents).mockResolvedValue(mockEvents);
+
+    renderAssistant('/assistant/session-durable');
+    expect(await screen.findByText('Kiểm tra lỗi pod payment')).toBeInTheDocument();
+    expect(screen.getByText('Đang kiểm tra pod payment...')).toBeInTheDocument();
   });
 });

@@ -589,3 +589,230 @@ def test_durable_alert_work_queue_migration_upgrade_and_downgrade(monkeypatch):
             )
     finally:
         engine.dispose()
+
+
+def test_durable_scenario_sessions_migration_upgrade_and_downgrade(monkeypatch):
+    migration = import_module(
+        "aiops_its.migrations.versions.012_durable_scenario_sessions"
+    )
+    engine = create_engine("sqlite:///:memory:")
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                """
+                CREATE TABLE lab_run (
+                    id VARCHAR(64) PRIMARY KEY,
+                    suite_id VARCHAR(128) NOT NULL,
+                    scenario_id VARCHAR(128) NOT NULL,
+                    application_id VARCHAR(128) NOT NULL,
+                    problem_id VARCHAR(256) NOT NULL,
+                    namespace VARCHAR(128) NOT NULL,
+                    telemetry_source VARCHAR(128) NOT NULL,
+                    environment VARCHAR(64) NOT NULL,
+                    execution_mode VARCHAR(32) NOT NULL,
+                    baseline_timeout_seconds INTEGER NOT NULL DEFAULT 300,
+                    alert_timeout_seconds INTEGER NOT NULL DEFAULT 300,
+                    recovery_timeout_seconds INTEGER NOT NULL DEFAULT 300,
+                    state VARCHAR(32) NOT NULL,
+                    recovery_status VARCHAR(32) NOT NULL,
+                    fault_injected BOOLEAN NOT NULL DEFAULT 0,
+                    pending_terminal_state VARCHAR(32),
+                    runtime_run_id VARCHAR(64),
+                    alert_id VARCHAR(64),
+                    rca_run_id VARCHAR(64),
+                    failure_code VARCHAR(64),
+                    created_at DATETIME NOT NULL,
+                    updated_at DATETIME NOT NULL,
+                    claimed_at DATETIME,
+                    transitions JSON NOT NULL
+                )
+                """
+            )
+            connection.exec_driver_sql(
+                """
+                INSERT INTO lab_run (
+                    id, suite_id, scenario_id, application_id, problem_id, namespace,
+                    telemetry_source, environment, execution_mode, state, recovery_status,
+                    fault_injected, created_at, updated_at, transitions
+                ) VALUES (
+                    'run-1', 'aiopslab', 'hotel-misconfig', 'hotel-reservation',
+                    'misconfig-1', 'test-hotel-reservation', 'aiopslab-cluster',
+                    'benchmark', 'telemetry', 'QUEUED', 'NOT_REQUIRED',
+                    0, '2026-09-14 10:00:00', '2026-09-14 10:00:00', '[]'
+                )
+                """
+            )
+
+            operations = Operations(MigrationContext.configure(connection))
+            monkeypatch.setattr(migration, "op", operations)
+
+            migration.upgrade()
+
+            columns = _table_columns(connection, "lab_run")
+            assert "mutation_attempted" in columns
+            assert "target_generation" in columns
+            assert "runtime_session_id" in columns
+            assert "lease_name" in columns
+            assert "mutation_receipt_name" in columns
+            assert columns["mutation_attempted"]["nullable"] is False
+
+            row = connection.exec_driver_sql(
+                "SELECT mutation_attempted, target_generation FROM lab_run WHERE id = 'run-1'"
+            ).one()
+            assert bool(row[0]) is False
+            assert row[1] is None
+
+            migration.downgrade()
+            downgraded_cols = _table_columns(connection, "lab_run")
+            assert "mutation_attempted" not in downgraded_cols
+            assert "target_generation" not in downgraded_cols
+            assert "runtime_session_id" not in downgraded_cols
+            assert "lease_name" not in downgraded_cols
+            assert "mutation_receipt_name" not in downgraded_cols
+    finally:
+        engine.dispose()
+
+
+def test_014_chat_sessions_migration_upgrade_and_downgrade(monkeypatch):
+    migration = import_module(
+        "aiops_its.migrations.versions.014_chat_sessions"
+    )
+    engine = create_engine("sqlite:///:memory:")
+    try:
+        with engine.begin() as connection:
+            # Create prerequisite tables for FK and backfill
+            connection.exec_driver_sql(
+                """
+                CREATE TABLE alert_record (
+                    id VARCHAR(64) PRIMARY KEY,
+                    fingerprint VARCHAR(128) NOT NULL,
+                    alert_name VARCHAR(128) NOT NULL,
+                    service VARCHAR(128) NOT NULL,
+                    environment VARCHAR(64) NOT NULL,
+                    severity VARCHAR(32) NOT NULL,
+                    status VARCHAR(32) NOT NULL,
+                    starts_at DATETIME NOT NULL,
+                    ends_at DATETIME,
+                    labels JSON NOT NULL,
+                    annotations JSON NOT NULL,
+                    received_at DATETIME NOT NULL,
+                    version INTEGER NOT NULL DEFAULT 1,
+                    last_seen_at DATETIME NOT NULL,
+                    content_hash VARCHAR(64) NOT NULL
+                )
+                """
+            )
+            connection.exec_driver_sql(
+                """
+                CREATE TABLE telegram_chat_target (
+                    chat_id BIGINT NOT NULL,
+                    user_id BIGINT NOT NULL,
+                    target_id VARCHAR(128),
+                    updated_at DATETIME NOT NULL,
+                    PRIMARY KEY (chat_id, user_id)
+                )
+                """
+            )
+            connection.exec_driver_sql(
+                """
+                CREATE TABLE telegram_chat_update (
+                    update_id BIGINT PRIMARY KEY,
+                    message_id BIGINT NOT NULL,
+                    chat_id BIGINT NOT NULL,
+                    user_id BIGINT NOT NULL,
+                    username VARCHAR(128),
+                    text TEXT NOT NULL,
+                    state VARCHAR(24) NOT NULL,
+                    attempts INTEGER NOT NULL,
+                    available_at DATETIME NOT NULL,
+                    claimed_at DATETIME,
+                    completed_at DATETIME,
+                    run_id VARCHAR(64),
+                    last_error_code VARCHAR(64),
+                    created_at DATETIME NOT NULL
+                )
+                """
+            )
+            connection.exec_driver_sql(
+                """
+                CREATE TABLE telegram_chat_message (
+                    id VARCHAR(36) PRIMARY KEY,
+                    chat_id BIGINT NOT NULL,
+                    user_id BIGINT NOT NULL,
+                    role VARCHAR(16) NOT NULL,
+                    content TEXT NOT NULL,
+                    source_update_id BIGINT,
+                    run_id VARCHAR(64),
+                    created_at DATETIME NOT NULL
+                )
+                """
+            )
+
+            # Seed a legacy telegram history message
+            connection.exec_driver_sql(
+                """
+                INSERT INTO telegram_chat_target (chat_id, user_id, target_id, updated_at)
+                VALUES (12345, 67890, 'hotel-reservation', '2026-09-14 10:00:00')
+                """
+            )
+            connection.exec_driver_sql(
+                """
+                INSERT INTO telegram_chat_message (id, chat_id, user_id, role, content, created_at)
+                VALUES ('msg-1', 12345, 67890, 'user', 'Xin chào bot', '2026-09-14 10:00:01')
+                """
+            )
+
+            operations = Operations(MigrationContext.configure(connection))
+            monkeypatch.setattr(migration, "op", operations)
+
+            # Upgrade
+            migration.upgrade()
+
+            inspector = inspect(connection)
+            tables = set(inspector.get_table_names())
+            assert "incident_case" in tables
+            assert "incident_alert" in tables
+            assert "chat_session" in tables
+            assert "chat_message" in tables
+            assert "chat_run" in tables
+            assert "chat_session_event" in tables
+            assert "chat_channel_binding" in tables
+
+            # telegram_chat_target has adhoc_session_id
+            tg_cols = {c["name"] for c in inspector.get_columns("telegram_chat_target")}
+            assert "adhoc_session_id" in tg_cols
+
+            # Backfill verified
+            adhoc_session_id = connection.exec_driver_sql(
+                "SELECT adhoc_session_id FROM telegram_chat_target WHERE chat_id = 12345 AND user_id = 67890"
+            ).scalar_one()
+            assert adhoc_session_id is not None
+
+            backfilled_session = connection.exec_driver_sql(
+                f"SELECT kind, target_id, title FROM chat_session WHERE id = '{adhoc_session_id}'"
+            ).one()
+            assert backfilled_session[0] == "ADHOC"
+            assert backfilled_session[1] == "hotel-reservation"
+
+            backfilled_message = connection.exec_driver_sql(
+                f"SELECT role, content FROM chat_message WHERE session_id = '{adhoc_session_id}'"
+            ).one()
+            assert backfilled_message[0] == "USER"
+            assert backfilled_message[1] == "Xin chào bot"
+
+            # Downgrade
+            migration.downgrade()
+
+            downgraded_tables = set(inspect(connection).get_table_names())
+            assert "incident_case" not in downgraded_tables
+            assert "incident_alert" not in downgraded_tables
+            assert "chat_session" not in downgraded_tables
+            assert "chat_message" not in downgraded_tables
+            assert "chat_run" not in downgraded_tables
+            assert "chat_session_event" not in downgraded_tables
+            assert "chat_channel_binding" not in downgraded_tables
+
+            tg_cols_after = {c["name"] for c in inspect(connection).get_columns("telegram_chat_target")}
+            assert "adhoc_session_id" not in tg_cols_after
+    finally:
+        engine.dispose()

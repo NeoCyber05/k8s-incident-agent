@@ -9,6 +9,7 @@ from aiops_its.alerts.domain import AlertRecord
 from aiops_its.alerts.repository import AlertRepository
 from aiops_its.alerts.schemas import AlertItemSchema, AlertListResponse
 from aiops_its.bff.sse import sse_broadcaster
+from aiops_its.chat_sessions.repository import IncidentRepository, SessionRepository
 from aiops_its.notifications.repository import NotificationRepository
 from aiops_its.platform_kernel.database import get_db_session
 from aiops_its.platform_kernel.errors import NotFoundError
@@ -139,6 +140,20 @@ async def get_alert_detail(
         for notif in notifications
     ]
 
+    incident_repo = IncidentRepository(session)
+    session_repo = SessionRepository(session)
+    incident = await incident_repo.get_current_for_alert(alert_id)
+    incident_data = None
+    if incident is not None:
+        incident_session = await session_repo.get_by_incident(incident.id)
+        if incident_session is not None:
+            incident_data = {
+                "id": incident.id,
+                "status": incident.status.value,
+                "session_id": incident_session.id,
+                "recovery_close_after": incident.close_after.isoformat() if incident.close_after else None,
+            }
+
     return {
         "id": alert.id,
         "fingerprint": alert.fingerprint,
@@ -155,6 +170,7 @@ async def get_alert_detail(
         "version": alert.version,
         "latest_rca": latest_rca_data,
         "notifications": notifications_data,
+        "incident": incident_data,
         # Compatibility alias for clients that have not migrated yet.
         "notification": notifications_data[0] if notifications_data else None,
     }

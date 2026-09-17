@@ -20,6 +20,7 @@ class ChatGraphState(TypedDict, total=False):
     event_sink: Any
     status: str
     error: str | None
+    session_context: str
     skill_runtime: Any
     skill_activation: bool
     loaded_skills: list[dict[str, str]]

@@ -56,7 +56,7 @@ class LiteLlmChatProvider:
         self.timeout = timeout or settings.LLM_TIMEOUT_SECONDS
 
     _DEFAULT_SYSTEM_PROMPT = (
-        "You are the VietOps operations assistant with controlled, approval-gated "
+        "You are the AIOps-ITS operations assistant with controlled, approval-gated "
         "actions. Use read tools to observe systems. Write tools only create approval "
         "requests and never execute immediately. Return JSON with exactly: kind "
         "('respond' or 'call_tool'), message (brief user-facing narration, never private "
@@ -180,6 +180,7 @@ class FakeChatModelProvider:
     def __init__(self, decisions: list[ChatDecision], answer: str = "") -> None:
         self.decisions = list(decisions)
         self.answer = answer
+        self.messages: list[dict[str, Any]] = []
 
     async def decide(
         self,
@@ -189,10 +190,12 @@ class FakeChatModelProvider:
         require_tool: bool = False,
         system_prompt: str | None = None,
     ) -> ChatDecision:
+        self.messages = list(messages)
         if not self.decisions:
             raise RuntimeError("fake provider has no scripted decision")
         return self.decisions.pop(0)
 
     async def stream_answer(self, messages: Sequence[dict[str, Any]]) -> AsyncIterator[str]:
+        self.messages = list(messages)
         if self.answer:
             yield self.answer

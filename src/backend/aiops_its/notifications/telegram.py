@@ -157,28 +157,52 @@ class TelegramClient:
             error=f"Telegram server error ({response.status_code})",
         )
 
-    async def send_message(self, chat_id: str, text: str) -> TelegramDeliveryReceipt:
-        return await self._message_request(
-            "sendMessage",
-            {
-                "chat_id": chat_id,
-                "text": text,
-                "link_preview_options": {"is_disabled": True},
-            },
-        )
+    async def send_message(
+        self,
+        chat_id: str,
+        text: str,
+        *,
+        reply_markup: dict[str, Any] | None = None,
+        reply_to_message_id: str | None = None,
+    ) -> TelegramDeliveryReceipt:
+        payload: dict[str, Any] = {
+            "chat_id": chat_id,
+            "text": text,
+            "link_preview_options": {"is_disabled": True},
+        }
+        if reply_markup is not None:
+            payload["reply_markup"] = reply_markup
+        if reply_to_message_id is not None:
+            payload["reply_parameters"] = {"message_id": int(reply_to_message_id)}
+        return await self._message_request("sendMessage", payload)
 
     async def edit_message(
-        self, chat_id: str, message_id: str, text: str
+        self,
+        chat_id: str,
+        message_id: str,
+        text: str,
+        *,
+        reply_markup: dict[str, Any] | None = None,
     ) -> TelegramDeliveryReceipt:
-        return await self._message_request(
-            "editMessageText",
-            {
-                "chat_id": chat_id,
-                "message_id": int(message_id),
-                "text": text,
-                "link_preview_options": {"is_disabled": True},
-            },
-        )
+        payload: dict[str, Any] = {
+            "chat_id": chat_id,
+            "message_id": int(message_id),
+            "text": text,
+            "link_preview_options": {"is_disabled": True},
+        }
+        if reply_markup is not None:
+            payload["reply_markup"] = reply_markup
+        return await self._message_request("editMessageText", payload)
+
+    async def answer_callback_query(
+        self,
+        callback_query_id: str,
+        text: str | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"callback_query_id": callback_query_id}
+        if text:
+            payload["text"] = text
+        return await self._control_request("answerCallbackQuery", payload)
 
     async def _control_request(
         self, method: str, payload: dict[str, Any], timeout: Optional[float] = None
@@ -221,7 +245,7 @@ class TelegramClient:
             {
                 "url": url,
                 "secret_token": secret_token,
-                "allowed_updates": ["message"],
+                "allowed_updates": ["message", "callback_query"],
                 "drop_pending_updates": False,
             },
         )

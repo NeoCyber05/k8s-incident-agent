@@ -19,6 +19,10 @@ from aiops_its.platform_kernel.errors import AuthenticationError, DomainError
 from aiops_its.platform_kernel.metrics import setup_metrics
 from aiops_its.telegram_chat.api import telegram_chat_router
 from aiops_its.actions.api import actions_router
+from aiops_its.targets.api import targets_router
+from aiops_its.chat_sessions.api import chat_sessions_router
+from aiops_its.chat_sessions.context import SessionContextBuilder
+from aiops_its.chat_sessions.service import SessionChatService
 
 
 def create_app(session_factory: async_sessionmaker[AsyncSession] | None = None) -> FastAPI:
@@ -37,8 +41,20 @@ def create_app(session_factory: async_sessionmaker[AsyncSession] | None = None) 
     )
     app.state.lab_catalog = load_configured_lab_catalog()
     app.state.application_catalog = load_configured_application_catalog()
+    from aiops_its.targets.resolver import OperationalTargetResolver
+    app.state.target_resolver = OperationalTargetResolver(catalog=app.state.application_catalog)
+    factory = session_factory or get_session_factory()
     app.state.chat_run_service = ChatRunService(
-        session_factory=session_factory or get_session_factory()
+        session_factory=factory
+    )
+    app.state.session_context_builder = SessionContextBuilder(
+        factory,
+        target_resolver=getattr(app.state, "target_resolver", None),
+        lab_catalog=getattr(app.state, "lab_catalog", None),
+    )
+    app.state.session_chat_service = SessionChatService(
+        factory,
+        app.state.session_context_builder,
     )
 
     if session_factory is not None:
@@ -128,6 +144,8 @@ def create_app(session_factory: async_sessionmaker[AsyncSession] | None = None) 
     app.include_router(integrations_router)
     app.include_router(telegram_chat_router)
     app.include_router(actions_router)
+    app.include_router(targets_router)
+    app.include_router(chat_sessions_router)
 
     setup_metrics(app, service_name="aiops-its-api")
 
