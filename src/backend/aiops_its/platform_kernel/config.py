@@ -79,6 +79,11 @@ class Settings(BaseSettings):
     TELEGRAM_ALLOWED_USER_IDS: str = ""
     TELEGRAM_CHAT_MAX_ATTEMPTS: int = Field(default=3, ge=1, le=10)
     TELEGRAM_CHAT_POLL_INTERVAL_SECONDS: float = Field(default=1.0, gt=0, le=60)
+    TELEGRAM_ACTION_APPROVER_USER_IDS: str = ""
+    TELEGRAM_ACTION_CARD_LEASE_SECONDS: int = Field(default=60, ge=1, le=3600)
+    TELEGRAM_ACTION_CARD_POLL_INTERVAL_SECONDS: float = Field(default=1.0, gt=0, le=60)
+    TELEGRAM_ACTION_CARD_MAX_ATTEMPTS: int = Field(default=5, ge=1, le=20)
+    TELEGRAM_WORKER_METRICS_PORT: int = Field(default=9103, ge=1024, le=65535)
 
     @field_validator("WORK_WAKE_CHANNEL")
     @classmethod
@@ -103,7 +108,11 @@ class Settings(BaseSettings):
             )
         return self
 
-    @field_validator("TELEGRAM_ALLOWED_CHAT_IDS", "TELEGRAM_ALLOWED_USER_IDS")
+    @field_validator(
+        "TELEGRAM_ALLOWED_CHAT_IDS",
+        "TELEGRAM_ALLOWED_USER_IDS",
+        "TELEGRAM_ACTION_APPROVER_USER_IDS",
+    )
     @classmethod
     def validate_telegram_id_list(cls, value: str) -> str:
         try:
@@ -137,6 +146,11 @@ class Settings(BaseSettings):
     @property
     def telegram_allowed_user_ids(self) -> frozenset[int]:
         return self._parse_telegram_ids(self.TELEGRAM_ALLOWED_USER_IDS)
+
+    @property
+    def telegram_action_approver_user_ids(self) -> frozenset[int]:
+        return self._parse_telegram_ids(self.TELEGRAM_ACTION_APPROVER_USER_IDS)
+
 
     # Provider-neutral on-call gateway. Kept opt-in so local deployments do
     # not emit incidents until a webhook and routing policy are configured.

@@ -343,6 +343,8 @@ services:
     container_name: aiops-its-telegram-chat-worker
     command: python -m aiops_its.apps.telegram_chat_worker
     restart: unless-stopped
+    ports:
+      - "9103:9103"
     environment:
       - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
       - PROMETHEUS_URL=http://prometheus:9090
@@ -362,6 +364,11 @@ services:
       - TELEGRAM_WEBHOOK_SECRET=${TELEGRAM_WEBHOOK_SECRET:-}
       - TELEGRAM_CHAT_MAX_ATTEMPTS=${TELEGRAM_CHAT_MAX_ATTEMPTS:-3}
       - TELEGRAM_CHAT_POLL_INTERVAL_SECONDS=${TELEGRAM_CHAT_POLL_INTERVAL_SECONDS:-1.0}
+      - TELEGRAM_ACTION_APPROVER_USER_IDS=${TELEGRAM_ACTION_APPROVER_USER_IDS:-}
+      - TELEGRAM_ACTION_CARD_LEASE_SECONDS=${TELEGRAM_ACTION_CARD_LEASE_SECONDS:-60}
+      - TELEGRAM_ACTION_CARD_POLL_INTERVAL_SECONDS=${TELEGRAM_ACTION_CARD_POLL_INTERVAL_SECONDS:-1.0}
+      - TELEGRAM_ACTION_CARD_MAX_ATTEMPTS=${TELEGRAM_ACTION_CARD_MAX_ATTEMPTS:-5}
+      - TELEGRAM_WORKER_METRICS_PORT=${TELEGRAM_WORKER_METRICS_PORT:-9103}
     volumes:
       - ../../src/backend:/app/src/backend
       - ../../config:/app/config

@@ -129,7 +129,13 @@ class TelegramClient:
             data = {}
 
         if response.status_code == 200 and data.get("ok", True):
-            message_id = str(data.get("result", {}).get("message_id", "unknown"))
+            result = data.get("result")
+            if isinstance(result, bool) and result:
+                message_id = str(payload.get("message_id", "unknown"))
+            elif isinstance(result, dict):
+                message_id = str(result.get("message_id", payload.get("message_id", "unknown")))
+            else:
+                message_id = str(payload.get("message_id", "unknown"))
             return TelegramDeliveryReceipt(message_id=message_id, status="SENT")
 
         description = self._redact(str(data.get("description") or response.text[:200]))
@@ -194,6 +200,17 @@ class TelegramClient:
             payload["reply_markup"] = reply_markup
         return await self._message_request("editMessageText", payload)
 
+    async def edit_message_reply_markup(
+        self,
+        chat_id: str,
+        message_id: str,
+        reply_markup: dict[str, Any] | None,
+    ) -> TelegramDeliveryReceipt:
+        return await self._message_request(
+            "editMessageReplyMarkup",
+            {"chat_id": chat_id, "message_id": int(message_id), "reply_markup": reply_markup},
+        )
+
     async def answer_callback_query(
         self,
         callback_query_id: str,
@@ -250,6 +267,18 @@ class TelegramClient:
             },
         )
 
+    async def set_my_commands(
+        self,
+        commands: list[dict[str, str]],
+        *,
+        scope: dict[str, Any],
+        language_code: str = "vi",
+    ) -> dict[str, Any]:
+        return await self._control_request(
+            "setMyCommands",
+            {"commands": commands, "scope": scope, "language_code": language_code},
+        )
+
     async def get_webhook_info(self) -> dict[str, Any]:
         return await self._control_request("getWebhookInfo", {})
 
@@ -257,3 +286,4 @@ class TelegramClient:
         return await self._control_request(
             "deleteWebhook", {"drop_pending_updates": False}
         )
+

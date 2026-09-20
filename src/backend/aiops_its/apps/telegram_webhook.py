@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 
 from aiops_its.notifications.telegram import TelegramClient
 from aiops_its.platform_kernel.config import settings
+from aiops_its.telegram_chat.commands import TELEGRAM_COMMANDS
 
 _SECRET_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,256}$")
 
@@ -32,12 +33,24 @@ async def execute(
             raise ValueError(
                 "TELEGRAM_WEBHOOK_SECRET must contain 1-256 letters, digits, underscores, or hyphens"
             )
-        return await telegram.set_webhook(url, secret)
+        webhook_result = await telegram.set_webhook(url, secret)
+        allowed_chat_ids = getattr(config, "telegram_allowed_chat_ids", frozenset())
+        for chat_id in sorted(allowed_chat_ids):
+            await telegram.set_my_commands(
+                list(TELEGRAM_COMMANDS),
+                scope={"type": "chat", "chat_id": chat_id},
+                language_code="vi",
+            )
+        return {
+            "webhook": webhook_result,
+            "command_scopes_configured": len(allowed_chat_ids),
+        }
     if action == "info":
         return await telegram.get_webhook_info()
     if action == "delete":
         return await telegram.delete_webhook()
     raise ValueError(f"Unsupported action: {action}")
+
 
 
 def _parser() -> argparse.ArgumentParser:

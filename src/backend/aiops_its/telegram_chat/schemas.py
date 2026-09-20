@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from enum import Enum
+import re
+from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -13,6 +15,51 @@ class TelegramUpdateState(str, Enum):
     RETRYING = "RETRYING"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
+
+
+class CallbackKind(str, Enum):
+    DISCUSS = "discuss"
+    ACTION = "action"
+    MENU = "menu"
+    TARGET = "target"
+    INCIDENT = "incident"
+    PENDING = "pending"
+    UNKNOWN = "unknown"
+
+
+_ACTION_CALLBACK = re.compile(r"^ac:[A-Za-z0-9_-]{22}$")
+_MENU_CALLBACKS = frozenset({"menu:targets", "menu:incidents", "menu:pending", "menu:new"})
+_TARGET_CALLBACK = re.compile(r"^nav:target:[0-9a-f]{16}$")
+_INCIDENT_CALLBACK = re.compile(r"^nav:incident:[0-9a-f-]{36}$")
+_PENDING_CALLBACK = re.compile(r"^nav:action:[0-9a-f-]{36}$")
+
+
+def classify_callback(data: str) -> CallbackKind:
+    if _ACTION_CALLBACK.match(data):
+        return CallbackKind.ACTION
+    if data in _MENU_CALLBACKS:
+        return CallbackKind.MENU
+    if _TARGET_CALLBACK.match(data):
+        return CallbackKind.TARGET
+    if _INCIDENT_CALLBACK.match(data):
+        try:
+            UUID(data[len("nav:incident:") :])
+            return CallbackKind.INCIDENT
+        except ValueError:
+            return CallbackKind.UNKNOWN
+    if _PENDING_CALLBACK.match(data):
+        try:
+            UUID(data[len("nav:action:") :])
+            return CallbackKind.PENDING
+        except ValueError:
+            return CallbackKind.UNKNOWN
+    if data.startswith("discuss:"):
+        try:
+            UUID(data[len("discuss:") :])
+            return CallbackKind.DISCUSS
+        except ValueError:
+            return CallbackKind.UNKNOWN
+    return CallbackKind.UNKNOWN
 
 
 class TelegramInboundUpdate(BaseModel):
@@ -40,3 +87,4 @@ class TelegramInboundUpdate(BaseModel):
 
 
 TelegramInboundMessage = TelegramInboundUpdate
+

@@ -104,6 +104,47 @@ aiops_notification_delivery_seconds = Histogram(
 )
 
 # ----------------------------------------------------------------------
+# Telegram Guided Command Center Prometheus Metrics (Bounded Cardinality)
+# ----------------------------------------------------------------------
+telegram_action_callback_total = Counter(
+    "aiops_telegram_action_callback_total",
+    "Telegram action callbacks",
+    ["intent", "result"],
+    registry=AIOPS_REGISTRY,
+)
+
+telegram_action_delivery_seconds = Histogram(
+    "aiops_telegram_action_delivery_seconds",
+    "Telegram action card delivery latency",
+    ["operation", "result"],
+    buckets=(0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0),
+    registry=AIOPS_REGISTRY,
+)
+
+telegram_command_total = Counter(
+    "aiops_telegram_command_total",
+    "Telegram command usage",
+    ["command", "result"],
+    registry=AIOPS_REGISTRY,
+)
+
+telegram_action_decision_seconds = Histogram(
+    "aiops_telegram_action_decision_seconds",
+    "Time from proposal to approve or reject",
+    ["decision"],
+    buckets=(1.0, 5.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1800.0, 3600.0),
+    registry=AIOPS_REGISTRY,
+)
+
+telegram_action_completion_seconds = Histogram(
+    "aiops_telegram_action_completion_seconds",
+    "Time from approval to terminal verification state",
+    ["state"],
+    buckets=(1.0, 5.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1800.0),
+    registry=AIOPS_REGISTRY,
+)
+
+# ----------------------------------------------------------------------
 # AIOpsLab Operational Prometheus Metrics (Bounded Cardinality)
 # ----------------------------------------------------------------------
 ALL_TARGET_STATES = ("UNKNOWN", "PROVISIONING", "READY", "DEGRADED", "RECONCILING", "FAILED")
