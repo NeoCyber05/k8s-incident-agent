@@ -18,6 +18,7 @@ from aiops_its.actions.policy import APPROVE_SCOPE, ActionPolicy
 from aiops_its.actions.registry import ActionNotRegistered, ActionRegistry, build_default_action_registry
 from aiops_its.actions.repository import ActionRepository
 from aiops_its.actions.schemas import ActionPublicResponse
+from aiops_its.actions.transitions import ActionTransitionRecorder
 from aiops_its.platform_kernel.errors import NotFoundError
 
 
@@ -36,11 +37,17 @@ class ActionService:
         repository: ActionRepository | None = None,
         precondition_gateway: PreconditionGateway | None = None,
         actor_scopes: Iterable[str] | None = None,
+        transition_recorder: ActionTransitionRecorder | None = None,
     ) -> None:
         self.session = session
         self.registry = registry or build_default_action_registry()
         self.policy = policy or ActionPolicy()
-        self.repository = repository or ActionRepository(session)
+        if repository is not None:
+            self.repository = repository
+            if transition_recorder is not None:
+                self.repository.transition_recorder = transition_recorder
+        else:
+            self.repository = ActionRepository(session, transition_recorder=transition_recorder)
         self.precondition_gateway = precondition_gateway or PreconditionGateway()
         self.actor_scopes = frozenset(actor_scopes or {APPROVE_SCOPE})
 

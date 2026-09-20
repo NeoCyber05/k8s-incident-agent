@@ -13,6 +13,7 @@ from aiops_its.platform_kernel.config import settings
 from aiops_its.platform_kernel.database import get_db_session
 from aiops_its.platform_kernel.errors import AuthenticationError
 from aiops_its.platform_kernel.security import verify_bearer_token
+from aiops_its.telegram_chat.action_integration import build_runtime_action_service
 
 
 async def authenticate_actions_operator(authorization: str | None = Header(None)) -> str:
@@ -32,7 +33,7 @@ actions_router = APIRouter(
 
 
 def _service(session: AsyncSession) -> ActionService:
-    return ActionService(session)
+    return build_runtime_action_service(session)
 
 
 @actions_router.get("", response_model=dict)

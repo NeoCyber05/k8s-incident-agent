@@ -14,7 +14,7 @@ from aiops_its.chat_sessions.repository import SessionRepository
 from aiops_its.platform_kernel.config import settings
 from aiops_its.platform_kernel.database import get_db_session
 from aiops_its.telegram_chat.repository import TelegramChatRepository
-from aiops_its.telegram_chat.schemas import TelegramInboundUpdate
+from aiops_its.telegram_chat.schemas import CallbackKind, TelegramInboundUpdate, classify_callback
 
 telegram_chat_router = APIRouter(prefix="/api/v1/telegram", tags=["telegram-chat"])
 
@@ -123,20 +123,24 @@ async def telegram_webhook(
     ):
         return {"ok": True, "accepted": False}
 
-    # Validate callback query constraints (session UUID and binding to chat)
+    # Validate callback query constraints
     if inbound.callback_data:
-        if not inbound.callback_data.startswith("discuss:"):
-            return {"ok": True, "accepted": False}
-        session_id_str = inbound.callback_data.split(":", 1)[1]
-        try:
-            session_uuid = str(UUID(session_id_str))
-        except (ValueError, TypeError):
+        kind = classify_callback(inbound.callback_data)
+        if kind == CallbackKind.UNKNOWN:
             return {"ok": True, "accepted": False}
 
-        session_repo = SessionRepository(session)
-        is_bound = await session_repo.is_session_bound_to_chat(session_uuid, str(inbound.chat_id))
-        if not is_bound:
-            return {"ok": True, "accepted": False}
+        if kind == CallbackKind.DISCUSS:
+            session_id_str = inbound.callback_data.split(":", 1)[1]
+            try:
+                session_uuid = str(UUID(session_id_str))
+            except (ValueError, TypeError):
+                return {"ok": True, "accepted": False}
+
+            session_repo = SessionRepository(session)
+            is_bound = await session_repo.is_session_bound_to_chat(session_uuid, str(inbound.chat_id))
+            if not is_bound:
+                return {"ok": True, "accepted": False}
 
     accepted = await TelegramChatRepository(session).enqueue(inbound)
     return {"ok": True, "accepted": accepted}
+

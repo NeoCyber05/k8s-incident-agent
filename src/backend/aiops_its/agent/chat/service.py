@@ -36,10 +36,10 @@ class _SessionActionGateway:
         supplied = dict(kwargs.pop("source_correlation_ids", {}) or {})
         supplied.update(self.correlation_ids)
         kwargs["source_correlation_ids"] = supplied
-        from aiops_its.actions.service import ActionService
+        from aiops_its.telegram_chat.action_integration import build_runtime_action_service
 
         async with self.session_factory() as session:
-            return await ActionService(session).propose(**kwargs)
+            return await build_runtime_action_service(session).propose(**kwargs)
 
 _SENSITIVE_KEY = re.compile(r"(token|secret|password|authorization|api[_-]?key|credential)", re.I)
 _MAX_TEXT = 512

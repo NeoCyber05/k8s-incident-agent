@@ -38,23 +38,35 @@ logger = get_logger("aiops_its.telegram_chat.worker")
 
 _START_MESSAGE = (
     "Trợ lý vận hành AIOps-ITS\n"
-    "Bạn có thể yêu cầu kiểm tra metrics, logs, cảnh báo, runbook hoặc các phiên kịch bản. "
-    "Trợ lý chỉ sử dụng công cụ đọc dữ liệu."
+    "Bạn có thể yêu cầu kiểm tra metrics, logs, cảnh báo, runbook hoặc các phiên kịch bản.\n"
+    "Các lệnh đọc dữ liệu được thực thi tự động; mọi hành động thay đổi hệ thống đều cần được phê duyệt."
 )
 _HELP_MESSAGE = (
     "Lệnh hỗ trợ AIOps-ITS\n"
-    "/start — giới thiệu khả năng\n"
-    "/help — hiển thị hướng dẫn\n"
+    "/start — giới thiệu khả năng và cơ chế phê duyệt\n"
+    "/menu — mở trung tâm vận hành\n"
     "/targets — danh sách target vận hành\n"
-    "/target <id> — chọn target vận hành\n"
-    "/new — khởi tạo phiên hội thoại mới\n"
-    "/reset — làm mới ngữ cảnh hội thoại (giữ nguyên target đã chọn)"
+    "/incidents — xem sự cố đang mở\n"
+    "/pending — xem hành động chờ duyệt\n"
+    "/new — khởi tạo phiên trao đổi mới\n"
+    "/help — hiển thị hướng dẫn sử dụng"
 )
 _RESET_MESSAGE = "Ngữ cảnh hội thoại của bạn đã được làm mới (giữ nguyên target đã chọn)."
 _NO_TARGET_MESSAGE = (
     "Vui lòng chọn target vận hành trước khi gửi tin nhắn.\n"
     "Dùng /targets để xem danh sách và /target <id> để chọn."
 )
+
+SUPPORTED_COMMANDS = frozenset({
+    "/start",
+    "/help",
+    "/menu",
+    "/targets",
+    "/incidents",
+    "/pending",
+    "/new",
+    "/reset",
+})
 
 
 class _ToolMessageStore:
@@ -85,6 +97,8 @@ class TelegramChatWorker:
         max_attempts: int | None = None,
         target_resolver: Any | None = None,
         context_builder: Any | None = None,
+        command_service: Any | None = None,
+        action_decision_service: Any | None = None,
     ) -> None:
         self.session_factory = session_factory
         from aiops_its.targets.resolver import OperationalTargetResolver
@@ -117,6 +131,26 @@ class TelegramChatWorker:
         self.max_attempts = max_attempts or settings.TELEGRAM_CHAT_MAX_ATTEMPTS
         self._claims_recovered = False
 
+        from aiops_its.telegram_chat.command_service import TelegramCommandService
+
+        self.command_service = command_service or TelegramCommandService(
+            session_factory=session_factory,
+            telegram_client=self.telegram_client,
+            target_resolver=self.target_resolver,
+        )
+        if action_decision_service is not None:
+            self.action_decision_service = action_decision_service
+        else:
+            from aiops_its.telegram_chat.action_service import TelegramActionDecisionService
+            from aiops_its.telegram_chat.authorization import TelegramOperatorAuthorizer
+
+            authorizer = TelegramOperatorAuthorizer(settings.telegram_action_approver_user_ids)
+            self.action_decision_service = TelegramActionDecisionService(
+                session_factory=session_factory,
+                telegram_client=self.telegram_client,
+                authorizer=authorizer,
+            )
+
     async def recover_stale_claims(self, lease_seconds: int = 300) -> int:
         async with self.session_factory() as session:
             recovered = await TelegramChatRepository(session).recover_stale_claims(lease_seconds)
@@ -133,18 +167,41 @@ class TelegramChatWorker:
 
         try:
             # 1. Callback query handling
-            if update.callback_query_id and update.callback_data:
-                await self._handle_callback_query(update)
+            if update.callback_data:
+                if update.callback_data.startswith("ac:"):
+                    if hasattr(self, "action_decision_service") and self.action_decision_service:
+                        res = await self.action_decision_service.handle(update)
+                        async with self.session_factory() as session:
+                            await TelegramChatRepository(session).mark_completed(update.update_id)
+                        update.state = TelegramUpdateState.COMPLETED.value
+                        return res if isinstance(res, TelegramChatUpdateModel) else update
+                    async with self.session_factory() as session:
+                        await TelegramChatRepository(session).mark_completed(update.update_id)
+                    update.state = TelegramUpdateState.COMPLETED.value
+                    return update
+                if update.callback_data.startswith(("menu:", "nav:")):
+                    await self.command_service.handle_navigation(update)
+                    update.state = TelegramUpdateState.COMPLETED.value
+                    return update
+                await self._handle_discussion_callback(update)
                 update.state = TelegramUpdateState.COMPLETED.value
                 return update
 
             # 2. Command handling
             text = (update.text or "").strip()
             command = text.casefold().split(maxsplit=1)[0] if text else ""
-            if command in {"/start", "/help", "/reset", "/new", "/targets"} or command.startswith("/target"):
-                await self._handle_command(update, command)
+            if command in SUPPORTED_COMMANDS or command.startswith("/target"):
+                await self.command_service.handle_command(update, command)
                 update.state = TelegramUpdateState.COMPLETED.value
                 return update
+
+            # 2.5 Reason reply handling
+            if hasattr(self, "action_decision_service") and self.action_decision_service:
+                if await self.action_decision_service.handle_reason_reply(update):
+                    async with self.session_factory() as session:
+                        await TelegramChatRepository(session).mark_completed(update.update_id)
+                    update.state = TelegramUpdateState.COMPLETED.value
+                    return update
 
             # 3. Session resolution for text message
             session_id, is_closed = await self._resolve_session(update)
@@ -342,83 +399,11 @@ class TelegramChatWorker:
             await session.commit()
             return new_sess.id, False
 
+    async def _handle_discussion_callback(self, update: TelegramChatUpdateModel) -> None:
+        await self._handle_callback_query(update)
+
     async def _handle_command(self, update: TelegramChatUpdateModel, command: str) -> None:
-        if command in {"/reset", "/new"}:
-            async with self.session_factory() as session:
-                tg_repo = TelegramChatRepository(session)
-                await tg_repo.reset_history(update.chat_id, update.user_id)
-                selected_target = await tg_repo.get_target(update.chat_id, update.user_id)
-
-                old_adhoc_id = await tg_repo.get_adhoc_session(update.chat_id, update.user_id)
-                sess_repo = SessionRepository(session)
-                now = datetime.now(timezone.utc)
-                if old_adhoc_id:
-                    old_sess = await sess_repo.get(old_adhoc_id)
-                    if old_sess and old_sess.status == SessionStatus.ACTIVE:
-                        await sess_repo.archive(old_sess.id, now=now)
-
-                if selected_target:
-                    scope = SessionScope(type=ScopeType.TARGET, target_id=selected_target)
-                else:
-                    scope = SessionScope(type=ScopeType.SYSTEM)
-
-                new_sess = await sess_repo.create_adhoc(
-                    actor_id=str(update.user_id),
-                    scope=scope,
-                    now=now,
-                    source=ActorSource.TELEGRAM,
-                    display_name=update.username or f"telegram:{update.user_id}",
-                )
-                await tg_repo.set_adhoc_session(update.chat_id, update.user_id, new_sess.id)
-                await session.commit()
-
-            if command == "/new":
-                text = "Đã khởi tạo phiên hội thoại mới."
-            else:
-                text = _RESET_MESSAGE
-        elif command == "/help":
-            text = _HELP_MESSAGE
-        elif command == "/targets":
-            targets = await self.target_resolver.list_targets()
-            lines = [f"- {t.application_id} ({t.namespace}) [{t.observed_state}]" for t in targets]
-            text = (
-                "Các target vận hành khả dụng:\n"
-                + ("\n".join(lines) if lines else "(chưa có target nào)")
-                + "\n\nSử dụng lệnh /target <id> để chọn mục tiêu vận hành."
-            )
-        elif command == "/target" or command.startswith("/target"):
-            parts = (update.text or "").strip().split(maxsplit=1)
-            if len(parts) < 2 or not parts[1].strip():
-                text = "Vui lòng chỉ định target. Ví dụ: /target hotel-reservation"
-            else:
-                target_id = parts[1].strip()
-                try:
-                    await self.target_resolver.resolve(target_id)
-                    async with self.session_factory() as session:
-                        tg_repo = TelegramChatRepository(session)
-                        await tg_repo.set_target(update.chat_id, update.user_id, target_id)
-
-                        sess_repo = SessionRepository(session)
-                        now = datetime.now(timezone.utc)
-                        scope = SessionScope(type=ScopeType.TARGET, target_id=target_id)
-                        new_sess = await sess_repo.create_adhoc(
-                            actor_id=str(update.user_id),
-                            scope=scope,
-                            now=now,
-                            source=ActorSource.TELEGRAM,
-                            display_name=update.username or f"telegram:{update.user_id}",
-                        )
-                        await tg_repo.set_adhoc_session(update.chat_id, update.user_id, new_sess.id)
-                        await session.commit()
-                    text = f"Đã chọn target vận hành: {target_id}"
-                except Exception:
-                    text = f"Target '{target_id}' không hợp lệ hoặc không tìm thấy."
-        else:
-            text = _START_MESSAGE
-
-        self._require_receipt(await self.telegram_client.send_message(str(update.chat_id), text))
-        async with self.session_factory() as session:
-            await TelegramChatRepository(session).mark_completed(update.update_id)
+        await self.command_service.handle_command(update, command)
 
     async def _run_graph(self, update: TelegramChatUpdateModel, *, session_id: str) -> None:
         delivery = TelegramTimelineDelivery(

@@ -9,6 +9,7 @@ from aiops_its.actions.worker import ActionWorker
 from aiops_its.platform_kernel.config import settings
 from aiops_its.platform_kernel.database import get_session_factory
 from aiops_its.platform_kernel.observability import get_logger
+from aiops_its.telegram_chat.action_integration import TelegramActionTransitionRecorder
 
 logger = get_logger("aiops_its.action_worker")
 
@@ -17,6 +18,7 @@ async def run_forever(poll_seconds: float = 1.0) -> None:
     worker = ActionWorker(
         get_session_factory(),
         runner=ActionRunnerClient(settings.ACTION_RUNNER_URL, settings.ACTION_RUNNER_TOKEN),
+        transition_recorder=TelegramActionTransitionRecorder(),
     )
     while True:
         try:

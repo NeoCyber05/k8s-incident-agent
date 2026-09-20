@@ -21,6 +21,10 @@ from aiops_its.actions.models import (
     ActionExecutionModel,
     ActionRequestModel,
 )
+from aiops_its.actions.transitions import (
+    ActionTransitionRecorder,
+    NoopActionTransitionRecorder,
+)
 from aiops_its.platform_kernel.errors import ConflictError, NotFoundError
 
 
@@ -45,8 +49,16 @@ def _utcnow() -> datetime:
 
 
 class ActionRepository:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        *,
+        transition_recorder: ActionTransitionRecorder | None = None,
+    ) -> None:
         self.session = session
+        self.transition_recorder: ActionTransitionRecorder = (
+            transition_recorder or NoopActionTransitionRecorder()
+        )
 
     async def create(self, request: ActionRequest) -> ActionRequest:
         existing = await self.session.scalar(
@@ -59,7 +71,14 @@ class ActionRepository:
                 raise ActionConflictError(
                     "idempotency key already exists with a different fingerprint"
                 )
-            return await self._to_domain(existing)
+            domain = await self._to_domain(existing)
+            try:
+                await self.transition_recorder.record(self.session, domain)
+                await self.session.commit()
+            except Exception:
+                await self.session.rollback()
+                raise
+            return domain
         model = ActionRequestModel.from_domain(request)
         self.session.add(model)
         self.session.add(
@@ -71,7 +90,12 @@ class ActionRepository:
                 created_at=_utcnow(),
             )
         )
-        await self.session.commit()
+        try:
+            await self.transition_recorder.record(self.session, request)
+            await self.session.commit()
+        except Exception:
+            await self.session.rollback()
+            raise
         return await self._to_domain(model)
 
     async def get(self, request_id: str) -> ActionRequest | None:
@@ -136,7 +160,12 @@ class ActionRepository:
             payload={"actor_id": actor_id, "decision": decision, "state": domain.state.value},
             at=now,
         )
-        await self.session.commit()
+        try:
+            await self.transition_recorder.record(self.session, domain)
+            await self.session.commit()
+        except Exception:
+            await self.session.rollback()
+            raise
         return domain
 
     async def cancel(self, request_id: str, actor_id: str, reason: str) -> ActionRequest:
@@ -156,7 +185,12 @@ class ActionRepository:
             payload={"actor_id": actor_id, "reason": reason, "state": domain.state.value},
             at=now,
         )
-        await self.session.commit()
+        try:
+            await self.transition_recorder.record(self.session, domain)
+            await self.session.commit()
+        except Exception:
+            await self.session.rollback()
+            raise
         return domain
 
     async def claim_next(
@@ -194,7 +228,12 @@ class ActionRepository:
             payload={"state": request.state.value, "lock_version": request.lock_version},
             at=_utcnow(),
         )
-        await self.session.commit()
+        try:
+            await self.transition_recorder.record(self.session, request)
+            await self.session.commit()
+        except Exception:
+            await self.session.rollback()
+            raise
         return await self._to_domain(model)
 
     async def save_execution(self, request_id: str, execution: ActionExecution) -> None:
