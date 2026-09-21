@@ -54,6 +54,9 @@ from aiops_its.telegram_chat.repository import TelegramChatRepository
 from aiops_its.telegram_chat.schemas import TelegramInboundUpdate, TelegramUpdateState
 from aiops_its.telegram_chat.worker import TelegramChatWorker
 
+import aiops_its.actions.models  # noqa: F401
+import aiops_its.telegram_chat.action_models  # noqa: F401
+
 
 class FakeTelegramClient:
     def __init__(self):

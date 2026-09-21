@@ -43,6 +43,7 @@ foreach ($ep in $endpoints) {
 $containerChecks = @(
     @{ Name = "Action Runner container"; Container = "aiops-its-action-runner" },
     @{ Name = "Action Worker container"; Container = "aiops-its-action-worker" },
+    @{ Name = "Telegram Chat Worker container"; Container = "aiops-its-telegram-chat-worker" },
     @{ Name = "AIOpsLab Runtime container"; Container = "aiops-its-aiopslab-runtime" }
 )
 

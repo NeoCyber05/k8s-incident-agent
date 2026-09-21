@@ -38,6 +38,11 @@ scrape_configs:
     static_configs:
       - targets: ["aiops-its-notification-worker:9102", "host.docker.internal:9102"]
 
+  - job_name: "aiops-its-telegram-worker"
+    scrape_interval: 5s
+    static_configs:
+      - targets: ["aiops-its-telegram-chat-worker:9103", "host.docker.internal:9103"]
+
   - job_name: "aiopslab-runtime"
     scrape_interval: 5s
     metrics_path: "/metrics"

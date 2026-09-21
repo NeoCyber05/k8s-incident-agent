@@ -152,3 +152,126 @@ async def test_webhook_enqueues_callback_query(app_and_factory):
     assert stored.callback_data == "discuss:12345678-1234-5678-1234-567812345678"
     assert stored.chat_id == 2001
     assert stored.user_id == 3001
+
+
+def callback_payload(
+    *,
+    update_id: int = 601,
+    chat_id: int = 2001,
+    user_id: int = 3001,
+    data: str = "ac:AbCdEfGhIjKlMnOpQrStUv",
+    message_id: int = 88,
+) -> dict:
+    return {
+        "update_id": update_id,
+        "callback_query": {
+            "id": f"cb_query_{update_id}",
+            "from": {"id": user_id, "username": "operator", "is_bot": False},
+            "message": {
+                "message_id": message_id,
+                "chat": {"id": chat_id, "type": "private"},
+            },
+            "data": data,
+        },
+    }
+
+
+@pytest.mark.asyncio
+async def test_webhook_enqueues_well_formed_action_callback_without_loading_action(app_and_factory):
+    app, factory = app_and_factory
+    headers = {"X-Telegram-Bot-Api-Secret-Token": "telegram-secret_123"}
+    payload = callback_payload(update_id=601, data="ac:AbCdEfGhIjKlMnOpQrStUv")
+
+    with TestClient(app) as client:
+        response = client.post("/api/v1/telegram/webhook", headers=headers, json=payload)
+
+    assert response.status_code == 200
+    assert response.json() == {"ok": True, "accepted": True}
+
+    async with factory() as session:
+        stored = await session.get(TelegramChatUpdateModel, 601)
+    assert stored is not None
+    assert stored.callback_data == "ac:AbCdEfGhIjKlMnOpQrStUv"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "callback_data",
+    [
+        "menu:targets",
+        "menu:incidents",
+        "menu:pending",
+        "menu:new",
+        "nav:target:0123456789abcdef",
+        "nav:incident:12345678-1234-5678-1234-567812345678",
+        "nav:action:12345678-1234-5678-1234-567812345678",
+    ],
+)
+async def test_webhook_enqueues_menu_and_navigation_callbacks(app_and_factory, callback_data):
+    app, factory = app_and_factory
+    headers = {"X-Telegram-Bot-Api-Secret-Token": "telegram-secret_123"}
+    update_id = 700 + abs(hash(callback_data)) % 1000
+    payload = callback_payload(update_id=update_id, data=callback_data)
+
+    with TestClient(app) as client:
+        response = client.post("/api/v1/telegram/webhook", headers=headers, json=payload)
+
+    assert response.status_code == 200
+    assert response.json() == {"ok": True, "accepted": True}
+
+    async with factory() as session:
+        stored = await session.get(TelegramChatUpdateModel, update_id)
+    assert stored is not None
+    assert stored.callback_data == callback_data
+
+
+@pytest.mark.parametrize(
+    "bad_callback",
+    [
+        "ac:short",
+        "ac:too_long_characters_12345678",
+        "ac:invalid!chars@#$%",
+        "menu:unknown",
+        "menu:target",
+        "nav:target:nothex123456789",
+        "nav:target:0123",
+        "nav:incident:not-a-uuid",
+        "nav:incident:12345",
+        "nav:action:not-a-uuid",
+        "nav:unknown:12345678-1234-5678-1234-567812345678",
+        "random_callback",
+        "discuss:not-a-uuid",
+        "a" * 65,
+    ],
+)
+def test_webhook_rejects_malformed_and_oversized_callbacks(app_and_factory, bad_callback):
+    app, _ = app_and_factory
+    headers = {"X-Telegram-Bot-Api-Secret-Token": "telegram-secret_123"}
+    payload = callback_payload(update_id=801, data=bad_callback)
+
+    with TestClient(app) as client:
+        response = client.post("/api/v1/telegram/webhook", headers=headers, json=payload)
+
+    assert response.status_code == 200
+    assert response.json() == {"ok": True, "accepted": False}
+
+
+def test_webhook_rejects_action_callback_for_disallowed_chat_or_user(app_and_factory):
+    app, _ = app_and_factory
+    headers = {"X-Telegram-Bot-Api-Secret-Token": "telegram-secret_123"}
+
+    with TestClient(app) as client:
+        disallowed_user = client.post(
+            "/api/v1/telegram/webhook",
+            headers=headers,
+            json=callback_payload(user_id=9999, data="ac:AbCdEfGhIjKlMnOpQrStUv"),
+        )
+        disallowed_chat = client.post(
+            "/api/v1/telegram/webhook",
+            headers=headers,
+            json=callback_payload(chat_id=9999, data="ac:AbCdEfGhIjKlMnOpQrStUv"),
+        )
+
+    assert disallowed_user.json() == {"ok": True, "accepted": False}
+    assert disallowed_chat.json() == {"ok": True, "accepted": False}
+

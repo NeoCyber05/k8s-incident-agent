@@ -143,6 +143,11 @@ async def test_worker_runs_shared_graph_and_persists_conversation(session_factor
     [
         ("/start", "Trợ lý vận hành"),
         ("/help", "Lệnh hỗ trợ"),
+        ("/menu", "Trung tâm vận hành"),
+        ("/targets", "Mục tiêu vận hành"),
+        ("/incidents", "Sự cố đang mở"),
+        ("/pending", "Hành động chờ duyệt"),
+        ("/new", "khởi tạo phiên hội thoại mới"),
     ],
 )
 async def test_worker_handles_control_commands_without_running_graph(
@@ -156,8 +161,46 @@ async def test_worker_handles_control_commands_without_running_graph(
     processed = await worker.process_next()
 
     assert processed.state == TelegramUpdateState.COMPLETED.value
-    assert expected in telegram.sent[0]["text"]
+    assert expected.casefold() in telegram.sent[0]["text"].casefold()
     assert chat_service.requests == []
+
+
+@pytest.mark.asyncio
+async def test_start_command_does_not_say_read_only_and_mentions_approval(session_factory):
+    await enqueue(session_factory, 611, "/start")
+    telegram = FakeTelegramClient()
+    worker = TelegramChatWorker(session_factory, chat_service=FakeChatService(), telegram_client=telegram)
+
+    processed = await worker.process_next()
+    assert processed.state == TelegramUpdateState.COMPLETED.value
+    text = telegram.sent[0]["text"]
+    assert "chỉ sử dụng công cụ đọc dữ liệu" not in text
+    assert "đọc" in text.lower()
+    assert "phê duyệt" in text.lower()
+
+
+@pytest.mark.asyncio
+async def test_worker_handles_navigation_callbacks(session_factory):
+    from aiops_its.telegram_chat.commands import target_callback_token
+    from aiops_its.telegram_chat.schemas import TelegramInboundUpdate
+
+    async with session_factory() as session:
+        await TelegramChatRepository(session).enqueue(
+            TelegramInboundUpdate(
+                update_id=612,
+                chat_id=2001,
+                user_id=3001,
+                callback_query_id="cq-nav-1",
+                callback_data="menu:targets",
+            )
+        )
+
+    telegram = FakeTelegramClient()
+    worker = TelegramChatWorker(session_factory, chat_service=FakeChatService(), telegram_client=telegram)
+
+    processed = await worker.process_next()
+    assert processed.state == TelegramUpdateState.COMPLETED.value
+    assert any("Mục tiêu vận hành" in s["text"] for s in telegram.sent)
 
 
 @pytest.mark.asyncio

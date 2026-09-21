@@ -23,13 +23,13 @@ class FakeTelegramBot:
         self.deliveries = []
         self.edits = []
 
-    async def send_message(self, chat_id: str, text: str) -> TelegramDeliveryReceipt:
+    async def send_message(self, chat_id: str, text: str, *args, **kwargs) -> TelegramDeliveryReceipt:
         msg_id = f"tg-msg-{len(self.deliveries) + 1}"
-        self.deliveries.append({"chat_id": chat_id, "text": text, "id": msg_id})
+        self.deliveries.append({"chat_id": chat_id, "text": text, "id": msg_id, "kwargs": kwargs})
         return TelegramDeliveryReceipt(message_id=msg_id, status="SENT", error=None)
 
-    async def edit_message(self, chat_id: str, message_id: str, text: str) -> TelegramDeliveryReceipt:
-        self.edits.append({"chat_id": chat_id, "message_id": message_id, "text": text})
+    async def edit_message(self, chat_id: str, message_id: str, text: str, *args, **kwargs) -> TelegramDeliveryReceipt:
+        self.edits.append({"chat_id": chat_id, "message_id": message_id, "text": text, "kwargs": kwargs})
         return TelegramDeliveryReceipt(message_id=str(message_id), status="SENT", error=None)
 
 

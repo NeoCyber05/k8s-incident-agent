@@ -491,3 +491,59 @@ async def test_new_command_creates_new_adhoc_session(session_factory):
         sess = await SessionRepository(session).get(adhoc_id)
         assert sess is not None
         assert sess.status == SessionStatus.ACTIVE
+
+
+@pytest.mark.asyncio
+async def test_nav_incident_callback_routes_to_discussion(session_factory):
+    chat_id = 2001
+    user_id = 3001
+    _, session_id = await create_incident_with_session(session_factory, title="Sự cố Out Of Memory")
+
+    telegram = FakeTelegramClient()
+    chat_service = FakeSessionChatService(session_factory)
+    worker = TelegramChatWorker(
+        session_factory,
+        session_chat_service=chat_service,
+        telegram_client=telegram,
+    )
+
+    # 1. User clicks on incident navigation button
+    async with session_factory() as session:
+        await TelegramChatRepository(session).enqueue(
+            TelegramInboundUpdate(
+                update_id=50,
+                chat_id=chat_id,
+                user_id=user_id,
+                callback_query_id="cq-inc-1",
+                callback_data=f"nav:incident:{session_id}",
+            )
+        )
+
+    p_nav = await worker.process_next()
+    assert p_nav is not None
+    assert p_nav.state == TelegramUpdateState.COMPLETED.value
+    assert len(telegram.sent) == 1
+    prompt_sent = telegram.sent[0]
+    assert "Đang kết nối vào phiên thảo luận sự cố" in prompt_sent["text"]
+    assert prompt_sent["kwargs"].get("reply_markup") == {"force_reply": True}
+    prompt_msg_id = int(prompt_sent["id"])
+
+    # 2. Reply to that prompt -> should route to incident session
+    async with session_factory() as session:
+        await TelegramChatRepository(session).enqueue(
+            TelegramInboundUpdate(
+                update_id=51,
+                message_id=151,
+                chat_id=chat_id,
+                user_id=user_id,
+                text="Hãy kiểm tra heap memory của service",
+                reply_to_message_id=prompt_msg_id,
+            )
+        )
+
+    p_reply = await worker.process_next()
+    assert p_reply is not None
+    assert p_reply.state == TelegramUpdateState.COMPLETED.value
+    assert len(chat_service.prepared_runs) == 1
+    assert chat_service.prepared_runs[0].session.id == session_id
+    assert chat_service.prepared_runs[0].message == "Hãy kiểm tra heap memory của service"

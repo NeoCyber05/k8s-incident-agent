@@ -816,3 +816,69 @@ def test_014_chat_sessions_migration_upgrade_and_downgrade(monkeypatch):
             assert "adhoc_session_id" not in tg_cols_after
     finally:
         engine.dispose()
+
+
+def test_015_telegram_action_cards_migration_upgrade_and_downgrade(monkeypatch):
+    migration = import_module(
+        "aiops_its.migrations.versions.015_telegram_action_cards"
+    )
+    engine = create_engine("sqlite:///:memory:")
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                """
+                CREATE TABLE action_request (
+                    id VARCHAR(64) PRIMARY KEY
+                )
+                """
+            )
+            connection.exec_driver_sql(
+                """
+                CREATE TABLE chat_session (
+                    id VARCHAR(36) PRIMARY KEY
+                )
+                """
+            )
+
+            operations = Operations(MigrationContext.configure(connection))
+            monkeypatch.setattr(migration, "op", operations)
+
+            migration.upgrade()
+
+            inspector = inspect(connection)
+            tables = set(inspector.get_table_names())
+            assert "telegram_action_card" in tables
+            assert "telegram_action_callback" in tables
+
+            card_cols = {c["name"] for c in inspector.get_columns("telegram_action_card")}
+            assert {
+                "id",
+                "action_request_id",
+                "session_id",
+                "chat_id",
+                "message_id",
+                "desired_action_lock_version",
+                "rendered_action_lock_version",
+                "delivery_state",
+                "claim_token",
+            }.issubset(card_cols)
+
+            cb_cols = {c["name"] for c in inspector.get_columns("telegram_action_callback")}
+            assert {
+                "id",
+                "card_id",
+                "intent",
+                "bound_user_id",
+                "expires_at",
+                "consumed_at",
+                "action_fingerprint_snapshot",
+            }.issubset(cb_cols)
+
+            migration.downgrade()
+
+            downgraded_tables = set(inspect(connection).get_table_names())
+            assert "telegram_action_callback" not in downgraded_tables
+            assert "telegram_action_card" not in downgraded_tables
+    finally:
+        engine.dispose()
+

@@ -110,3 +110,55 @@ async def test_worker_marks_inconclusive_when_mutation_succeeds_without_evidence
     last = await worker.last_request()
     assert last is not None
     assert last.state is ActionState.INCONCLUSIVE
+
+
+@pytest.mark.asyncio
+async def test_worker_persists_verifying_state_to_database(session_factory, runner):
+    req = await approved_request(session_factory)
+
+    observed_state_during_verify = None
+
+    async def mock_verify(request, result):
+        nonlocal observed_state_during_verify
+        async with session_factory() as session:
+            loaded = await ActionRepository(session).get(request.id)
+            if loaded:
+                observed_state_during_verify = loaded.state
+        return VerificationResult(conclusive=True, succeeded=True, evidence=["api"])
+
+    verifier = AsyncMock()
+    verifier.verify = AsyncMock(side_effect=mock_verify)
+
+    worker = ActionWorker(session_factory, runner=runner, verifier=verifier)
+    assert await worker.run_once() is True
+
+    # Check that state was VERIFYING during verification call
+    assert observed_state_during_verify is ActionState.VERIFYING
+
+    # Check that audit log contains 'verifying'
+    from aiops_its.actions.models import ActionAuditModel
+    from sqlalchemy import select
+    async with session_factory() as session:
+        audits = (await session.scalars(
+            select(ActionAuditModel)
+            .where(ActionAuditModel.action_request_id == req.id)
+            .order_by(ActionAuditModel.sequence)
+        )).all()
+        event_types = [a.event_type for a in audits]
+        assert "verifying" in event_types
+
+
+@pytest.mark.asyncio
+async def test_worker_uses_transition_recorder(session_factory, runner):
+    from aiops_its.actions.transitions import ActionTransitionRecorder
+    recorder = AsyncMock(spec=ActionTransitionRecorder)
+
+    await approved_request(session_factory)
+    worker = ActionWorker(session_factory, runner=runner, transition_recorder=recorder)
+    assert await worker.run_once() is True
+
+    # Recorder should have been called for EXECUTING, VERIFYING, SUCCEEDED
+    recorded_states = [call.args[1].state for call in recorder.record.await_args_list]
+    assert ActionState.EXECUTING in recorded_states
+    assert ActionState.VERIFYING in recorded_states
+    assert ActionState.SUCCEEDED in recorded_states

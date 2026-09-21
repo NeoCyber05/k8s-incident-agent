@@ -1,5 +1,4 @@
-from __future__ import annotations
-
+import json
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -8,6 +7,11 @@ import pytest
 
 from aiops_its.agent.chat.schemas import ChatEventEnvelope
 from aiops_its.notifications.telegram import TelegramClient, TelegramDeliveryReceipt
+from aiops_its.telegram_chat.commands import (
+    TELEGRAM_COMMANDS,
+    matches_target_callback,
+    target_callback_token,
+)
 from aiops_its.telegram_chat.delivery import TelegramTimelineDelivery, split_telegram_text
 
 
@@ -269,3 +273,53 @@ async def test_client_exposes_retry_after_and_accepts_noop_edit():
     assert rate_limited.status == "RETRYING"
     assert rate_limited.retry_after == 7
     assert noop_edit.status == "SENT"
+
+
+@pytest.mark.asyncio
+async def test_client_registers_scoped_vietnamese_commands():
+    requests = []
+    client = TelegramClient(
+        bot_token="secret-token",
+        base_url="https://telegram.test",
+        transport=httpx.MockTransport(lambda request: (
+            requests.append(request) or httpx.Response(200, json={"ok": True, "result": True})
+        )),
+    )
+    await client.set_my_commands(
+        list(TELEGRAM_COMMANDS),
+        scope={"type": "chat", "chat_id": 2001},
+        language_code="vi",
+    )
+    assert requests[0].url.path.endswith("/setMyCommands")
+    assert json.loads(requests[0].content)["scope"] == {"type": "chat", "chat_id": 2001}
+    assert json.loads(requests[0].content)["language_code"] == "vi"
+    assert json.loads(requests[0].content)["commands"] == list(TELEGRAM_COMMANDS)
+
+
+@pytest.mark.asyncio
+async def test_client_edits_reply_markup():
+    requests = []
+    client = TelegramClient(
+        bot_token="secret-token",
+        base_url="https://telegram.test",
+        transport=httpx.MockTransport(lambda request: (
+            requests.append(request) or httpx.Response(200, json={"ok": True, "result": True})
+        )),
+    )
+    receipt = await client.edit_message_reply_markup("2001", "77", {"inline_keyboard": []})
+    assert receipt.status == "SENT"
+    assert receipt.message_id == "77"
+    assert requests[0].url.path.endswith("/editMessageReplyMarkup")
+    assert json.loads(requests[0].content) == {
+        "chat_id": "2001",
+        "message_id": 77,
+        "reply_markup": {"inline_keyboard": []},
+    }
+
+
+def test_target_callback_token_and_matching():
+    token = target_callback_token("prod-cluster-01")
+    assert len(token) == 16
+    assert matches_target_callback("prod-cluster-01", token)
+    assert not matches_target_callback("prod-cluster-02", token)
+
