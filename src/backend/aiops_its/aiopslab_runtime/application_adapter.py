@@ -83,7 +83,7 @@ class KubernetesApplicationAdapter:
         # 1. Read Pods in namespace
         cmd_pods = f"kubectl get pods -n {spec.namespace} -o json"
         pods_raw = kubectl.exec_command(cmd_pods)
-        if not pods_raw or "error" in pods_raw.lower() or "not found" in pods_raw.lower():
+        if not pods_raw:
             return TargetObservation(
                 workloads=tuple(WorkloadStatus(name=w, ready=False) for w in spec.health.required_workloads),
                 endpoints=tuple(EndpointStatus(name=s, ready=False) for s in spec.health.required_services),
@@ -99,6 +99,18 @@ class KubernetesApplicationAdapter:
             pod_data = json.loads(pods_raw)
             pod_items = pod_data.get("items", [])
         except Exception as exc:
+            lowered = pods_raw.lower()
+            if "error" in lowered or "not found" in lowered:
+                return TargetObservation(
+                    workloads=tuple(WorkloadStatus(name=w, ready=False) for w in spec.health.required_workloads),
+                    endpoints=tuple(EndpointStatus(name=s, ready=False) for s in spec.health.required_services),
+                    telemetry_fresh=False,
+                    telemetry_observed_at=None,
+                    baseline_success_ratio=0.0,
+                    is_ready=False,
+                    reason_code="KUBERNETES_UNAVAILABLE",
+                    error_message=f"Failed to query pods in namespace {spec.namespace}: {pods_raw}",
+                )
             return TargetObservation(
                 workloads=tuple(WorkloadStatus(name=w, ready=False) for w in spec.health.required_workloads),
                 endpoints=tuple(EndpointStatus(name=s, ready=False) for s in spec.health.required_services),

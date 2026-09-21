@@ -23,7 +23,8 @@ RUN curl -fsSL https://get.helm.sh/helm-v3.16.3-linux-amd64.tar.gz | tar -xz -C 
 
 # Install python dependencies
 RUN pip install --no-cache-dir --default-timeout=1000 --retries=10 \
-    fastapi uvicorn pydantic pydantic-settings pyyaml httpx prometheus-client
+    fastapi uvicorn pydantic pydantic-settings sqlalchemy asyncpg pyyaml httpx prometheus-client \
+    kubernetes rich
 
 COPY src/backend /app/src/backend
 COPY AIOpsLab /app/AIOpsLab

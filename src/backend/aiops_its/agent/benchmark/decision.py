@@ -35,6 +35,15 @@ def _observe_skill_text() -> str:
     return ""
 
 
+def _mitigate_skill_text() -> str:
+    current = Path(__file__).resolve()
+    for parent in current.parents:
+        candidate = parent / "skills" / "aiopslab-mitigate" / "SKILL.md"
+        if candidate.is_file():
+            return candidate.read_text(encoding="utf-8")[:_SKILL_CHARS]
+    return ""
+
+
 class LiteLlmBenchmarkDecision:
     """Turn an observation plus benchmark state into one fenced AIOpsLab action."""
 
@@ -93,16 +102,27 @@ class LiteLlmBenchmarkDecision:
         family = str(state.get("task_family") or "").strip()
         if family:
             parts.append(f"Task family: {family}")
+        if family == "mitigation":
+            parts.extend([
+                "",
+                "Mitigation instructions:",
+                "- Inspect the issue using read actions or kubectl commands via exec_shell.",
+                "- Remediate the issue using exec_shell (e.g. kubectl patch, kubectl set image, etc.).",
+                "- Once the fix is applied and verified, call submit() with no arguments.",
+                "- Do not call submit() before executing at least one remediation exec_shell command.",
+            ])
         if action_lines:
             parts.extend(["", "Advertised actions:", *action_lines])
         if skill:
-            parts.extend(["", "Observe playbook:", skill])
+            playbook_name = "Mitigate playbook:" if family == "mitigation" else "Observe playbook:"
+            parts.extend(["", playbook_name, skill])
         return "\n".join(parts)
 
     async def __call__(self, observation: str, state: BenchmarkGraphState | Mapping[str, Any]) -> str:
         merged = dict(state)
         if not merged.get("skill_catalog"):
-            skill = _observe_skill_text()
+            family = str(merged.get("task_family") or "")
+            skill = _mitigate_skill_text() if family == "mitigation" else _observe_skill_text()
             if not bool(merged.get("allow_write")):
                 skill = "\n".join(
                     line for line in skill.splitlines() if "exec_shell" not in line.lower()

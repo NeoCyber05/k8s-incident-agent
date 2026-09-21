@@ -38,6 +38,8 @@ try {
     if ($rawKube) {
         # Replace 127.0.0.1 and localhost with host.docker.internal for container networking
         $containerKube = $rawKube -replace "https://127.0.0.1:", "https://host.docker.internal:" -replace "https://localhost:", "https://host.docker.internal:"
+        # Keep certificate verification bound to the original Kind API identity.
+        $containerKube = $containerKube -replace "(?m)^(\s*)server: (https://host\.docker\.internal:\d+)\s*$", "`$1tls-server-name: 127.0.0.1`r`n`$1server: `$2"
         [System.IO.File]::WriteAllText($KubeconfigContainer, $containerKube)
         $env:KUBECONFIG_HOST_PATH = $KubeconfigContainer
         Write-Host "Wrote container kubeconfig to $KubeconfigContainer."

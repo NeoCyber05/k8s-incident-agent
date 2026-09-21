@@ -64,6 +64,32 @@ async def test_adapter_observe_ready_pods(catalog):
 
 
 @pytest.mark.asyncio
+async def test_adapter_accepts_ready_pods_with_historical_error_state(catalog):
+    spec = catalog.get("hotel-reservation")
+    import json
+
+    pod_items = []
+    for workload in spec.health.required_workloads:
+        pod_items.append({
+            "metadata": {"name": f"{workload}-12345-abcde"},
+            "status": {
+                "phase": "Running",
+                "conditions": [{"type": "Ready", "status": "True"}],
+                "containerStatuses": [{
+                    "ready": True,
+                    "lastState": {"terminated": {"reason": "Error"}},
+                }],
+            },
+        })
+
+    adapter = KubernetesApplicationAdapter(kubectl=MockKubeCtl(json.dumps({"items": pod_items})))
+    observation = await adapter.observe(spec)
+
+    assert observation.is_ready is True
+    assert observation.reason_code is None
+
+
+@pytest.mark.asyncio
 async def test_adapter_observe_unready_pods(catalog):
     spec = catalog.get("hotel-reservation")
     import json

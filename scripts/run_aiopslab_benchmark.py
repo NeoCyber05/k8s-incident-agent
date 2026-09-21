@@ -39,7 +39,18 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="Problem IDs (default: Hotel Reservation detection, localization, analysis)",
     )
+    parser.add_argument(
+        "--family",
+        choices=["default", "mitigation"],
+        default=None,
+        help="Run a preset problem family (e.g. mitigation)",
+    )
     parser.add_argument("--max-steps", type=int, default=12)
+    parser.add_argument(
+        "--allow-write",
+        action="store_true",
+        help="Allow write actions (required for mitigation)",
+    )
     parser.add_argument(
         "--stub",
         action="store_true",
@@ -58,6 +69,7 @@ async def main() -> int:
 
     from aiops_its.agent.benchmark.runner import (
         DEFAULT_PROBLEMS,
+        MITIGATION_PROBLEMS,
         run_problem,
         summarize_payload,
         write_summary,
@@ -70,19 +82,34 @@ async def main() -> int:
 
         runtime_url = getattr(settings, "AIOPSLAB_RUNTIME_URL", None) or os.getenv("AIOPSLAB_RUNTIME_URL")
         if runtime_url:
+            if "aiopslab-runtime" in runtime_url:
+                runtime_url = runtime_url.replace("aiopslab-runtime", "127.0.0.1")
             runtime = AIOpsLabRuntimeClient(runtime_url)
     except Exception:
         runtime = None
 
-    problems = tuple(args.problems) if args.problems else DEFAULT_PROBLEMS
+    if args.problems:
+        problems = tuple(args.problems)
+    elif args.family == "mitigation":
+        problems = MITIGATION_PROBLEMS
+    else:
+        problems = DEFAULT_PROBLEMS
+
+    allow_write = args.allow_write or (args.family == "mitigation") or any("-mitigation-" in p for p in problems)
+
     rows = []
     exit_code = 0
+    results_dir = AIOPSLAB_ROOT / "aiopslab" / "data" / "results"
+    model = None if args.stub else settings.LLM_MODEL
+    prefix = "vietops-mitigation" if args.family == "mitigation" or all("-mitigation-" in p for p in problems) else "latest"
+
     for problem_id in problems:
         print(f"== Running {problem_id} ==")
         payload = await run_problem(
             problem_id,
             max_steps=args.max_steps,
             stub=args.stub,
+            allow_write=allow_write,
             runtime=runtime,
         )
         row = summarize_payload(payload)
@@ -90,11 +117,9 @@ async def main() -> int:
         print(row)
         if payload.get("failure"):
             exit_code = 1
+        summary_path = write_summary(rows, results_dir, model=model, prefix=prefix)
 
-    results_dir = AIOPSLAB_ROOT / "aiopslab" / "data" / "results"
-    model = None if args.stub else settings.LLM_MODEL
-    summary_path = write_summary(rows, results_dir, model=model)
-    print(f"Summary written to {summary_path}")
+    print(f"Final summary written to {summary_path}")
     return exit_code
 
 

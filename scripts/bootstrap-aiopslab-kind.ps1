@@ -28,12 +28,21 @@ if (-not (Test-DockerEngine)) {
 
 Write-Host "Docker engine is ready."
 
-$clusters = @(kind get clusters 2>$null)
-if ($LASTEXITCODE -ne 0) {
+if (-not (Get-Command kind -ErrorAction SilentlyContinue)) {
     Write-Error "kind is not available on PATH."
     exit 1
 }
 
+$savedPreference = $ErrorActionPreference
+try {
+    # An empty Kind installation reports "No kind clusters found" on stderr;
+    # that is a normal create path, not a bootstrap failure.
+    $ErrorActionPreference = "Continue"
+    $clusters = @(kind get clusters 2>$null)
+    $kindListExit = $LASTEXITCODE
+} finally {
+    $ErrorActionPreference = $savedPreference
+}
 $requiredPorts = @("32000", "32001", "32002", "32010", "32011")
 
 if ($clusters -notcontains "kind") {

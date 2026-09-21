@@ -86,3 +86,40 @@ def test_system_prompt_lists_only_advertised_actions_and_forbids_ground_truth():
     assert "expected" not in prompt.lower()
     assert "geo" in prompt
     assert "frontend" in prompt
+
+
+def test_system_prompt_for_mitigation_includes_instructions_and_playbook():
+    prompt = LiteLlmBenchmarkDecision.build_system_prompt(
+        {
+            "problem_desc": "Hotel Reservation Mitigation",
+            "instructions": "submit() when done",
+            "available_actions": {
+                "exec_shell": {"description": "shell command"},
+                "submit": {"description": "submit"},
+            },
+            "task_family": "mitigation",
+            "namespace": "test-hotel-reservation",
+            "advertised_components": ["geo"],
+            "allow_write": True,
+        }
+    )
+    assert "Mitigation instructions:" in prompt
+    assert "exec_shell" in prompt
+    assert "submit()" in prompt
+
+
+def test_stub_decision_supports_mitigation():
+    from aiops_its.agent.benchmark.runner import stub_decision
+
+    action_step0 = stub_decision(
+        "observe",
+        {"task_family": "mitigation", "step": 0, "namespace": "test-hotel-reservation"},
+    )
+    assert action_step0.name == "exec_shell"
+    assert "test-hotel-reservation" in action_step0.args[0]
+
+    action_step1 = stub_decision(
+        "observe",
+        {"task_family": "mitigation", "step": 1, "namespace": "test-hotel-reservation"},
+    )
+    assert "submit()" in action_step1

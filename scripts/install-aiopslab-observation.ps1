@@ -9,17 +9,30 @@ Write-Host "=================================================================" -
 Write-Host "  Installing AIOpsLab In-Cluster Observation Plane" -ForegroundColor Cyan
 Write-Host "=================================================================" -ForegroundColor Cyan
 
+function Test-KubernetesResource {
+    param([Parameter(Mandatory = $true)][string[]]$Arguments)
+
+    $savedPreference = $ErrorActionPreference
+    try {
+        # kubectl writes a not-found diagnostic to stderr for an expected miss.
+        # Keep the caller fail-fast while treating that probe as a boolean check.
+        $ErrorActionPreference = "Continue"
+        & kubectl @Arguments 2>$null | Out-Null
+        return $LASTEXITCODE -eq 0
+    } finally {
+        $ErrorActionPreference = $savedPreference
+    }
+}
+
 # 1. Ensure observe namespace exists
-$nsCheck = kubectl get ns observe 2>$null
-if ($LASTEXITCODE -ne 0) {
+if (-not (Test-KubernetesResource -Arguments @("get", "ns", "observe"))) {
     Write-Host "Creating namespace 'observe'..."
     kubectl create namespace observe | Out-Null
 }
 
 # 2. Ensure target namespaces exist and opt into Istio sidecar injection
 foreach ($targetNs in @("test-hotel-reservation", "test-social-network")) {
-    $tCheck = kubectl get ns $targetNs 2>$null
-    if ($LASTEXITCODE -ne 0) {
+    if (-not (Test-KubernetesResource -Arguments @("get", "ns", $targetNs))) {
         Write-Host "Creating target namespace '$targetNs'..."
         kubectl create namespace $targetNs | Out-Null
     }
@@ -42,10 +55,18 @@ $manifests = @(
     (Join-Path $ObsDir "istio-telemetry.yaml"),
     (Join-Path $ObsDir "gateway-services.yaml")
 )
+$hasIstioTelemetry = Test-KubernetesResource -Arguments @(
+    "get", "crd", "telemetries.telemetry.istio.io"
+)
 
 foreach ($manifest in $manifests) {
     if (Test-Path $manifest) {
-        Write-Host "Applying manifest: $(Split-Path $manifest -Leaf)..."
+        $manifestName = Split-Path $manifest -Leaf
+        if ($manifestName -eq "istio-telemetry.yaml" -and -not $hasIstioTelemetry) {
+            Write-Host "Skipping Istio telemetry because its CRD is not installed." -ForegroundColor Yellow
+            continue
+        }
+        Write-Host "Applying manifest: $manifestName..."
         kubectl apply -f $manifest 2>$null | Out-Null
     }
 }

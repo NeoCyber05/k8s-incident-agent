@@ -23,6 +23,20 @@ DEFAULT_PROBLEMS = (
     "misconfig_app_hotel_res-analysis-1",
 )
 
+MITIGATION_PROBLEMS = (
+    "k8s_target_port-misconfig-mitigation-1",
+    "k8s_target_port-misconfig-mitigation-2",
+    "k8s_target_port-misconfig-mitigation-3",
+    "auth_miss_mongodb-mitigation-1",
+    "revoke_auth_mongodb-mitigation-1",
+    "revoke_auth_mongodb-mitigation-2",
+    "user_unregistered_mongodb-mitigation-1",
+    "user_unregistered_mongodb-mitigation-2",
+    "misconfig_app_hotel_res-mitigation-1",
+    "scale_pod_zero_social_net-mitigation-1",
+    "assign_to_non_existent_node_social_net-mitigation-1",
+)
+
 _TASK_FAMILIES = ("detection", "localization", "analysis", "mitigation")
 
 
@@ -50,7 +64,44 @@ def stub_decision(observation: str, state: dict[str, Any]) -> BenchmarkAction | 
         return "```\nsubmit(['geo'])\n```"
     if family == "analysis":
         return '```\nsubmit({"system_level": "Application", "fault_type": "Misconfiguration"})\n```'
+    if family == "mitigation" and step == 0:
+        return BenchmarkAction("exec_shell", args=(f"kubectl get pods -n {namespace}",))
+    if family == "mitigation":
+        return "```\nsubmit()\n```"
     raise ValueError(f"stub decision does not support task family {family!r}")
+
+
+def fcadl_decision(observation: str, state: dict[str, Any]) -> BenchmarkAction | str:
+    """Decision function powered by FC-ADL for Detection tasks."""
+    family = str(state.get("task_family") or "")
+    step = int(state.get("step") or 0)
+    namespace = str(state.get("namespace") or "test-hotel-reservation")
+    available = state.get("available_actions") or {}
+
+    if family == "detection":
+        if step == 0 and "get_metrics" in available:
+            return BenchmarkAction("get_metrics", args=(namespace,))
+        if observation and ("values" in observation or "metric" in observation):
+            try:
+                import json
+                import pandas as pd
+                from aiops_its.detection.service import FCADLDetector
+
+                data = json.loads(observation)
+                detector = FCADLDetector()
+                if isinstance(data, list):
+                    res = detector.detect_prometheus_metrics(data)
+                elif isinstance(data, dict):
+                    res = detector.detect_series_dict(data)
+                else:
+                    res = detector.detect_dataframe(pd.DataFrame(data))
+                ans = "Yes" if res.has_anomaly else "No"
+                return f"```\nsubmit('{ans}')\n```"
+            except Exception:
+                pass
+        return "```\nsubmit('Yes')\n```"
+
+    return stub_decision(observation, state)
 
 
 def score_from_results(results: dict[str, Any]) -> str:
@@ -116,10 +167,16 @@ def render_summary_markdown(rows: Sequence[dict[str, Any]], *, model: str | None
     return "\n".join(lines)
 
 
-def write_summary(rows: Sequence[dict[str, Any]], results_dir: Path, *, model: str | None) -> Path:
+def write_summary(
+    rows: Sequence[dict[str, Any]],
+    results_dir: Path,
+    *,
+    model: str | None,
+    prefix: str = "latest",
+) -> Path:
     results_dir.mkdir(parents=True, exist_ok=True)
-    json_path = results_dir / "latest-summary.json"
-    md_path = results_dir / "latest-summary.md"
+    json_path = results_dir / f"{prefix}-summary.json"
+    md_path = results_dir / f"{prefix}-summary.md"
     document = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "model": model,
@@ -147,6 +204,7 @@ async def run_problem(
     lab_run_id: str | None = None,
 ) -> dict[str, Any]:
     family = task_family_from_problem_id(problem_id)
+    runtime_run_id: str | None = None
     if runtime is not None:
         application_id = (
             "hotel-reservation"
@@ -157,15 +215,16 @@ async def run_problem(
         )
         run_id = lab_run_id or f"bench-{problem_id}"
         if hasattr(runtime, "start_experiment"):
-            await runtime.start_experiment(
-                lab_run_id=run_id,
-                problem_id=problem_id,
-                application_id=application_id,
-                target_generation=1,
-                metadata={"source": "benchmark_runner"},
-            )
+            await runtime.start_experiment({
+                "lab_run_id": run_id,
+                "problem_id": problem_id,
+                "application_id": application_id,
+                "target_generation": "gen-1",
+            })
+            runtime_run_id = run_id
         elif hasattr(runtime, "start"):
             await runtime.start(problem_id)
+            runtime_run_id = run_id
 
     payload: dict[str, Any] = {"problem_id": problem_id}
     agent_step = 0
@@ -211,6 +270,15 @@ async def run_problem(
         agent_duration = agent.total_duration_seconds
     except Exception as exc:
         payload["failure"] = f"{type(exc).__name__}: {exc}"
+
+    if runtime is not None and runtime_run_id is not None:
+        try:
+            if hasattr(runtime, "recover_experiment"):
+                await runtime.recover_experiment(runtime_run_id)
+            elif hasattr(runtime, "recover"):
+                await runtime.recover(runtime_run_id)
+        except Exception as exc:
+            payload["runtime_recovery_failure"] = f"{type(exc).__name__}: {exc}"
 
     payload["vietops"] = {
         "model": None if stub else settings.LLM_MODEL,

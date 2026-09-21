@@ -1,0 +1,162 @@
+"""High-level detector service for FC-ADL."""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional, Union
+import numpy as np
+import pandas as pd
+
+from aiops_its.detection.fc_adl import detect_fcadl, localize_root_causes
+from aiops_its.detection.schemas import DetectionResult, FCADLConfig
+from aiops_its.platform_kernel.observability import get_logger
+
+logger = get_logger("aiops_its.detection.service")
+
+
+class FCADLDetector:
+    """Service wrapping the FC-ADL anomaly detection and localization pipeline."""
+
+    def __init__(self, default_config: Optional[FCADLConfig] = None) -> None:
+        self.config = default_config or FCADLConfig()
+
+    def detect_dataframe(
+        self,
+        df: pd.DataFrame,
+        config: Optional[FCADLConfig] = None,
+        timestamps: Optional[List[Any]] = None,
+    ) -> DetectionResult:
+        """Run FC-ADL detection on a multivariate DataFrame.
+
+        Parameters:
+        - df: DataFrame where rows are time steps, columns are metric / service signals.
+        - config: Optional override for default config.
+        - timestamps: Optional list of timestamps corresponding to DataFrame rows.
+        """
+        cfg = config or self.config
+
+        # Clean non-numeric columns if any
+        numeric_df = df.select_dtypes(include=[np.number])
+        if numeric_df.empty or numeric_df.shape[1] < 2:
+            logger.warning(
+                "FC-ADL requires at least 2 numeric variables, found %d",
+                numeric_df.shape[1],
+            )
+            return DetectionResult(
+                has_anomaly=False,
+                changepoint_index=None,
+                total_windows=0,
+                execution_time_seconds=0.0,
+            )
+
+        var_map = {idx: col for idx, col in enumerate(numeric_df.columns)}
+
+        anomaly_seq, changepoint, labels, r_dict, exec_time = detect_fcadl(
+            numeric_df,
+            win=cfg.window_size,
+            step=cfg.step,
+            thr=cfg.threshold,
+            eps=cfg.affinity_eps,
+            min_samples=cfg.min_samples,
+            min_cluster_size=cfg.min_cluster_size,
+            diff_threshold=cfg.diff_threshold,
+        )
+
+        has_anomaly = changepoint is not None
+
+        # Localization if anomaly detected
+        top_services: List[str] = []
+        if has_anomaly and changepoint is not None and r_dict:
+            top_services = localize_root_causes(
+                r_dict=r_dict,
+                labels=labels,
+                changepoint=changepoint,
+                var_map=var_map,
+                top_k=cfg.top_k,
+                thr=cfg.threshold,
+            )
+
+        # Compute changepoint timestamp if available
+        changepoint_ts: Optional[str] = None
+        if has_anomaly and changepoint is not None and timestamps:
+            # The changepoint window index maps to approx timestamps[changepoint * step]
+            ts_idx = min(len(timestamps) - 1, changepoint * cfg.step)
+            changepoint_ts = str(timestamps[ts_idx])
+
+        return DetectionResult(
+            has_anomaly=has_anomaly,
+            changepoint_index=changepoint,
+            changepoint_timestamp=changepoint_ts,
+            labels=labels,
+            anomaly_sequence=anomaly_seq,
+            total_windows=len(labels),
+            execution_time_seconds=exec_time,
+            top_anomalous_services=top_services,
+            metadata={
+                "variables": list(numeric_df.columns),
+                "n_samples": len(numeric_df),
+                "window_size": cfg.window_size,
+            },
+        )
+
+    def detect_prometheus_metrics(
+        self,
+        metrics_results: List[Dict[str, Any]],
+        config: Optional[FCADLConfig] = None,
+        service_label_key: str = "service",
+    ) -> DetectionResult:
+        """Run FC-ADL detection on Prometheus range query results.
+
+        Parameters:
+        - metrics_results: list of Prometheus metric results (from /api/v1/query_range).
+        - config: Optional override for default config.
+        - service_label_key: label key used to identify service / pod (e.g. 'service', 'pod', or '__name__').
+        """
+        if not metrics_results:
+            return DetectionResult(
+                has_anomaly=False,
+                changepoint_index=None,
+                total_windows=0,
+                execution_time_seconds=0.0,
+            )
+
+        # Parse Prometheus matrix data into DataFrame
+        records: Dict[float, Dict[str, float]] = {}
+        for item in metrics_results:
+            metric_meta = item.get("metric", {})
+            name = (
+                metric_meta.get(service_label_key)
+                or metric_meta.get("pod")
+                or metric_meta.get("__name__")
+                or f"metric_{len(records)}"
+            )
+            values = item.get("values", [])
+            for ts, val in values:
+                ts_float = float(ts)
+                if ts_float not in records:
+                    records[ts_float] = {}
+                try:
+                    records[ts_float][name] = float(val)
+                except (ValueError, TypeError):
+                    pass
+
+        if not records:
+            return DetectionResult(
+                has_anomaly=False,
+                changepoint_index=None,
+                total_windows=0,
+                execution_time_seconds=0.0,
+            )
+
+        df = pd.DataFrame.from_dict(records, orient="index").sort_index()
+        timestamps = [str(ts) for ts in df.index]
+
+        return self.detect_dataframe(df, config=config, timestamps=timestamps)
+
+    def detect_series_dict(
+        self,
+        series: Dict[str, List[float]],
+        config: Optional[FCADLConfig] = None,
+    ) -> DetectionResult:
+        """Run FC-ADL detection on a dictionary of metric name -> value list."""
+        df = pd.DataFrame(series)
+        return self.detect_dataframe(df, config=config)
