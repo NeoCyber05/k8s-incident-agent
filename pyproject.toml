@@ -23,6 +23,7 @@ dependencies = [
     "cryptography>=43.0.0",
     "PyYAML>=6.0",
     "kubernetes-asyncio>=31.1.0,<32",
+    "fse-baro==0.2.2",
     "numpy>=1.26.0",
     "scipy>=1.11.0",
     "pandas>=2.0.0",
@@ -43,7 +44,7 @@ build-backend = "setuptools.build_meta"
 
 [tool.pytest.ini_options]
 minversion = "7.0"
-addopts = "-ra -q"
+addopts = "-ra -q --import-mode=importlib"
 testpaths = ["tests"]
 pythonpath = [
     ".",
