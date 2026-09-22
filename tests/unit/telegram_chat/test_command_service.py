@@ -248,11 +248,18 @@ async def test_start_command_copy_reflects_auto_read_and_approval_for_changes(se
     handled = await service.handle_command(update, "/start")
     assert handled is True
     assert len(telegram.sent) == 1
-    sent = telegram.sent[0]["text"]
+    sent = telegram.sent[0]
     # Verify copy no longer claims read-only only, but mentions automatic read and human approval for changes
-    assert "chỉ sử dụng công cụ đọc dữ liệu" not in sent
-    assert "đọc" in sent.lower()
-    assert "phê duyệt" in sent.lower()
+    assert "chỉ sử dụng công cụ đọc dữ liệu" not in sent["text"]
+    assert "đọc" in sent["text"].lower()
+    assert "phê duyệt" in sent["text"].lower()
+    assert "Trung tâm vận hành" in sent["text"]
+    assert callback_labels(sent["kwargs"].get("reply_markup")) == [
+        "Mục tiêu",
+        "Sự cố · 0",
+        "Chờ duyệt · 0",
+        "Phiên mới",
+    ]
 
 
 @pytest.mark.asyncio

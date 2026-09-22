@@ -9,3 +9,10 @@ sources:
     alertmanager_url: http://host.docker.internal:32001
     loki_url: http://host.docker.internal:32002
     cluster: kind-kind
+    trace_endpoints:
+      test-hotel-reservation:
+        backend: jaeger
+        url: http://host.docker.internal:32003
+      test-social-network:
+        backend: jaeger
+        url: http://host.docker.internal:32004

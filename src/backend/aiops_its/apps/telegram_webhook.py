@@ -35,15 +35,29 @@ async def execute(
             )
         webhook_result = await telegram.set_webhook(url, secret)
         allowed_chat_ids = getattr(config, "telegram_allowed_chat_ids", frozenset())
+        menu_buttons_configured = 0
         for chat_id in sorted(allowed_chat_ids):
+            scope = {"type": "chat", "chat_id": chat_id}
             await telegram.set_my_commands(
                 list(TELEGRAM_COMMANDS),
-                scope={"type": "chat", "chat_id": chat_id},
+                scope=scope,
+                language_code=None,
+            )
+            await telegram.set_my_commands(
+                list(TELEGRAM_COMMANDS),
+                scope=scope,
                 language_code="vi",
             )
+            if chat_id > 0:
+                await telegram.set_chat_menu_button(
+                    chat_id,
+                    menu_button={"type": "commands"},
+                )
+                menu_buttons_configured += 1
         return {
             "webhook": webhook_result,
             "command_scopes_configured": len(allowed_chat_ids),
+            "menu_buttons_configured": menu_buttons_configured,
         }
     if action == "info":
         return await telegram.get_webhook_info()
