@@ -33,3 +33,13 @@ Knowledge-Augmented Generation
 
 [Agentic IoT: Architectures, Applications, and Challenges Toward the Internet of Agents](https://arxiv.org/pdf/2607.04219v1)
 ![alt text](img/image-2.png)
+
+
+
+
+
+
+
+
+
+

@@ -1,0 +1,11 @@
+# PromQL is configuration-owned. Runtime values are limited to sanitized
+# service/application/environment labels by MetricQueryRegistry.
+default_metric_query: generic_request_rate
+
+metric_queries:
+  http_requests_5xx_rate:
+    query: 'sum(rate(http_requests_total{service="{service}",status=~"5.."}[1m]))'
+  http_request_p95_latency:
+    query: 'histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{service="{service}"}[1m])))'
+  generic_request_rate:
+    query: 'sum(rate(http_requests_total{service="{service}"}[1m]))'

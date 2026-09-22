@@ -1,0 +1,40 @@
+
+node_modules/
+dist/
+build/
+.env
+.env.*
+!.env.example
+
+# Local environments, caches and generated artifacts
+**/.venv/
+**/venv/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+.tmp-pytest/
+.codegraph/
+.licenses/
+.superpowers/
+docs/superpowers/
+infra/local/logs/*
+*.exe
+*.log
+.tmp-*
+AIOpsLab/
+repo_reference/
+.agents/
+.artifacts/aiopslab/
+
+
+# Local credentials and API-key material
+**/apikey*/
+**/api_key*/
+
+# Internal documentation excluded from git tracking
+docs/ROAD_MAP.md
+docs/road_map.md
+docs/TECH_STACK.md
+docs/tech_stack.md
+docs/BUSINESS_REQUIREMENTS.md
+docs/architecture/2026-08-30-langgraph-multi-agent-rca-design.md

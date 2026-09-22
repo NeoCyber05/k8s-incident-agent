@@ -1,0 +1,25 @@
+groups:
+  - name: sample-service
+    rules:
+      - alert: HighErrorRate
+        expr: sum(rate(http_requests_total{service="sample-service",status=~"5.."}[1m])) > 0.1
+        for: 10s
+        labels:
+          severity: critical
+          service: sample-service
+          environment: development
+          log_type: application_json
+        annotations:
+          summary: Sample service error rate is high
+          runbook_hint: inspect_error_logs
+      - alert: HighRequestLatency
+        expr: histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{service="sample-service"}[1m]))) > 1
+        for: 10s
+        labels:
+          severity: warning
+          service: sample-service
+          environment: development
+          log_type: application_json
+        annotations:
+          summary: Sample service p95 latency is high
+          runbook_hint: inspect_latency_metrics

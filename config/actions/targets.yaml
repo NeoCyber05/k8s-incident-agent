@@ -1,0 +1,34 @@
+# Allowlisted action targets. This file must not contain credentials.
+targets:
+  - id: primary-payments
+    cluster: primary
+    namespaces: [payments]
+    resource_kinds: [Deployment, StatefulSet, Service, ConfigMap, Pod]
+    actions:
+      - restart_workload
+      - scale_workload
+      - rollout_undo
+      - patch_workload_image
+      - patch_service_target_port
+      - patch_config_value
+      - delete_failed_pod
+  - id: hotel-reservation
+    cluster: primary
+    namespaces: [test-hotel-reservation]
+    resource_kinds: [Deployment, StatefulSet, Service, ConfigMap, Pod]
+    actions:
+      - restart_workload
+      - scale_workload
+      - rollout_undo
+      - patch_workload_image
+      - patch_service_target_port
+      - patch_config_value
+      - delete_failed_pod
+      - start_lab_run
+      - recover_lab_run
+      - cancel_lab_run
+      - execute_lab_shell
+      - submit_benchmark_detection
+      - submit_benchmark_localization
+      - submit_benchmark_analysis
+      - submit_benchmark_mitigation

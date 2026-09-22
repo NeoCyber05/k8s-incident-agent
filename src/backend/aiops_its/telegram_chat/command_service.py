@@ -1,0 +1,478 @@
+"""Guided Command Center command and navigation service for Telegram."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import re
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from aiops_its.actions.domain import ActionRequest, ActionState
+from aiops_its.actions.repository import ActionRepository
+from aiops_its.chat_sessions.domain import (
+    ActorSource,
+    BindingKind,
+    ChatActor,
+    ScopeType,
+    SessionKind,
+    SessionScope,
+    SessionStatus,
+)
+from aiops_its.chat_sessions.repository import SessionRepository
+from aiops_its.notifications.telegram import TelegramClient, TelegramDeliveryReceipt
+from aiops_its.platform_kernel.observability import get_logger
+from aiops_its.targets.models import OperationalTargetSummary
+from aiops_its.targets.resolver import OperationalTargetResolver
+from aiops_its.telegram_chat.action_models import TelegramActionCardModel
+from aiops_its.telegram_chat.action_presenter import ActionCardCallbacks, render_action_card
+from aiops_its.telegram_chat.action_repository import TelegramActionCardRepository
+from aiops_its.telegram_chat.commands import matches_target_callback
+from aiops_its.telegram_chat.menu_presenter import (
+    TelegramView,
+    render_command_center,
+    render_incident_list,
+    render_pending_actions,
+    render_target_list,
+)
+from aiops_its.telegram_chat.persistence import TelegramChatUpdateModel
+from aiops_its.telegram_chat.repository import TelegramChatRepository
+
+logger = get_logger("aiops_its.telegram_chat.command_service")
+
+_START_MESSAGE = (
+    "Trợ lý vận hành AIOps-ITS\n"
+    "Bạn có thể yêu cầu kiểm tra metrics, logs, cảnh báo, runbook hoặc các phiên kịch bản.\n"
+    "Các lệnh đọc dữ liệu được thực thi tự động; mọi hành động thay đổi hệ thống đều cần được phê duyệt."
+)
+_HELP_MESSAGE = (
+    "Lệnh hỗ trợ AIOps-ITS\n"
+    "/start — giới thiệu khả năng và cơ chế phê duyệt\n"
+    "/menu — mở trung tâm vận hành\n"
+    "/targets — danh sách target vận hành\n"
+    "/incidents — xem sự cố đang mở\n"
+    "/pending — xem hành động chờ duyệt\n"
+    "/new — khởi tạo phiên trao đổi mới\n"
+    "/help — hiển thị hướng dẫn sử dụng"
+)
+_RESET_MESSAGE = "Ngữ cảnh hội thoại của bạn đã được làm mới (giữ nguyên target đã chọn)."
+_NEW_SESSION_MESSAGE = "Đã khởi tạo phiên hội thoại mới."
+
+_TARGET_NAV_RE = re.compile(r"^nav:target:([0-9a-f]{16})$")
+_INCIDENT_NAV_RE = re.compile(r"^nav:incident:([A-Za-z0-9_-]{1,64})$")
+_ACTION_NAV_RE = re.compile(r"^nav:action:([A-Za-z0-9_-]{1,64})$")
+
+
+class TelegramCommandService:
+    """Handles Guided Command Center native commands and navigation callbacks."""
+
+    def __init__(
+        self,
+        session_factory: async_sessionmaker[AsyncSession],
+        telegram_client: TelegramClient,
+        target_resolver: OperationalTargetResolver,
+    ) -> None:
+        self.session_factory = session_factory
+        self.telegram_client = telegram_client
+        self.target_resolver = target_resolver
+
+    async def handle_command(self, update: TelegramChatUpdateModel, command: str) -> bool:
+        """Handle a supported slash command."""
+        handlers = self._command_handlers()
+        handler = handlers.get(command)
+        if handler is None and command.startswith("/target"):
+            handler = self._cmd_target
+
+        if handler is None:
+            return False
+
+        await handler(update)
+        async with self.session_factory() as session:
+            await TelegramChatRepository(session).mark_completed(update.update_id)
+        return True
+
+    async def handle_navigation(self, update: TelegramChatUpdateModel) -> bool:
+        """Handle menu: and nav: callbacks."""
+        if update.callback_query_id and hasattr(self.telegram_client, "answer_callback_query"):
+            try:
+                await self.telegram_client.answer_callback_query(str(update.callback_query_id))
+            except Exception as ex:
+                logger.warning("Failed to answer callback query %s: %s", update.callback_query_id, ex)
+
+        data = update.callback_data or ""
+        handler = self._navigation_handler(data)
+        if handler is None:
+            return False
+
+        await handler(update, data)
+        async with self.session_factory() as session:
+            await TelegramChatRepository(session).mark_completed(update.update_id)
+        return True
+
+    def _command_handlers(self) -> dict[str, Any]:
+        return {
+            "/start": self._cmd_start,
+            "/help": self._cmd_help,
+            "/menu": self._cmd_menu,
+            "/targets": self._cmd_targets,
+            "/incidents": self._cmd_incidents,
+            "/pending": self._cmd_pending,
+            "/new": self._cmd_new,
+            "/reset": self._cmd_reset,
+            "/target": self._cmd_target,
+        }
+
+    def _navigation_handler(self, data: str) -> Any | None:
+        if data == "menu:center":
+            return self._nav_menu_center
+        if data == "menu:targets":
+            return self._nav_menu_targets
+        if data == "menu:incidents":
+            return self._nav_menu_incidents
+        if data == "menu:pending":
+            return self._nav_menu_pending
+        if data == "menu:new":
+            return self._nav_menu_new
+        if _TARGET_NAV_RE.match(data):
+            return self._nav_target
+        if _INCIDENT_NAV_RE.match(data):
+            return self._nav_incident
+        if _ACTION_NAV_RE.match(data):
+            return self._nav_action
+        return None
+
+    # --- Command Handlers ---
+
+    async def _cmd_start(self, update: TelegramChatUpdateModel) -> None:
+        await self._send_text(update.chat_id, _START_MESSAGE)
+
+    async def _cmd_help(self, update: TelegramChatUpdateModel) -> None:
+        await self._send_text(update.chat_id, _HELP_MESSAGE)
+
+    async def _cmd_menu(self, update: TelegramChatUpdateModel) -> None:
+        await self._show_command_center(update, is_edit=False)
+
+    async def _cmd_targets(self, update: TelegramChatUpdateModel) -> None:
+        targets = await self.target_resolver.list_targets()
+        view = render_target_list(targets)
+        await self._send_view(update.chat_id, view)
+
+    async def _cmd_incidents(self, update: TelegramChatUpdateModel) -> None:
+        async with self.session_factory() as session:
+            actor = self._make_actor(update)
+            sess_repo = SessionRepository(session)
+            sessions, _ = await sess_repo.list_visible(
+                actor=actor,
+                kind=SessionKind.INCIDENT,
+                status=SessionStatus.ACTIVE,
+                limit=5,
+            )
+        view = render_incident_list(sessions)
+        await self._send_view(update.chat_id, view)
+
+    async def _cmd_pending(self, update: TelegramChatUpdateModel) -> None:
+        now = datetime.now(timezone.utc)
+        async with self.session_factory() as session:
+            actions = await self._get_pending_actions_for_chat(session, update.chat_id, now)
+        view = render_pending_actions(actions[:5], now)
+        await self._send_view(update.chat_id, view)
+
+    async def _cmd_new(self, update: TelegramChatUpdateModel) -> None:
+        await self._create_new_session(update, is_reset=False)
+
+    async def _cmd_reset(self, update: TelegramChatUpdateModel) -> None:
+        await self._create_new_session(update, is_reset=True)
+
+    async def _cmd_target(self, update: TelegramChatUpdateModel) -> None:
+        parts = (update.text or "").strip().split(maxsplit=1)
+        if len(parts) < 2 or not parts[1].strip():
+            await self._send_text(update.chat_id, "Vui lòng chỉ định target. Ví dụ: /target hotel-reservation")
+            return
+
+        target_id = parts[1].strip()
+        try:
+            await self.target_resolver.resolve(target_id)
+            await self._apply_target_selection(update, target_id)
+            await self._send_text(update.chat_id, f"Đã chọn target vận hành: {target_id}")
+        except Exception:
+            await self._send_text(update.chat_id, f"Target '{target_id}' không hợp lệ hoặc không tìm thấy.")
+
+    # --- Navigation Handlers ---
+
+    async def _nav_menu_center(self, update: TelegramChatUpdateModel, data: str) -> None:
+        await self._show_command_center(update, is_edit=True)
+
+    async def _nav_menu_targets(self, update: TelegramChatUpdateModel, data: str) -> None:
+        targets = await self.target_resolver.list_targets()
+        view = render_target_list(targets)
+        await self._send_or_edit_view(update, view)
+
+    async def _nav_menu_incidents(self, update: TelegramChatUpdateModel, data: str) -> None:
+        async with self.session_factory() as session:
+            actor = self._make_actor(update)
+            sess_repo = SessionRepository(session)
+            sessions, _ = await sess_repo.list_visible(
+                actor=actor,
+                kind=SessionKind.INCIDENT,
+                status=SessionStatus.ACTIVE,
+                limit=5,
+            )
+        view = render_incident_list(sessions)
+        await self._send_or_edit_view(update, view)
+
+    async def _nav_menu_pending(self, update: TelegramChatUpdateModel, data: str) -> None:
+        now = datetime.now(timezone.utc)
+        async with self.session_factory() as session:
+            actions = await self._get_pending_actions_for_chat(session, update.chat_id, now)
+        view = render_pending_actions(actions[:5], now)
+        await self._send_or_edit_view(update, view)
+
+    async def _nav_menu_new(self, update: TelegramChatUpdateModel, data: str) -> None:
+        await self._create_new_session(update, is_reset=False)
+
+    async def _nav_target(self, update: TelegramChatUpdateModel, data: str) -> None:
+        match = _TARGET_NAV_RE.match(data)
+        if not match:
+            return
+        token = match.group(1)
+        targets = await self.target_resolver.list_targets()
+        matched_target: OperationalTargetSummary | None = None
+        for t in targets:
+            if matches_target_callback(t.target_id, token):
+                matched_target = t
+                break
+
+        if matched_target is None:
+            await self._send_text(update.chat_id, "Target không hợp lệ hoặc đã thay đổi.")
+            return
+
+        await self._apply_target_selection(update, matched_target.target_id)
+        await self._send_text(update.chat_id, f"Đã chọn target vận hành: {matched_target.target_id}")
+
+    async def _nav_incident(self, update: TelegramChatUpdateModel, data: str) -> None:
+        match = _INCIDENT_NAV_RE.match(data)
+        if not match:
+            return
+        session_id = match.group(1)
+
+        async with self.session_factory() as session:
+            sess_repo = SessionRepository(session)
+            target_session = await sess_repo.get(session_id)
+            if not target_session:
+                return
+
+            if target_session.status == SessionStatus.CLOSED:
+                closed_text = (
+                    "Phiên xử lý sự cố này đã kết thúc (CLOSED).\n"
+                    f"Bạn có thể xem lại toàn bộ biên bản tại Web Console:\n"
+                    f"/assistant/{session_id}"
+                )
+                await self.telegram_client.send_message(str(update.chat_id), closed_text)
+                return
+
+            title_display = target_session.title or session_id[:8]
+            prompt_text = (
+                f"Đang kết nối vào phiên thảo luận sự cố [{title_display}].\n"
+                "Hãy trả lời tin nhắn này (Reply) để trao đổi hoặc chỉ đạo khắc phục sự cố."
+            )
+            receipt = await self.telegram_client.send_message(
+                str(update.chat_id),
+                prompt_text,
+                reply_markup={"force_reply": True},
+            )
+            prompt_msg_id = receipt.message_id
+
+            now = datetime.now(timezone.utc)
+            await sess_repo.add_binding(
+                session_id=session_id,
+                chat_id=str(update.chat_id),
+                message_id=str(prompt_msg_id),
+                kind=BindingKind.DISCUSSION_PROMPT,
+                notification_thread_id=None,
+                now=now,
+            )
+            await session.commit()
+
+    async def _nav_action(self, update: TelegramChatUpdateModel, data: str) -> None:
+        match = _ACTION_NAV_RE.match(data)
+        if not match:
+            return
+        action_id = match.group(1)
+
+        now = datetime.now(timezone.utc)
+        async with self.session_factory() as session:
+            request = await ActionRepository(session).get(action_id)
+            if request is None:
+                await self._send_text(update.chat_id, "Hành động không tồn tại hoặc đã hết hạn.")
+                return
+
+            card_repo = TelegramActionCardRepository(session)
+            card = await card_repo.get_for_action_chat(action_id, update.chat_id)
+            view = render_action_card(request, ActionCardCallbacks(), now)
+
+            receipt = await self.telegram_client.send_message(
+                str(update.chat_id),
+                view.text,
+                reply_markup=view.reply_markup,
+                parse_mode="HTML",
+            )
+            if card and receipt.message_id:
+                try:
+                    card.message_id = int(receipt.message_id)
+                    await session.commit()
+                except (ValueError, TypeError):
+                    pass
+
+    # --- Domain Helpers ---
+
+    async def _show_command_center(self, update: TelegramChatUpdateModel, *, is_edit: bool) -> None:
+        now = datetime.now(timezone.utc)
+        async with self.session_factory() as session:
+            tg_repo = TelegramChatRepository(session)
+            target_id = await tg_repo.get_target(update.chat_id, update.user_id)
+            current_target: OperationalTargetSummary | None = None
+            if target_id:
+                try:
+                    current_target = await self.target_resolver.resolve(target_id)
+                except Exception:
+                    current_target = None
+
+            actor = self._make_actor(update)
+            sess_repo = SessionRepository(session)
+            sessions, _ = await sess_repo.list_visible(
+                actor=actor,
+                kind=SessionKind.INCIDENT,
+                status=SessionStatus.ACTIVE,
+                limit=50,
+            )
+            incident_count = len(sessions)
+
+            pending_actions = await self._get_pending_actions_for_chat(session, update.chat_id, now)
+            pending_count = len(pending_actions)
+
+        view = render_command_center(current_target, incident_count, pending_count)
+        if is_edit:
+            await self._send_or_edit_view(update, view)
+        else:
+            await self._send_view(update.chat_id, view)
+
+    async def _apply_target_selection(self, update: TelegramChatUpdateModel, target_id: str) -> None:
+        async with self.session_factory() as session:
+            tg_repo = TelegramChatRepository(session)
+            await tg_repo.set_target(update.chat_id, update.user_id, target_id)
+
+            old_adhoc_id = await tg_repo.get_adhoc_session(update.chat_id, update.user_id)
+            sess_repo = SessionRepository(session)
+            now = datetime.now(timezone.utc)
+            if old_adhoc_id:
+                old_sess = await sess_repo.get(old_adhoc_id)
+                if old_sess and old_sess.status == SessionStatus.ACTIVE:
+                    await sess_repo.archive(old_sess.id, now=now)
+
+            scope = SessionScope(type=ScopeType.TARGET, target_id=target_id)
+            new_sess = await sess_repo.create_adhoc(
+                actor_id=str(update.user_id),
+                scope=scope,
+                now=now,
+                source=ActorSource.TELEGRAM,
+                display_name=update.username or f"telegram:{update.user_id}",
+            )
+            await tg_repo.set_adhoc_session(update.chat_id, update.user_id, new_sess.id)
+            await session.commit()
+
+    async def _create_new_session(self, update: TelegramChatUpdateModel, *, is_reset: bool) -> None:
+        async with self.session_factory() as session:
+            tg_repo = TelegramChatRepository(session)
+            if is_reset:
+                await tg_repo.reset_history(update.chat_id, update.user_id)
+            selected_target = await tg_repo.get_target(update.chat_id, update.user_id)
+
+            old_adhoc_id = await tg_repo.get_adhoc_session(update.chat_id, update.user_id)
+            sess_repo = SessionRepository(session)
+            now = datetime.now(timezone.utc)
+            if old_adhoc_id:
+                old_sess = await sess_repo.get(old_adhoc_id)
+                if old_sess and old_sess.status == SessionStatus.ACTIVE:
+                    await sess_repo.archive(old_sess.id, now=now)
+
+            if selected_target:
+                scope = SessionScope(type=ScopeType.TARGET, target_id=selected_target)
+            else:
+                scope = SessionScope(type=ScopeType.SYSTEM)
+
+            new_sess = await sess_repo.create_adhoc(
+                actor_id=str(update.user_id),
+                scope=scope,
+                now=now,
+                source=ActorSource.TELEGRAM,
+                display_name=update.username or f"telegram:{update.user_id}",
+            )
+            await tg_repo.set_adhoc_session(update.chat_id, update.user_id, new_sess.id)
+            await session.commit()
+
+        text = _RESET_MESSAGE if is_reset else _NEW_SESSION_MESSAGE
+        await self._send_text(update.chat_id, text)
+
+    async def _get_pending_actions_for_chat(
+        self, session: AsyncSession, chat_id: int, now: datetime
+    ) -> list[ActionRequest]:
+        action_repo = ActionRepository(session)
+        all_pending = await action_repo.list(state=ActionState.AWAITING_APPROVAL)
+        valid_pending = [a for a in all_pending if a.expires_at > now]
+
+        stmt = select(TelegramActionCardModel.action_request_id).where(
+            TelegramActionCardModel.chat_id == chat_id
+        )
+        card_action_ids = set((await session.scalars(stmt)).all())
+
+        filtered: list[ActionRequest] = []
+        for a in valid_pending:
+            if a.id in card_action_ids or self._is_action_routed_to_chat(a, chat_id):
+                filtered.append(a)
+        return filtered
+
+    @staticmethod
+    def _is_action_routed_to_chat(action: ActionRequest, chat_id: int) -> bool:
+        if not action.source_correlation_ids:
+            return False
+        return str(action.source_correlation_ids.get("chat_id", "")) == str(chat_id)
+
+    @staticmethod
+    def _make_actor(update: TelegramChatUpdateModel) -> ChatActor:
+        return ChatActor(
+            source=ActorSource.TELEGRAM,
+            actor_id=str(update.user_id),
+            display_name=update.username or f"telegram:{update.user_id}",
+        )
+
+    # --- Transport Helpers ---
+
+    async def _send_text(self, chat_id: int, text: str) -> TelegramDeliveryReceipt:
+        return await self.telegram_client.send_message(str(chat_id), text)
+
+    async def _send_view(self, chat_id: int, view: TelegramView) -> TelegramDeliveryReceipt:
+        return await self.telegram_client.send_message(
+            str(chat_id),
+            view.text,
+            reply_markup=view.reply_markup,
+            parse_mode="HTML",
+        )
+
+    async def _send_or_edit_view(
+        self, update: TelegramChatUpdateModel, view: TelegramView
+    ) -> TelegramDeliveryReceipt:
+        if update.message_id and hasattr(self.telegram_client, "edit_message"):
+            try:
+                return await self.telegram_client.edit_message(
+                    str(update.chat_id),
+                    str(update.message_id),
+                    view.text,
+                    reply_markup=view.reply_markup,
+                    parse_mode="HTML",
+                )
+            except Exception as ex:
+                logger.warning("edit_message failed, falling back to send_message: %s", ex)
+
+        return await self._send_view(update.chat_id, view)

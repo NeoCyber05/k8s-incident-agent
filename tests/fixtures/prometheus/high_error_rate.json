@@ -1,0 +1,19 @@
+{
+  "status": "success",
+  "data": {
+    "resultType": "matrix",
+    "result": [
+      {
+        "metric": {
+          "service": "sample-service",
+          "status": "500"
+        },
+        "values": [
+          [1724666400, "0"],
+          [1724666460, "0.15"],
+          [1724666520, "0.35"]
+        ]
+      }
+    ]
+  }
+}

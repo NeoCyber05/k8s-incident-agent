@@ -1,0 +1,186 @@
+"""Durable execute/verify worker for approved action requests."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from typing import Any, Protocol
+
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from aiops_its.actions.domain import (
+    ActionExecution,
+    ActionFailureCode,
+    ActionRequest,
+    ActionState,
+    canonical_fingerprint,
+)
+from aiops_its.actions.executors.base import ExecutorRejected, ExecutorRequest, ExecutorResult
+from aiops_its.actions.policy import ActionPolicy
+from aiops_its.actions.registry import ActionRegistry, build_default_action_registry
+from aiops_its.actions.repository import ActionRepository
+from aiops_its.platform_kernel.database import get_session_factory
+
+
+@dataclass
+class VerificationResult:
+    conclusive: bool
+    succeeded: bool
+    evidence: list[str] = field(default_factory=list)
+
+
+class ActionVerifier(Protocol):
+    async def verify(
+        self, request: ActionRequest, result: ExecutorResult
+    ) -> VerificationResult: ...
+
+
+class AlwaysInconclusiveVerifier:
+    async def verify(
+        self, request: ActionRequest, result: ExecutorResult
+    ) -> VerificationResult:
+        return VerificationResult(conclusive=False, succeeded=False, evidence=[])
+
+
+class ObservedChangeVerifier:
+    async def verify(
+        self, request: ActionRequest, result: ExecutorResult
+    ) -> VerificationResult:
+        if not result.changed:
+            return VerificationResult(conclusive=True, succeeded=False, evidence=[])
+        evidence = [str(result.identity.get("name") or request.id)]
+        return VerificationResult(conclusive=True, succeeded=True, evidence=evidence)
+
+
+class ActionWorker:
+    def __init__(
+        self,
+        session_factory: async_sessionmaker[AsyncSession] | None = None,
+        *,
+        runner: Any,
+        registry: ActionRegistry | None = None,
+        policy: ActionPolicy | None = None,
+        verifier: ActionVerifier | None = None,
+        worker_id: str = "action-worker",
+        transition_recorder: ActionTransitionRecorder | None = None,
+    ) -> None:
+        self.session_factory = session_factory or get_session_factory()
+        self.runner = runner
+        self.registry = registry or build_default_action_registry()
+        self.policy = policy or ActionPolicy()
+        self.verifier = verifier or ObservedChangeVerifier()
+        self.worker_id = worker_id
+        self.transition_recorder = transition_recorder
+        self._last_request: ActionRequest | None = None
+
+    async def last_request(self) -> ActionRequest | None:
+        return self._last_request
+
+    async def run_once(self) -> bool:
+        async with self.session_factory() as session:
+            repo = ActionRepository(session, transition_recorder=self.transition_recorder)
+            request = await repo.claim_next()
+            if request is None:
+                return False
+            updated = await self._process(repo, request)
+            self._last_request = updated
+            return True
+
+    async def _process(self, repo: ActionRepository, request: ActionRequest) -> ActionRequest:
+        now = datetime.now(timezone.utc)
+        if request.execution is not None and request.state in {
+            ActionState.EXECUTING,
+            ActionState.VERIFYING,
+            ActionState.SUCCEEDED,
+            ActionState.FAILED,
+            ActionState.INCONCLUSIVE,
+        }:
+            return request
+        if request.expires_at <= now:
+            request.transition_to(ActionState.EXPIRED, now=now)
+            request.failure_code = ActionFailureCode.APPROVAL_EXPIRED
+            return await repo.save(request)
+
+        computed = canonical_fingerprint(
+            request.action_name,
+            request.action_version,
+            request.target,
+            request.arguments,
+            request.preconditions,
+        )
+        if computed != request.fingerprint or (
+            request.approval is not None
+            and request.approval.request_fingerprint != request.fingerprint
+        ):
+            request.transition_to(ActionState.EXECUTING, now=now)
+            request.failure_code = ActionFailureCode.PAYLOAD_CHANGED
+            request.transition_to(ActionState.FAILED, now=now)
+            return await repo.save(request)
+
+        try:
+            definition = self.registry.get(request.action_name, request.action_version)
+        except Exception:
+            request.transition_to(ActionState.EXECUTING, now=now)
+            request.failure_code = ActionFailureCode.EXECUTION_FAILED
+            request.transition_to(ActionState.FAILED, now=now)
+            return await repo.save(request)
+
+        decision = self.policy.evaluate(
+            definition, request.target, {definition.required_authorization_scope}
+        )
+        if not decision.allowed:
+            request.transition_to(ActionState.EXECUTING, now=now)
+            request.failure_code = ActionFailureCode.POLICY_DENIED
+            request.transition_to(ActionState.FAILED, now=now)
+            return await repo.save(request)
+
+        request.transition_to(ActionState.EXECUTING, now=now)
+        request = await repo.save(request)
+        execution = ActionExecution(
+            attempts=1,
+            claimed_at=request.claimed_at,
+            lease_expires_at=(request.claimed_at or now) + timedelta(seconds=60),
+            worker_id=self.worker_id,
+            executor=definition.executor_kind,
+            started_at=now,
+            redacted_output={},
+        )
+        try:
+            await repo.save_execution(request.id, execution)
+        except Exception:
+            loaded = await repo.get(request.id)
+            return loaded or request
+
+        try:
+            result = await self.runner.execute(
+                ExecutorRequest(
+                    action_name=request.action_name,
+                    action_version=request.action_version,
+                    target=request.target,
+                    arguments=request.arguments,
+                    preconditions=request.preconditions,
+                )
+            )
+        except ExecutorRejected:
+            request.failure_code = ActionFailureCode.EXECUTION_FAILED
+            request.transition_to(ActionState.FAILED, now=datetime.now(timezone.utc))
+            request.claimed_at = None
+            return await repo.save(request)
+        except Exception:
+            request.failure_code = ActionFailureCode.EXECUTOR_UNAVAILABLE
+            request.transition_to(ActionState.FAILED, now=datetime.now(timezone.utc))
+            request.claimed_at = None
+            return await repo.save(request)
+
+        request.transition_to(ActionState.VERIFYING, now=datetime.now(timezone.utc))
+        request = await repo.save(request)
+        verification = await self.verifier.verify(request, result)
+        if not verification.conclusive:
+            request.transition_to(ActionState.INCONCLUSIVE)
+        elif verification.succeeded:
+            request.transition_to(ActionState.SUCCEEDED)
+        else:
+            request.failure_code = ActionFailureCode.VERIFICATION_FAILED
+            request.transition_to(ActionState.FAILED)
+        request.claimed_at = None
+        return await repo.save(request)

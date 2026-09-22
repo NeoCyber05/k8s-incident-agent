@@ -1,0 +1,11 @@
+sources:
+  - source_id: vietops-local
+    prometheus_url: http://prometheus:9090
+    alertmanager_url: http://alertmanager:9093
+    loki_url: http://loki:3100
+    cluster: kind-kind
+  - source_id: aiopslab-cluster
+    prometheus_url: http://host.docker.internal:32000
+    alertmanager_url: http://host.docker.internal:32001
+    loki_url: http://host.docker.internal:32002
+    cluster: kind-kind

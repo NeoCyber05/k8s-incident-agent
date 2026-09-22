@@ -1,0 +1,536 @@
+.dashboard-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.dashboard-toolbar-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+}
+
+.dashboard-field {
+  display: grid;
+  gap: 4px;
+}
+
+.dashboard-field label {
+  color: var(--token-muted);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.dashboard-section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin-bottom: 12px;
+}
+
+.dashboard-section-head h2 {
+  margin: 0;
+  color: var(--token-text);
+  font-size: 15px;
+  letter-spacing: -0.01em;
+}
+
+.dashboard-section-head p {
+  margin: 4px 0 0;
+  max-width: 52rem;
+}
+
+.dashboard-critical-link {
+  color: var(--token-accent);
+  font-size: 12px;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.dashboard-critical-link:hover {
+  text-decoration: underline;
+}
+
+.status-summary a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.status-summary a:hover,
+.status-summary a:focus-visible {
+  color: var(--token-accent);
+  text-decoration: underline;
+}
+
+.dashboard-pressure,
+.dashboard-telemetry {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--token-line);
+  border-radius: var(--token-radius);
+  background: var(--token-surface);
+}
+
+.pressure-counts {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0;
+  border: 1px solid var(--token-line);
+  border-radius: var(--token-radius);
+  overflow: hidden;
+}
+
+.pressure-count {
+  min-width: 140px;
+  padding: 10px 14px;
+  border-right: 1px solid var(--token-line);
+}
+
+.pressure-count:last-child {
+  border-right: 0;
+}
+
+.pressure-count dt {
+  color: var(--token-muted);
+  font: 650 10px/1.2 var(--token-mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.pressure-count dd {
+  margin: 6px 0 0;
+  color: var(--token-text);
+  font: 650 18px/1 var(--token-mono);
+}
+
+.pressure-count[data-tone="danger"] dd { color: var(--token-danger); }
+.pressure-count[data-tone="warning"] dd { color: var(--token-warning); }
+.pressure-count[data-tone="info"] dd { color: var(--token-accent); }
+
+.dashboard-nav-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-bottom: 1px solid var(--token-line);
+}
+
+.dashboard-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--token-muted);
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.dashboard-nav-btn:hover {
+  color: var(--token-text);
+}
+
+.dashboard-nav-btn.is-active {
+  color: var(--token-accent);
+  border-bottom-color: var(--token-accent);
+  font-weight: 650;
+}
+
+.dashboard-tab-content {
+  min-width: 0;
+}
+
+.overview-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.golden-signals-workspace,
+.service-matrix-panel,
+.metric-explorer-panel,
+.loki-explorer-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid var(--token-line);
+  border-radius: var(--token-radius);
+  background: var(--token-surface-soft);
+}
+
+.signals-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.signal-card {
+  padding: 12px 14px;
+  border: 1px solid var(--token-line);
+  border-radius: var(--token-radius);
+  background: var(--token-surface);
+}
+
+.signal-card-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.signal-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--token-radius);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  border: 1px solid var(--token-line);
+  color: var(--token-accent);
+}
+
+.signal-name {
+  font-size: 11px;
+  color: var(--token-muted);
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.signal-metric-val {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.signal-metric-val strong {
+  font-size: 18px;
+  font-family: var(--token-mono);
+}
+
+.signal-metric-val .unit,
+.signal-missing {
+  font-size: 11px;
+  color: var(--token-muted);
+}
+
+.signal-chart-wrapper {
+  margin-top: 4px;
+}
+
+.service-name-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.service-icon {
+  color: var(--token-accent);
+}
+
+.service-status-icon {
+  margin-right: 4px;
+}
+
+.service-role-tag {
+  font-size: 11px;
+  color: var(--token-muted);
+}
+
+.service-scrape-url {
+  font-size: 11px;
+}
+
+.table-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.explorer-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.preset-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.preset-label {
+  font-size: 11px;
+  color: var(--token-muted);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.preset-btn {
+  padding: 4px 9px;
+  border-radius: var(--token-radius-sm);
+  border: 1px solid var(--token-line);
+  background: var(--token-surface);
+  color: var(--token-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.preset-btn:hover {
+  color: var(--token-text);
+}
+
+.preset-btn.is-active {
+  border-color: var(--token-accent);
+  color: var(--token-accent);
+  font-weight: 600;
+}
+
+.promql-input-bar {
+  display: flex;
+  gap: 8px;
+}
+
+.promql-field-wrapper {
+  flex: 1;
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.promql-icon {
+  position: absolute;
+  left: 10px;
+  color: var(--token-muted);
+}
+
+.promql-input {
+  width: 100%;
+  height: 36px;
+  padding: 0 12px 0 32px;
+  border-radius: var(--token-radius);
+  border: 1px solid var(--token-line);
+  background: var(--token-ink);
+  color: var(--token-text);
+  font-size: 12px;
+}
+
+.promql-input:focus {
+  border-color: var(--token-accent);
+  outline: none;
+}
+
+.explorer-chart-container {
+  padding: 16px;
+  border-radius: var(--token-radius);
+  background: var(--token-surface);
+  border: 1px solid var(--token-line);
+}
+
+.explorer-table-card {
+  border: 1px solid var(--token-line);
+  border-radius: var(--token-radius);
+  overflow: hidden;
+}
+
+.explorer-table-header {
+  padding: 10px 14px;
+  background: var(--token-surface);
+  border-bottom: 1px solid var(--token-line);
+  font-size: 11px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.explorer-table-scroll {
+  max-height: 220px;
+}
+
+.explorer-metric-labels {
+  font-size: 11px;
+}
+
+.metric-tag {
+  display: inline-block;
+  padding: 1px 4px;
+  margin: 1px 3px 1px 0;
+  border-radius: var(--token-radius-sm);
+  background: var(--token-surface);
+  border: 1px solid var(--token-line);
+}
+
+.log-stats-bar {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.log-stat-card {
+  padding: 10px 12px;
+  border-radius: var(--token-radius);
+  background: var(--token-surface);
+  border: 1px solid var(--token-line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.log-stat-label {
+  font-size: 11px;
+  color: var(--token-muted);
+}
+
+.loki-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.loki-filter-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.loki-search-field {
+  flex: 1;
+  min-width: 220px;
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.loki-terminal-window {
+  border-radius: var(--token-radius);
+  border: 1px solid var(--token-line);
+  background: var(--token-ink);
+  overflow: hidden;
+}
+
+.terminal-header {
+  padding: 8px 12px;
+  background: var(--token-surface);
+  border-bottom: 1px solid var(--token-line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.terminal-title {
+  font-size: 11px;
+  color: var(--token-accent);
+}
+
+.terminal-count {
+  font-size: 10px;
+}
+
+.terminal-body {
+  max-height: 460px;
+  overflow-y: auto;
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.log-line-entry {
+  display: grid;
+  grid-template-columns: 75px auto 1fr;
+  gap: 8px;
+  font-size: 11px;
+  line-height: 1.45;
+  padding: 2px 0;
+  border-bottom: 1px solid var(--token-line);
+}
+
+.log-ts {
+  color: var(--token-muted);
+}
+
+.log-svc-tag {
+  color: var(--token-accent);
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: var(--token-radius-sm);
+  background: var(--token-surface);
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.log-msg {
+  color: var(--token-text);
+  word-break: break-all;
+}
+
+.log-level-error .log-msg { color: var(--token-danger); }
+.log-level-warn .log-msg { color: var(--token-warning); }
+.log-level-info .log-msg { color: var(--token-text); }
+
+@media (max-width: 900px) {
+  .signals-grid,
+  .log-stats-bar,
+  .pressure-counts {
+    grid-template-columns: 1fr;
+  }
+
+  .pressure-count {
+    flex: 1 1 100%;
+    border-right: 0;
+    border-bottom: 1px solid var(--token-line);
+  }
+
+  .pressure-count:last-child {
+    border-bottom: 0;
+  }
+}
+
+.table-scroll,
+.explorer-table-scroll {
+  overflow-x: auto;
+}
+
+.dashboard-nav-btn:focus-visible {
+  outline: 2px solid var(--token-accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 760px) {
+  .dashboard-section-head {
+    flex-direction: column;
+  }
+
+  .signals-grid,
+  .log-stats-bar,
+  .pressure-counts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .promql-input-bar,
+  .loki-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .table-scroll,
+  .explorer-table-scroll {
+    overflow-x: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0.01ms !important; }
+}

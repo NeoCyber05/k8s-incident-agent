@@ -1,0 +1,106 @@
+# Stable service identity and workload-to-telemetry bindings.
+# Runtime discovery may add instances; it must not invent parser policy.
+default_log_profiles: [raw_text]
+
+applications:
+  aiops-its-local:
+    display_name: aiops-its Local Services
+    description: Local MVP services used by the alert-to-RCA flow.
+    operations: [health_check, http_requests]
+    environments:
+      development:
+        namespaces: [development]
+    services:
+      sample-service:
+        aliases: [sample-service, sample]
+        kind: http
+        workloads:
+          - match: {container: sample-service}
+            telemetry:
+              logs:
+                - profile: application_json
+                  templates: [error_logs, timeout_logs]
+                  priority: 10
+          - match: {container: nginx}
+            telemetry:
+              logs:
+                - profile: nginx_access
+                  templates: [error_logs, timeout_logs]
+                  priority: 10
+        # Used when the collector does not expose a container label.
+        log_profiles:
+          - profile: application_json
+            templates: [error_logs, timeout_logs]
+            priority: 0
+        metrics:
+          request_error_rate: [http_requests_5xx_rate]
+          request_latency: [http_request_p95_latency]
+      aiops-its-api:
+        aliases: [aiops-its-api, backend, api]
+        kind: http
+        workloads:
+          - match: {container: aiops-its-api}
+            telemetry:
+              logs:
+                - profile: application_json
+                  templates: [error_logs, timeout_logs]
+                  priority: 10
+        log_profiles:
+          - profile: application_json
+            templates: [error_logs, timeout_logs]
+            priority: 0
+        metrics:
+          request_error_rate: [http_requests_5xx_rate]
+          request_latency: [http_request_p95_latency]
+      api-gateway:
+        aliases: [gateway, edge-gateway]
+        kind: reverse_proxy
+        workloads:
+          - match: {container: nginx}
+            telemetry:
+              logs:
+                - profile: nginx_access
+                  templates: [error_logs, timeout_logs]
+                  priority: 10
+
+  # AIOpsLab application descriptors. Service names are discovered at runtime
+  # from the namespace, so no application-specific graph code is required.
+  hotel-reservation:
+    display_name: Hotel Reservation
+    description: Go/gRPC hotel reservation application.
+    environments:
+      benchmark:
+        namespaces: [test-hotel-reservation]
+  social-network:
+    display_name: Social Network
+    description: Thrift-based microservice social network.
+    environments:
+      benchmark:
+        namespaces: [test-social-network]
+  astronomy-shop:
+    display_name: OpenTelemetry Demo Astronomy Shop
+    description: Trace-rich OpenTelemetry microservice application.
+    environments:
+      benchmark:
+        namespaces: [astronomy-shop]
+  train-ticket:
+    display_name: Train Ticket
+    description: Multi-service train ticket application.
+    environments:
+      benchmark:
+        namespaces: [train-ticket]
+  flight-ticket:
+    display_name: Flight Ticket
+    environments:
+      benchmark:
+        namespaces: [test-flight-ticket]
+  flower:
+    display_name: Flower Federated Learning
+    environments:
+      benchmark:
+        namespaces: [flower]
+  tidb-with-operator:
+    display_name: TiDB with Operator
+    environments:
+      benchmark:
+        namespaces: [tidb-cluster]

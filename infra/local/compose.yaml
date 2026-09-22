@@ -1,0 +1,423 @@
+services:
+  sample-service:
+    profiles: ["demo"]
+    build:
+      context: ../..
+      dockerfile: infra/local/Dockerfile.sample-service
+    container_name: aiops-its-sample-service
+    ports:
+      - "8001:8000"
+    environment:
+      - SERVICE_NAME=sample-service
+      - ENVIRONMENT=development
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://alloy:4318
+    labels:
+      aiops_its_service: sample-service
+      aiops_its_environment: development
+      aiops_its_log_type: application_json
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\""]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+
+  prometheus:
+    image: prom/prometheus:v2.50.1
+    container_name: aiops-its-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/rules.yml:/etc/prometheus/rules.yml:ro
+
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--web.enable-lifecycle"
+
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    container_name: aiops-its-alertmanager
+    ports:
+      - "9093:9093"
+    volumes:
+      - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    command:
+      - "--config.file=/etc/alertmanager/alertmanager.yml"
+      - "--storage.path=/alertmanager"
+
+  loki:
+    image: grafana/loki:3.0.0
+    container_name: aiops-its-loki
+    ports:
+      - "3100:3100"
+    volumes:
+      - ./loki/loki.yml:/etc/loki/local-config.yaml:ro
+    command: -config.file=/etc/loki/local-config.yaml
+
+  alloy:
+    image: grafana/alloy:v1.0.0
+    container_name: aiops-its-alloy
+    ports:
+      - "4318:4318" # OTLP HTTP
+      - "4317:4317" # OTLP gRPC
+      - "12345:12345" # Alloy UI
+    volumes:
+      - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./logs:/var/log/aiops-its:ro
+    command:
+      - "run"
+      - "--server.http.listen-addr=0.0.0.0:12345"
+      - "/etc/alloy/config.alloy"
+    depends_on:
+      - loki
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: aiops-its-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-aiops_its}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aiops_its_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-aiops_its}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aiops_its -d aiops_its"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  aiops-its-api:
+    build:
+      context: ../..
+      dockerfile: infra/local/Dockerfile.backend
+    container_name: aiops-its-api
+    command: ["sh", "-c", "cd /app/src/backend && alembic upgrade head && cd /app && uvicorn aiops_its.apps.api:app --host 0.0.0.0 --port 8000"]
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
+      - PROMETHEUS_URL=http://prometheus:9090
+      - LOKI_URL=http://loki:3100
+      - LOG_PROFILES_PATH=/app/config/log_profiles.yaml
+      - LAB_SUITES_PATH=/app/config/lab/suites
+      - METRIC_QUERIES_PATH=/app/config/metric_queries.yaml
+      - SERVICE_CATALOG_PATH=/app/config/service_catalog.yaml
+      - SIGNAL_FAMILIES_PATH=/app/config/signal_families.yaml
+      - AIOPSLAB_RUNTIME_URL=${AIOPSLAB_RUNTIME_URL:-http://aiopslab-runtime:1818}
+      - WEBHOOK_SECRET=aiops-its-webhook-secret-local
+
+      - INTEGRATIONS_ADMIN_TOKEN=${INTEGRATIONS_ADMIN_TOKEN:-aiops-its-integrations-admin-local}
+      - LLM_API_KEY=${LLM_API_KEY:-fake-key}
+      - LLM_MODEL=${LLM_MODEL:-gemini/gemini-2.0-flash}
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-fake-bot-token}
+      - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-fake-chat-id}
+      - TELEGRAM_WEBHOOK_SECRET=${TELEGRAM_WEBHOOK_SECRET:-}
+      - TELEGRAM_ALLOWED_CHAT_IDS=${TELEGRAM_ALLOWED_CHAT_IDS:-}
+      - TELEGRAM_ALLOWED_USER_IDS=${TELEGRAM_ALLOWED_USER_IDS:-}
+      - INTEGRATION_MARKETPLACE_ENABLED=${INTEGRATION_MARKETPLACE_ENABLED:-false}
+      - PROVIDER_GATEWAY_ENABLED=${PROVIDER_GATEWAY_ENABLED:-false}
+      - PROVIDER_RUNNER_TOKEN=${PROVIDER_RUNNER_TOKEN:-local-provider-runner-token}
+      - ACTIONS_OPERATOR_TOKEN=${ACTIONS_OPERATOR_TOKEN:-aiops-its-actions-operator-local}
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health/live')\""]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    volumes:
+      - ../../src/backend:/app/src/backend
+      - ../../config:/app/config
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  aiops-its-action-runner:
+    build:
+      context: ../..
+      dockerfile: infra/local/Dockerfile.backend
+    container_name: aiops-its-action-runner
+    command: uvicorn aiops_its.apps.action_runner:app --host 0.0.0.0 --port 8020
+    environment:
+      - ACTION_RUNNER_TOKEN=${ACTION_RUNNER_TOKEN:-aiops-its-action-runner-local}
+      - ACTION_TARGETS_PATH=/app/config/actions/targets.yaml
+      - KUBECONFIG=/kube/config
+    volumes:
+      - ../../src/backend:/app/src/backend
+      - ../../config:/app/config:ro
+      - ${KUBECONFIG_HOST_PATH:-./kubeconfig.placeholder}:/kube/config:ro
+    expose:
+      - "8020"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,os; r=urllib.request.Request('http://localhost:8020/internal/v1/health',headers={'X-Action-Runner-Token':os.environ['ACTION_RUNNER_TOKEN']}); urllib.request.urlopen(r)\""]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  aiops-its-action-worker:
+    build:
+      context: ../..
+      dockerfile: infra/local/Dockerfile.backend
+    container_name: aiops-its-action-worker
+    command: python -m aiops_its.apps.action_worker
+    restart: unless-stopped
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
+      - ACTION_RUNNER_URL=${ACTION_RUNNER_URL:-http://aiops-its-action-runner:8020}
+      - ACTION_RUNNER_TOKEN=${ACTION_RUNNER_TOKEN:-aiops-its-action-runner-local}
+      - ACTION_TARGETS_PATH=/app/config/actions/targets.yaml
+    volumes:
+      - ../../src/backend:/app/src/backend
+      - ../../config:/app/config:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      aiops-its-api:
+        condition: service_healthy
+      aiops-its-action-runner:
+        condition: service_healthy
+
+  aiops-its-provider-runner:
+    build:
+      context: ../..
+      dockerfile: infra/local/Dockerfile.backend
+    container_name: aiops-its-provider-runner
+    command: uvicorn aiops_its.apps.provider_runner:app --host 0.0.0.0 --port 8010
+    restart: unless-stopped
+    environment:
+      - PROVIDER_RUNNER_TOKEN=${PROVIDER_RUNNER_TOKEN:-local-provider-runner-token}
+      - PROVIDER_PROTOCOL_VERSION=${PROVIDER_PROTOCOL_VERSION:-v1}
+    volumes:
+      - provider_plugins:/var/lib/aiops-its/providers
+      - ../../src/backend:/app/src/backend
+    expose:
+      - "8010"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,os; r=urllib.request.Request('http://localhost:8010/internal/v1/health',headers={'X-Provider-Runner-Token':os.environ['PROVIDER_RUNNER_TOKEN']}); urllib.request.urlopen(r)\""]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  aiops-its-integration-worker:
+    build:
+      context: ../..
+      dockerfile: infra/local/Dockerfile.backend
+    container_name: aiops-its-integration-worker
+    command: python -m aiops_its.apps.integration_worker
+    restart: unless-stopped
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
+      - PROVIDER_GATEWAY_ENABLED=${PROVIDER_GATEWAY_ENABLED:-false}
+      - PROVIDER_RUNNER_TOKEN=${PROVIDER_RUNNER_TOKEN:-local-provider-runner-token}
+    volumes:
+      - ../../src/backend:/app/src/backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+      aiops-its-api:
+        condition: service_healthy
+      aiops-its-provider-runner:
+        condition: service_healthy
+
+  aiops-its-rca-worker:
+    build:
+      context: ../..
+      dockerfile: infra/local/Dockerfile.backend
+    container_name: aiops-its-rca-worker
+    command: python -m aiops_its.apps.rca_worker
+    restart: unless-stopped
+    ports:
+      - "9101:9101"
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
+      - PROMETHEUS_URL=http://prometheus:9090
+      - LOKI_URL=http://loki:3100
+      - LOG_PROFILES_PATH=/app/config/log_profiles.yaml
+      - LAB_SUITES_PATH=/app/config/lab/suites
+      - METRIC_QUERIES_PATH=/app/config/metric_queries.yaml
+      - SERVICE_CATALOG_PATH=/app/config/service_catalog.yaml
+      - SIGNAL_FAMILIES_PATH=/app/config/signal_families.yaml
+      - RCA_USE_LANGGRAPH=${RCA_USE_LANGGRAPH:-false}
+      - INTEGRATION_MARKETPLACE_ENABLED=${INTEGRATION_MARKETPLACE_ENABLED:-false}
+      - PROVIDER_GATEWAY_ENABLED=${PROVIDER_GATEWAY_ENABLED:-false}
+      - PROVIDER_RUNNER_TOKEN=${PROVIDER_RUNNER_TOKEN:-local-provider-runner-token}
+      - ONCALL_ENABLED=${ONCALL_ENABLED:-false}
+      - LLM_API_KEY=${LLM_API_KEY:-fake-key}
+      - LLM_MODEL=${LLM_MODEL:-gemini/gemini-2.0-flash}
+      - WORK_SWEEP_INTERVAL_SECONDS=${WORK_SWEEP_INTERVAL_SECONDS:-30}
+      - RCA_WORKER_BATCH_SIZE=${RCA_WORKER_BATCH_SIZE:-4}
+      - RCA_WORKER_CONCURRENCY=${RCA_WORKER_CONCURRENCY:-2}
+      - RCA_LEASE_SECONDS=${RCA_LEASE_SECONDS:-300}
+      - RCA_METRICS_PORT=${RCA_METRICS_PORT:-9101}
+    volumes:
+      - ../../src/backend:/app/src/backend
+      - ../../config:/app/config
+    depends_on:
+      postgres:
+        condition: service_healthy
+      aiops-its-api:
+        condition: service_healthy
+
+  aiopslab-runtime:
+    build:
+      context: ../..
+      dockerfile: infra/local/Dockerfile.aiopslab-runtime
+    container_name: aiops-its-aiopslab-runtime
+    restart: unless-stopped
+    ports:
+      - "1818:1818"
+    environment:
+      - KUBECONFIG=/kube/config
+      - LAB_APPLICATIONS_PATH=/app/config/lab/applications
+      - TELEMETRY_SOURCES_PATH=/app/config/lab/telemetry_sources.yaml
+      - SERVICE_WORKERS=1
+    volumes:
+      - ${KUBECONFIG_HOST_PATH:-./kubeconfig.placeholder}:/kube/config:ro
+      - ../../config/lab:/app/config/lab:ro
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:1818/runtime/readiness')\""]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  aiops-its-lab-worker:
+    build:
+      context: ../..
+      dockerfile: infra/local/Dockerfile.backend
+    container_name: aiops-its-lab-worker
+    command: python -m aiops_its.lab.worker
+    restart: unless-stopped
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
+      - AIOPSLAB_RUNTIME_URL=${AIOPSLAB_RUNTIME_URL:-http://aiopslab-runtime:1818}
+      - LAB_SUITES_PATH=/app/config/lab/suites
+      - LAB_APPLICATIONS_PATH=/app/config/lab/applications
+      - TELEMETRY_SOURCES_PATH=/app/config/lab/telemetry_sources.yaml
+    volumes:
+      - ../../src/backend:/app/src/backend
+      - ../../config:/app/config
+    depends_on:
+      postgres:
+        condition: service_healthy
+      aiops-its-api:
+        condition: service_healthy
+      aiopslab-runtime:
+        condition: service_healthy
+
+
+  aiops-its-notification-worker:
+    build:
+      context: ../..
+      dockerfile: infra/local/Dockerfile.backend
+    container_name: aiops-its-notification-worker
+    command: python -m aiops_its.apps.notification_worker
+    restart: unless-stopped
+    ports:
+      - "9102:9102"
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-fake-bot-token}
+      - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-fake-chat-id}
+      - ONCALL_ENABLED=${ONCALL_ENABLED:-false}
+      - ONCALL_WEBHOOK_URL=${ONCALL_WEBHOOK_URL:-}
+      - ONCALL_TIMEOUT_SECONDS=${ONCALL_TIMEOUT_SECONDS:-5.0}
+      - WORK_SWEEP_INTERVAL_SECONDS=${WORK_SWEEP_INTERVAL_SECONDS:-30}
+      - NOTIFICATION_WORKER_BATCH_SIZE=${NOTIFICATION_WORKER_BATCH_SIZE:-20}
+      - NOTIFICATION_WORKER_CONCURRENCY=${NOTIFICATION_WORKER_CONCURRENCY:-8}
+      - NOTIFICATION_LEASE_SECONDS=${NOTIFICATION_LEASE_SECONDS:-60}
+      - NOTIFICATION_METRICS_PORT=${NOTIFICATION_METRICS_PORT:-9102}
+    volumes:
+      - ../../src/backend:/app/src/backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+      aiops-its-api:
+        condition: service_healthy
+
+  aiops-its-telegram-chat-worker:
+    build:
+      context: ../..
+      dockerfile: infra/local/Dockerfile.backend
+    container_name: aiops-its-telegram-chat-worker
+    command: python -m aiops_its.apps.telegram_chat_worker
+    restart: unless-stopped
+    ports:
+      - "9103:9103"
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
+      - PROMETHEUS_URL=http://prometheus:9090
+      - LOKI_URL=http://loki:3100
+      - LOG_PROFILES_PATH=/app/config/log_profiles.yaml
+      - METRIC_QUERIES_PATH=/app/config/metric_queries.yaml
+      - SERVICE_CATALOG_PATH=/app/config/service_catalog.yaml
+      - SIGNAL_FAMILIES_PATH=/app/config/signal_families.yaml
+      - LLM_API_KEY=${LLM_API_KEY:-fake-key}
+      - LLM_MODEL=${LLM_MODEL:-gemini/gemini-2.0-flash}
+      - LLM_BASE_URL=${LLM_BASE_URL:-}
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-fake-bot-token}
+      - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-fake-chat-id}
+      - TELEGRAM_ALLOWED_CHAT_IDS=${TELEGRAM_ALLOWED_CHAT_IDS:-}
+      - TELEGRAM_ALLOWED_USER_IDS=${TELEGRAM_ALLOWED_USER_IDS:-}
+      - TELEGRAM_WEBHOOK_URL=${TELEGRAM_WEBHOOK_URL:-}
+      - TELEGRAM_WEBHOOK_SECRET=${TELEGRAM_WEBHOOK_SECRET:-}
+      - TELEGRAM_CHAT_MAX_ATTEMPTS=${TELEGRAM_CHAT_MAX_ATTEMPTS:-3}
+      - TELEGRAM_CHAT_POLL_INTERVAL_SECONDS=${TELEGRAM_CHAT_POLL_INTERVAL_SECONDS:-1.0}
+      - TELEGRAM_ACTION_APPROVER_USER_IDS=${TELEGRAM_ACTION_APPROVER_USER_IDS:-}
+      - TELEGRAM_ACTION_CARD_LEASE_SECONDS=${TELEGRAM_ACTION_CARD_LEASE_SECONDS:-60}
+      - TELEGRAM_ACTION_CARD_POLL_INTERVAL_SECONDS=${TELEGRAM_ACTION_CARD_POLL_INTERVAL_SECONDS:-1.0}
+      - TELEGRAM_ACTION_CARD_MAX_ATTEMPTS=${TELEGRAM_ACTION_CARD_MAX_ATTEMPTS:-5}
+      - TELEGRAM_WORKER_METRICS_PORT=${TELEGRAM_WORKER_METRICS_PORT:-9103}
+    volumes:
+      - ../../src/backend:/app/src/backend
+      - ../../config:/app/config
+    depends_on:
+      postgres:
+        condition: service_healthy
+      aiops-its-api:
+        condition: service_healthy
+
+  aiops-its-chat-session-worker:
+    build:
+      context: ../..
+      dockerfile: infra/local/Dockerfile.backend
+    container_name: aiops-its-chat-session-worker
+    command: python -m aiops_its.apps.chat_session_worker
+    restart: unless-stopped
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
+      - LLM_API_KEY=${LLM_API_KEY:-fake-key}
+      - LLM_MODEL=${LLM_MODEL:-gemini/gemini-2.0-flash}
+      - LLM_BASE_URL=${LLM_BASE_URL:-}
+      - LLM_TIMEOUT_SECONDS=${LLM_TIMEOUT_SECONDS:-30.0}
+      - CHAT_SESSION_MAINTENANCE_LEASE_SECONDS=${CHAT_SESSION_MAINTENANCE_LEASE_SECONDS:-300}
+      - CHAT_SESSION_TITLE_MAX_ATTEMPTS=${CHAT_SESSION_TITLE_MAX_ATTEMPTS:-3}
+      - CHAT_SESSION_TITLE_RETRY_SECONDS=${CHAT_SESSION_TITLE_RETRY_SECONDS:-30}
+      - CHAT_SESSION_MAINTENANCE_POLL_INTERVAL_SECONDS=${CHAT_SESSION_MAINTENANCE_POLL_INTERVAL_SECONDS:-15.0}
+    volumes:
+      - ../../src/backend:/app/src/backend
+      - ../../config:/app/config
+    depends_on:
+      postgres:
+        condition: service_healthy
+      aiops-its-api:
+        condition: service_healthy
+
+  aiops-its-web:
+    build:
+      context: ../..
+      dockerfile: infra/local/Dockerfile.web
+    container_name: aiops-its-web
+    ports:
+      - "3000:80"
+    volumes:
+      - ./web-nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ../../src/web/dist:/usr/share/nginx/html:ro
+    depends_on:
+      aiops-its-api:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  provider_plugins:

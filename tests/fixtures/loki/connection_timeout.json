@@ -1,0 +1,20 @@
+{
+  "status": "success",
+  "data": {
+    "resultType": "streams",
+    "result": [
+      {
+        "stream": {
+          "service": "sample-service",
+          "environment": "development"
+        },
+        "values": [
+          [
+            "1724666460000000000",
+            "{\"timestamp\": \"2026-08-26T10:01:00Z\", \"level\": \"ERROR\", \"error_type\": \"DBConnectionPoolTimeout\", \"message\": \"Database connection pool exhausted: timeout waiting for connection with Bearer secret-value-12345\"}"
+          ]
+        ]
+      }
+    ]
+  }
+}

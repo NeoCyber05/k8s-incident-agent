@@ -1,0 +1,128 @@
+import {
+  LabRunReceipt,
+  LabRun,
+  LabApplicationsResponse,
+  LabScenariosResponse,
+  LabSuitesResponse,
+  StartLabRunRequest,
+  LabReadiness,
+} from '../../api/types';
+
+const API_BASE = '/api/v1/lab';
+
+export async function fetchLabReadiness(): Promise<LabReadiness> {
+  const res = await fetch(`${API_BASE}/readiness`);
+  if (!res.ok) throw new Error(`Failed to check lab readiness: ${res.statusText}`);
+  return res.json();
+}
+
+export async function fetchLabSuites(): Promise<LabSuitesResponse> {
+  const res = await fetch(`${API_BASE}/suites`);
+  if (!res.ok) {
+    throw new Error(`Failed to fetch lab suites: ${res.statusText}`);
+  }
+  return res.json();
+}
+
+export async function fetchLabScenarios(suiteId?: string): Promise<LabScenariosResponse> {
+  const query = new URLSearchParams();
+  if (suiteId) query.set('suite_id', suiteId);
+  const url = query.toString() ? `${API_BASE}/scenarios?${query.toString()}` : `${API_BASE}/scenarios`;
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(`Failed to fetch lab scenarios: ${res.statusText}`);
+  }
+  return res.json();
+}
+
+export async function fetchLabApplications(): Promise<LabApplicationsResponse> {
+  const res = await fetch(`${API_BASE}/applications`);
+  if (!res.ok) throw new Error(`Failed to fetch lab applications: ${res.statusText}`);
+  return res.json();
+}
+
+export async function startLabRun(request: StartLabRunRequest): Promise<LabRunReceipt> {
+  const res = await fetch(`${API_BASE}/runs`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(request),
+  });
+  if (!res.ok) {
+    const errorData = await res.json().catch(() => null);
+    const detail = errorData?.detail || errorData?.message || res.statusText;
+    throw new Error(`Failed to start lab run: ${detail}`);
+  }
+  return res.json();
+}
+
+export async function fetchLabRun(runId: string): Promise<LabRun> {
+  const res = await fetch(`${API_BASE}/runs/${encodeURIComponent(runId)}`);
+  if (!res.ok) throw new Error(`Failed to fetch lab run: ${res.statusText}`);
+  return res.json();
+}
+
+export async function cancelLabRun(runId: string): Promise<LabRun> {
+  const res = await fetch(`${API_BASE}/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST' });
+  if (!res.ok) throw new Error(`Failed to cancel lab run: ${res.statusText}`);
+  return res.json();
+}
+
+const DEMO_BASE = '/api/v1/demo';
+
+export interface ServiceStatusResponse {
+  service: string;
+  sample_service: {
+    connected: boolean;
+    url: string | null;
+    health?: { status: string; service: string; environment: string };
+    mode: string;
+  };
+  prometheus: {
+    connected: boolean;
+    url: string | null;
+  };
+}
+
+export async function fetchServiceStatus(): Promise<ServiceStatusResponse> {
+  const res = await fetch(`${DEMO_BASE}/service/status`);
+  if (!res.ok) {
+    throw new Error(`Failed to fetch service status: ${res.statusText}`);
+  }
+  return res.json();
+}
+
+export async function setServiceFailureMode(mode: 'normal' | 'high_error' | 'high_latency'): Promise<any> {
+  const res = await fetch(`${DEMO_BASE}/service/failure-mode`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode, enabled: true }),
+  });
+  if (!res.ok) {
+    const errorData = await res.json().catch(() => null);
+    throw new Error(errorData?.detail || `Failed to set failure mode: ${res.statusText}`);
+  }
+  return res.json();
+}
+
+export async function generateServiceWorkload(requests: number = 10, concurrency: number = 2): Promise<any> {
+  const res = await fetch(`${DEMO_BASE}/service/workload`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ requests, concurrency }),
+  });
+  if (!res.ok) {
+    const errorData = await res.json().catch(() => null);
+    throw new Error(errorData?.detail || `Failed to generate workload: ${res.statusText}`);
+  }
+  return res.json();
+}
+
+export async function fetchPrometheusMetrics(query?: string): Promise<any> {
+  const params = query ? `?query=${encodeURIComponent(query)}` : '';
+  const res = await fetch(`${DEMO_BASE}/prometheus/query${params}`);
+  if (!res.ok) {
+    const errorData = await res.json().catch(() => null);
+    throw new Error(errorData?.detail || `Failed to query Prometheus: ${res.statusText}`);
+  }
+  return res.json();
+}
