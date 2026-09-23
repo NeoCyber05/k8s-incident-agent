@@ -29,6 +29,7 @@ from aiops_its.chat_sessions.service import SessionChatService
 from aiops_its.notifications.telegram import TelegramClient, TelegramDeliveryReceipt
 from aiops_its.platform_kernel.config import settings
 from aiops_its.platform_kernel.observability import get_logger
+from aiops_its.telegram_chat.api import _normalize_text_update
 from aiops_its.telegram_chat.delivery import TelegramDeliveryError, TelegramTimelineDelivery
 from aiops_its.telegram_chat.persistence import TelegramChatUpdateModel
 from aiops_its.telegram_chat.repository import TelegramChatRepository
@@ -130,6 +131,7 @@ class TelegramChatWorker:
         self.telegram_client = telegram_client or TelegramClient()
         self.max_attempts = max_attempts or settings.TELEGRAM_CHAT_MAX_ATTEMPTS
         self._claims_recovered = False
+        self._last_update_id: int | None = None
 
         from aiops_its.telegram_chat.command_service import TelegramCommandService
 
@@ -518,12 +520,52 @@ class TelegramChatWorker:
                 await repository.mark_failed(update.update_id, error_code=error_code)
                 update.state = TelegramUpdateState.FAILED.value
 
+    async def poll_external_updates(self) -> None:
+        if settings.TELEGRAM_WEBHOOK_URL:
+            return
+        if self._last_update_id is None:
+            async with self.session_factory() as session:
+                self._last_update_id = await TelegramChatRepository(session).get_max_update_id()
+
+        offset = (self._last_update_id + 1) if self._last_update_id is not None else None
+        updates = await self.telegram_client.get_updates(offset=offset, timeout=2)
+        if not updates:
+            return
+        for item in updates:
+            up_id = item.get("update_id")
+            if up_id is not None:
+                self._last_update_id = max(self._last_update_id or 0, up_id)
+            message = _normalize_text_update(item)
+            if message is None:
+                continue
+            allowed_chats = settings.telegram_allowed_chat_ids
+            allowed_users = settings.telegram_allowed_user_ids
+            if not allowed_chats and settings.TELEGRAM_CHAT_ID:
+                try:
+                    allowed_chats = frozenset([int(settings.TELEGRAM_CHAT_ID)])
+                except ValueError:
+                    pass
+            if not allowed_users and settings.TELEGRAM_CHAT_ID:
+                try:
+                    allowed_users = frozenset([int(settings.TELEGRAM_CHAT_ID)])
+                except ValueError:
+                    pass
+            if allowed_chats and message.chat_id not in allowed_chats:
+                logger.warning(f"Rejected message from unauthorized chat_id={message.chat_id}")
+                continue
+            if allowed_users and message.user_id not in allowed_users:
+                logger.warning(f"Rejected message from unauthorized user_id={message.user_id}")
+                continue
+            async with self.session_factory() as session:
+                await TelegramChatRepository(session).enqueue(message)
+
     async def run_loop(self, poll_interval_seconds: float | None = None) -> None:
         interval = poll_interval_seconds or settings.TELEGRAM_CHAT_POLL_INTERVAL_SECONDS
         await self.recover_stale_claims()
         logger.info("Starting Telegram chat worker polling loop")
         while True:
             try:
+                await self.poll_external_updates()
                 processed = await self.process_next()
                 if processed is None:
                     await asyncio.sleep(interval)
