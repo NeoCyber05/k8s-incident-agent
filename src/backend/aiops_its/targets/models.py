@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any
 from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field
 
 
@@ -24,12 +24,6 @@ class TargetEndpoint(BaseModel):
     url: str | None = None
 
 
-class TraceEndpointRef(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-    backend: Literal["jaeger"]
-    url: AnyHttpUrl
-
-
 class TelemetrySourceRef(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     source_id: str = Field(min_length=1)
@@ -37,7 +31,6 @@ class TelemetrySourceRef(BaseModel):
     loki_url: AnyHttpUrl
     alertmanager_url: AnyHttpUrl
     cluster: str = "kind-kind"
-    trace_endpoint: TraceEndpointRef | None = None
 
 
 class TargetWorkloadSummary(BaseModel):
@@ -71,4 +64,3 @@ class OperationalTargetContext(BaseModel):
     workloads: tuple[TargetWorkloadSummary, ...] = ()
     endpoints: tuple[TargetEndpoint, ...] = ()
     telemetry_source: TelemetrySourceRef | None = None
-    trace_endpoint: TraceEndpointRef | None = None

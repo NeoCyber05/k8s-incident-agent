@@ -297,50 +297,6 @@ async def test_client_registers_scoped_vietnamese_commands():
 
 
 @pytest.mark.asyncio
-async def test_client_registers_default_commands_without_language_filter():
-    requests = []
-    client = TelegramClient(
-        bot_token="secret-token",
-        base_url="https://telegram.test",
-        transport=httpx.MockTransport(lambda request: (
-            requests.append(request) or httpx.Response(200, json={"ok": True, "result": True})
-        )),
-    )
-
-    await client.set_my_commands(
-        list(TELEGRAM_COMMANDS),
-        scope={"type": "chat", "chat_id": 2001},
-    )
-
-    payload = json.loads(requests[0].content)
-    assert requests[0].url.path.endswith("/setMyCommands")
-    assert payload == {
-        "commands": list(TELEGRAM_COMMANDS),
-        "scope": {"type": "chat", "chat_id": 2001},
-    }
-
-
-@pytest.mark.asyncio
-async def test_client_sets_native_command_menu_button_for_private_chat():
-    requests = []
-    client = TelegramClient(
-        bot_token="secret-token",
-        base_url="https://telegram.test",
-        transport=httpx.MockTransport(lambda request: (
-            requests.append(request) or httpx.Response(200, json={"ok": True, "result": True})
-        )),
-    )
-
-    await client.set_chat_menu_button(2001, menu_button={"type": "commands"})
-
-    assert requests[0].url.path.endswith("/setChatMenuButton")
-    assert json.loads(requests[0].content) == {
-        "chat_id": 2001,
-        "menu_button": {"type": "commands"},
-    }
-
-
-@pytest.mark.asyncio
 async def test_client_edits_reply_markup():
     requests = []
     client = TelegramClient(

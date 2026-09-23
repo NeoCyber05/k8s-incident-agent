@@ -207,19 +207,3 @@ def test_fcadl_benchmark_decision():
     decision_str = fcadl_decision(sample_obs, state_step1)
     assert "submit(" in decision_str
 
-
-def test_prometheus_matrix_keeps_two_metrics_for_one_service() -> None:
-    def _series(service: str, metric_name: str, values: list[float]) -> dict[str, Any]:
-        return {
-            "metric": {"service": service, "__name__": metric_name},
-            "values": [[float(i * 15), str(val)] for i, val in enumerate(values)],
-        }
-
-    config = FCADLConfig(window_size=2, step=1, min_samples=2, min_cluster_size=1)
-    result = FCADLDetector(default_config=config).detect_prometheus_metrics([
-        _series("checkout", "latency", [1.0, 2.0, 3.0, 4.0, 5.0]),
-        _series("checkout", "errors", [0.0, 0.0, 1.0, 1.0, 2.0]),
-    ])
-    assert len(result.metadata["variables"]) == 2
-    assert len(set(result.metadata["variables"])) == 2
-

@@ -170,15 +170,12 @@ class TelegramClient:
         *,
         reply_markup: dict[str, Any] | None = None,
         reply_to_message_id: str | None = None,
-        parse_mode: str | None = None,
     ) -> TelegramDeliveryReceipt:
         payload: dict[str, Any] = {
             "chat_id": chat_id,
             "text": text,
             "link_preview_options": {"is_disabled": True},
         }
-        if parse_mode is not None:
-            payload["parse_mode"] = parse_mode
         if reply_markup is not None:
             payload["reply_markup"] = reply_markup
         if reply_to_message_id is not None:
@@ -192,7 +189,6 @@ class TelegramClient:
         text: str,
         *,
         reply_markup: dict[str, Any] | None = None,
-        parse_mode: str | None = None,
     ) -> TelegramDeliveryReceipt:
         payload: dict[str, Any] = {
             "chat_id": chat_id,
@@ -200,8 +196,6 @@ class TelegramClient:
             "text": text,
             "link_preview_options": {"is_disabled": True},
         }
-        if parse_mode is not None:
-            payload["parse_mode"] = parse_mode
         if reply_markup is not None:
             payload["reply_markup"] = reply_markup
         return await self._message_request("editMessageText", payload)
@@ -278,25 +272,11 @@ class TelegramClient:
         commands: list[dict[str, str]],
         *,
         scope: dict[str, Any],
-        language_code: str | None = None,
+        language_code: str = "vi",
     ) -> dict[str, Any]:
-        payload: dict[str, Any] = {"commands": commands, "scope": scope}
-        if language_code:
-            payload["language_code"] = language_code
         return await self._control_request(
             "setMyCommands",
-            payload,
-        )
-
-    async def set_chat_menu_button(
-        self,
-        chat_id: int,
-        *,
-        menu_button: dict[str, str],
-    ) -> dict[str, Any]:
-        return await self._control_request(
-            "setChatMenuButton",
-            {"chat_id": chat_id, "menu_button": menu_button},
+            {"commands": commands, "scope": scope, "language_code": language_code},
         )
 
     async def get_webhook_info(self) -> dict[str, Any]:

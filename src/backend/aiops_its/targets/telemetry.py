@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Any
-
 import httpx
 
 from aiops_its.lab.application_catalog import (
@@ -32,12 +30,6 @@ class TelemetryClientCall:
         self.end = end
 
 
-@dataclass(frozen=True)
-class TraceQueryResult:
-    traces: tuple[dict[str, Any], ...] = ()
-    unavailable_reason: str | None = None
-
-
 class TargetTelemetryClient:
     """Client for executing namespace/target-bounded telemetry queries."""
 
@@ -46,11 +38,9 @@ class TargetTelemetryClient:
         source: TelemetrySource,
         timeout_seconds: float = 10.0,
         *,
-        namespace: str | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.source = source
-        self.namespace = namespace
         self.timeout = httpx.Timeout(timeout_seconds)
         self.transport = transport
         self.calls: list[TelemetryClientCall] = []
@@ -128,23 +118,6 @@ class TargetTelemetryClient:
         end: str | None = None,
         limit: int = 20,
     ) -> list[dict[str, Any]]:
-        result = await self.query_traces_result(
-            service=service,
-            operation=operation,
-            start=start,
-            end=end,
-            limit=limit,
-        )
-        return list(result.traces)
-
-    async def query_traces_result(
-        self,
-        service: str,
-        operation: str | None = None,
-        start: str | None = None,
-        end: str | None = None,
-        limit: int = 20,
-    ) -> TraceQueryResult:
         call = TelemetryClientCall(
             source_id=self.source.source_id,
             query=f"service={service}",
@@ -153,46 +126,7 @@ class TargetTelemetryClient:
             end=end,
         )
         self.calls.append(call)
-        endpoints = getattr(self.source, "trace_endpoints", {})
-        endpoint = endpoints.get(self.namespace) if self.namespace is not None else None
-        if endpoint is None:
-            return TraceQueryResult(unavailable_reason="trace_endpoint_not_configured")
-        if getattr(endpoint, "backend", None) != "jaeger":
-            return TraceQueryResult(unavailable_reason="trace_backend_unsupported")
-
-        params: dict[str, Any] = {
-            "service": service,
-            "limit": min(max(limit, 1), 100),
-        }
-        if operation:
-            params["operation"] = operation
-        if start:
-            params["start"] = start
-        if end:
-            params["end"] = end
-
-        try:
-            async with httpx.AsyncClient(timeout=self.timeout, transport=self.transport) as client:
-                response = await client.get(
-                    f"{str(endpoint.url).rstrip('/')}/api/traces",
-                    params=params,
-                )
-                if response.status_code != 200:
-                    return TraceQueryResult(
-                        unavailable_reason=f"trace_http_status_{response.status_code}"
-                    )
-                try:
-                    payload = response.json()
-                except (ValueError, TypeError):
-                    return TraceQueryResult(unavailable_reason="trace_invalid_json")
-                data = payload.get("data") if isinstance(payload, dict) else None
-                if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
-                    return TraceQueryResult(unavailable_reason="trace_malformed_payload")
-                return TraceQueryResult(traces=tuple(data[: params["limit"]]))
-        except httpx.TimeoutException:
-            return TraceQueryResult(unavailable_reason="trace_timeout")
-        except httpx.HTTPError:
-            return TraceQueryResult(unavailable_reason="trace_request_failed")
+        return []
 
 
 class TelemetryAdapterFactory:
@@ -200,7 +134,7 @@ class TelemetryAdapterFactory:
 
     def __init__(self, catalog: TelemetrySourceCatalog | None = None) -> None:
         self._catalog = catalog
-        self._cache: dict[tuple[str, str | None], TargetTelemetryClient] = {}
+        self._cache: dict[str, TargetTelemetryClient] = {}
 
     @property
     def catalog(self) -> TelemetrySourceCatalog:
@@ -208,9 +142,8 @@ class TelemetryAdapterFactory:
             self._catalog = TelemetrySourceCatalog.from_file(default_telemetry_sources_path())
         return self._catalog
 
-    def get_client(self, source_id: str, namespace: str | None = None) -> TargetTelemetryClient:
-        key = (source_id, namespace)
-        if key not in self._cache:
+    def get_client(self, source_id: str) -> TargetTelemetryClient:
+        if source_id not in self._cache:
             source = self.catalog.get(source_id)
-            self._cache[key] = TargetTelemetryClient(source, namespace=namespace)
-        return self._cache[key]
+            self._cache[source_id] = TargetTelemetryClient(source)
+        return self._cache[source_id]

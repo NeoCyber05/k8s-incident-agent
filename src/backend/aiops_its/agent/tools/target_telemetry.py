@@ -104,9 +104,7 @@ class QueryTargetMetricsTool(AgentTool):
         client: Any | None = None,
     ) -> None:
         self.context = context
-        self.client = client or TelemetryAdapterFactory().get_client(
-            context.telemetry_source_id, context.namespace
-        )
+        self.client = client or TelemetryAdapterFactory().get_client(context.telemetry_source_id)
 
     async def execute(self, **kwargs: Any) -> ToolResult:
         signal = kwargs["signal"]
@@ -169,9 +167,7 @@ class QueryTargetLogsTool(AgentTool):
         client: Any | None = None,
     ) -> None:
         self.context = context
-        self.client = client or TelemetryAdapterFactory().get_client(
-            context.telemetry_source_id, context.namespace
-        )
+        self.client = client or TelemetryAdapterFactory().get_client(context.telemetry_source_id)
 
     async def execute(self, **kwargs: Any) -> ToolResult:
         service = kwargs["service"]
@@ -230,9 +226,7 @@ class QueryTargetTracesTool(AgentTool):
         client: Any | None = None,
     ) -> None:
         self.context = context
-        self.client = client or TelemetryAdapterFactory().get_client(
-            context.telemetry_source_id, context.namespace
-        )
+        self.client = client or TelemetryAdapterFactory().get_client(context.telemetry_source_id)
 
     async def execute(self, **kwargs: Any) -> ToolResult:
         service = kwargs.get("service")
@@ -248,14 +242,13 @@ class QueryTargetTracesTool(AgentTool):
                 error="ServiceNotInTarget",
             )
 
-        query_result = await self.client.query_traces_result(
+        items = await self.client.query_traces(
             service=service or self.context.application_id,
             operation=operation,
             start=start,
             end=end,
             limit=limit,
         )
-        items = list(query_result.traces)
 
         now = datetime.now(timezone.utc).isoformat()
         return ToolResult(
@@ -264,12 +257,10 @@ class QueryTargetTracesTool(AgentTool):
             data={
                 "target_id": self.context.target_id,
                 "source_id": self.context.telemetry_source_id,
-                "service": service or self.context.application_id,
-                "operation": operation,
+                "service": service,
                 "start": start,
                 "end": end,
                 "observed_at": now,
                 "items": items,
-                "unavailable_reason": query_result.unavailable_reason,
             },
         )

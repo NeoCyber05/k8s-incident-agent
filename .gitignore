@@ -22,12 +22,6 @@ infra/local/logs/*
 *.log
 .tmp-*
 AIOpsLab/
-# Keep only the Jaeger gateway manifest from the ignored AIOpsLab tree.
-!infra/aiopslab/
-infra/aiopslab/*
-!infra/aiopslab/observation/
-infra/aiopslab/observation/*
-!infra/aiopslab/observation/trace-gateways.yaml
 repo_reference/
 .agents/
 .artifacts/aiopslab/
@@ -44,12 +38,3 @@ docs/TECH_STACK.md
 docs/tech_stack.md
 docs/BUSINESS_REQUIREMENTS.md
 docs/architecture/2026-08-30-langgraph-multi-agent-rca-design.md
-
-trace_output/
-metrics_output/
-benchmark/
-infra/local/kubeconfig.container
-CONTEXT.md
-PROJECT.md
-TEST_INFRA.md
-TEST_READY.md

@@ -1,8 +1,6 @@
 import json
-from dataclasses import dataclass
-from typing import Any, Dict, Generic, Optional, Protocol, TypeVar
+from typing import Any, Dict, Optional, Protocol
 import litellm
-from pydantic import BaseModel
 
 from aiops_its.alerts.domain import AlertRecord
 from aiops_its.platform_kernel.config import settings
@@ -12,26 +10,6 @@ from aiops_its.rca.prompts import SYSTEM_PROMPT, build_user_prompt
 from aiops_its.rca.schemas import RcaAnalysisResult
 
 logger = get_logger("aiops_its.rca.providers")
-
-T = TypeVar("T", bound=BaseModel)
-
-
-@dataclass(frozen=True)
-class StructuredCompletion(Generic[T]):
-    value: T
-    input_tokens: int
-    output_tokens: int
-
-
-class StructuredLlmProvider(Protocol):
-    async def complete_structured(
-        self,
-        *,
-        messages: list[dict[str, str]],
-        response_model: type[T],
-        temperature: float,
-        timeout_seconds: float,
-    ) -> StructuredCompletion[T]: ...
 
 
 class LlmProvider(Protocol):
@@ -49,104 +27,6 @@ class FakeLlmProvider:
         if isinstance(self.response_payload, dict):
             return RcaAnalysisResult.model_validate(self.response_payload)
         raise ValueError("Invalid fake payload configured")
-
-
-class FakeStructuredProvider:
-    """Mock structured LLM provider for unit tests."""
-
-    def __init__(
-        self,
-        confidence: float = 0.8,
-        summary: str = "Test structured finding",
-        canned_responses: Optional[Dict[Any, Any]] = None,
-        invalid_citations: bool = False,
-    ):
-        self.confidence = confidence
-        self.summary = summary
-        self.canned_responses = canned_responses or {}
-        self.invalid_citations = invalid_citations
-        self.services: list[str] = []
-        self.calls = 0
-
-    async def complete_structured(
-        self,
-        *,
-        messages: list[dict[str, str]],
-        response_model: type[T],
-        temperature: float,
-        timeout_seconds: float,
-    ) -> StructuredCompletion[T]:
-        self.calls += 1
-
-        if response_model in self.canned_responses:
-            val = self.canned_responses[response_model]
-            if isinstance(val, dict):
-                return StructuredCompletion(value=response_model.model_validate(val), input_tokens=100, output_tokens=50)
-            return StructuredCompletion(value=val, input_tokens=100, output_tokens=50)
-
-        # Inspect messages for service name
-        service_name = "unknown"
-        for msg in messages:
-            content = msg.get("content", "")
-            if "Service under investigation:" in content:
-                for line in content.splitlines():
-                    if "Service under investigation:" in line:
-                        service_name = line.split(":", 1)[1].strip()
-                        break
-
-        if service_name != "unknown":
-            self.services.append(service_name)
-
-        model_name = response_model.__name__
-        if model_name == "InvestigatorOutput":
-            evidence_ids = ["ev-invalid-citation-999"] if self.invalid_citations else [f"ev-gala-localization-{service_name}"]
-            data = {
-                "service": service_name,
-                "confidence": self.confidence,
-                "evidence_summary": f"Evidence summary for {service_name}",
-                "causal_hypothesis": f"Root cause is within {service_name}",
-                "supporting_evidence_ids": evidence_ids,
-                "counter_evidence_ids": [],
-                "missing_information": [],
-                "next_neighbor_ids": [],
-            }
-            return StructuredCompletion(
-                value=response_model.model_validate(data),
-                input_tokens=100,
-                output_tokens=50,
-            )
-
-        if model_name == "SynthesisOutput":
-            evidence_ids = ["ev-invalid-citation-999"] if self.invalid_citations else [f"ev-gala-localization-{service_name}"]
-            data = {
-                "summary": self.summary[:500],
-                "root_cause_services": [service_name] if service_name != "unknown" else ["geo"],
-                "confidence": self.confidence,
-                "supporting_evidence_ids": evidence_ids,
-                "counter_evidence_ids": [],
-            }
-            return StructuredCompletion(
-                value=response_model.model_validate(data),
-                input_tokens=150,
-                output_tokens=80,
-            )
-
-        if model_name == "RemediationOutput":
-            data = {
-                "suggested_actions": [f"Restart service {service_name}"],
-            }
-            return StructuredCompletion(
-                value=response_model.model_validate(data),
-                input_tokens=100,
-                output_tokens=40,
-            )
-
-        # Fallback empty model validation
-        return StructuredCompletion(
-            value=response_model.model_validate({}),
-            input_tokens=50,
-            output_tokens=20,
-        )
 
 
 class LiteLlmProvider:
@@ -184,31 +64,3 @@ class LiteLlmProvider:
 
         content = response.choices[0].message.content
         return RcaAnalysisResult.model_validate_json(content)
-
-    async def complete_structured(
-        self,
-        *,
-        messages: list[dict[str, str]],
-        response_model: type[T],
-        temperature: float,
-        timeout_seconds: float,
-    ) -> StructuredCompletion[T]:
-        response = await litellm.acompletion(
-            model=self.model,
-            messages=messages,
-            api_key=self.api_key,
-            base_url=self.base_url,
-            timeout=timeout_seconds,
-            temperature=temperature,
-            response_format={"type": "json_object"},
-        )
-        content = response.choices[0].message.content
-        value = response_model.model_validate_json(content)
-        usage = getattr(response, "usage", None)
-        input_tokens = getattr(usage, "prompt_tokens", 0) if usage else 0
-        output_tokens = getattr(usage, "completion_tokens", 0) if usage else 0
-        return StructuredCompletion(
-            value=value,
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
-        )

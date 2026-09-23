@@ -19,7 +19,6 @@ from aiops_its.targets.models import (
     TargetEndpoint,
     TargetNotFoundError,
     TargetWorkloadSummary,
-    TraceEndpointRef,
     TelemetrySourceRef,
 )
 
@@ -174,22 +173,14 @@ class OperationalTargetResolver:
             )
 
         telemetry_source_ref: TelemetrySourceRef | None = None
-        trace_endpoint_ref: TraceEndpointRef | None = None
         try:
             ts = self.catalog.telemetry_sources.get(app.telemetry_source)
-            configured_trace_endpoint = ts.trace_endpoints.get(app.namespace)
-            if configured_trace_endpoint is not None:
-                trace_endpoint_ref = TraceEndpointRef(
-                    backend=configured_trace_endpoint.backend,
-                    url=configured_trace_endpoint.url,
-                )
             telemetry_source_ref = TelemetrySourceRef(
                 source_id=ts.source_id,
                 prometheus_url=ts.prometheus_url,
                 loki_url=ts.loki_url,
                 alertmanager_url=ts.alertmanager_url,
                 cluster=ts.cluster,
-                trace_endpoint=trace_endpoint_ref,
             )
         except Exception:
             pass
@@ -209,5 +200,4 @@ class OperationalTargetResolver:
             workloads=tuple(workloads),
             endpoints=tuple(endpoints),
             telemetry_source=telemetry_source_ref,
-            trace_endpoint=trace_endpoint_ref,
         )

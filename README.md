@@ -66,16 +66,9 @@ docker compose -f infra/local/compose.yaml ps
 - **In-Cluster Loki Gateway**: http://localhost:32002
 - **Hotel Reservation Frontend Gateway**: http://localhost:32010
 - **Social Network Frontend Gateway**: http://localhost:32011
-- **Hotel Reservation In-Cluster Jaeger Traces**: http://localhost:32003/api/services
-- **Social Network In-Cluster Jaeger Traces**: http://localhost:32004/api/services
+
 
 ---
-
-## 4.1. GALA+ Graph-Augmented RCA Engine
-
-Hệ thống hỗ trợ engine phân tích nguyên nhân gốc GALA+ (`RCA_ENGINE=gala_plus`) kết hợp đồ thị tô-pô phụ thuộc động, cục bộ hóa đa phương thức (FC-ADL, BARO, STRIX) và suy luận đồ thị có ràng buộc (giới hạn an toàn **240** giây, **80000** tokens, tự động theo dõi cho tới khi cảnh báo `resolved`).
-
-Chi tiết cấu hình, shadow rollout và kiểm thử nghiệm thu trực tiếp xem tại [GALA+ Operations Runbook](docs/operations/gala-plus-rca.md).
 
 ## 5. Hướng dẫn chạy mô phỏng sự cố
 

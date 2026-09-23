@@ -121,46 +121,14 @@ class FCADLDetector:
 
         # Parse Prometheus matrix data into DataFrame
         records: Dict[float, Dict[str, float]] = {}
-        series_descriptors: Dict[str, Dict[str, Any]] = {}
-        seen_names: set[str] = set()
-
-        for idx, item in enumerate(metrics_results):
+        for item in metrics_results:
             metric_meta = item.get("metric", {})
-            svc = metric_meta.get(service_label_key) or metric_meta.get("pod") or metric_meta.get("app")
-            metric_name = metric_meta.get("__name__")
-
-            if svc and metric_name:
-                extra_labels = {
-                    str(k): str(v)
-                    for k, v in sorted(metric_meta.items())
-                    if k not in (service_label_key, "pod", "app", "__name__", "instance")
-                }
-                if extra_labels:
-                    suffix = ",".join(f"{k}={v}" for k, v in extra_labels.items())
-                    name = f"{svc}:{metric_name}:{suffix}"
-                else:
-                    name = f"{svc}:{metric_name}"
-            elif svc:
-                name = svc
-            elif metric_name:
-                name = metric_name
-            else:
-                name = f"metric_{idx}"
-
-            if name in seen_names:
-                base_name = name
-                count = 1
-                while f"{base_name}_{count}" in seen_names:
-                    count += 1
-                name = f"{base_name}_{count}"
-            seen_names.add(name)
-
-            series_descriptors[name] = {
-                "service": svc or name,
-                "metric_name": metric_name or "",
-                "labels": metric_meta,
-            }
-
+            name = (
+                metric_meta.get(service_label_key)
+                or metric_meta.get("pod")
+                or metric_meta.get("__name__")
+                or f"metric_{len(records)}"
+            )
             values = item.get("values", [])
             for ts, val in values:
                 ts_float = float(ts)
@@ -182,9 +150,7 @@ class FCADLDetector:
         df = pd.DataFrame.from_dict(records, orient="index").sort_index()
         timestamps = [str(ts) for ts in df.index]
 
-        result = self.detect_dataframe(df, config=config, timestamps=timestamps)
-        result.metadata["series_descriptors"] = series_descriptors
-        return result
+        return self.detect_dataframe(df, config=config, timestamps=timestamps)
 
     def detect_series_dict(
         self,

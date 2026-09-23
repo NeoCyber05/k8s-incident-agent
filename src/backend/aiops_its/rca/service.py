@@ -4,7 +4,6 @@ from typing import Any, Awaitable, Callable, Optional
 import uuid
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from aiops_its.agent.gala.runner import run_gala_graph
 from aiops_its.agent.incident.graph import run_incident_graph
 from aiops_its.agent.incident.state import IncidentGraphState
 from aiops_its.alerts.repository import AlertRepository
@@ -182,16 +181,12 @@ class RcaService:
         use_langgraph: Optional[bool] = None,
         graph_runner: Optional[Callable[..., Awaitable[IncidentGraphState]]] = None,
         graph_checkpointer: Optional[Any] = None,
-        rca_engine: Optional[str] = None,
     ):
         self.session_factory = session_factory or get_session_factory()
         self.evidence_collector = evidence_collector or EvidenceCollector()
         self.llm_provider = llm_provider or LiteLlmProvider()
-        self.rca_engine = rca_engine or settings.RCA_ENGINE
         self.use_langgraph = settings.RCA_USE_LANGGRAPH if use_langgraph is None else use_langgraph
-        self._graph_runner_override = graph_runner
-        default_runner = run_gala_graph if self.rca_engine == "gala_plus" else run_incident_graph
-        self.graph_runner = graph_runner or default_runner
+        self.graph_runner = graph_runner or run_incident_graph
         self.graph_checkpointer = graph_checkpointer
 
     async def analyze_run(
@@ -270,7 +265,7 @@ class RcaService:
             evidence_id_mapping = await rca_repo.save_evidences(domain_evidences)
             persisted_run.evidences = domain_evidences
 
-            if not bundle.items and self.rca_engine != "gala_plus":
+            if not bundle.items:
                 logger.warning(f"No evidence collected for alert {alert.id}, setting INSUFFICIENT_DATA")
                 missing_sources = (
                     list(dict.fromkeys(bundle.unavailable_sources))
@@ -364,13 +359,9 @@ class RcaService:
         last_error: Optional[str] = None
         graph_state: Optional[IncidentGraphState] = None
 
-        uses_graph_engine = self.rca_engine == "gala_plus" or self.use_langgraph
-        default_runner = run_gala_graph if self.rca_engine == "gala_plus" else run_incident_graph
-        selected_runner = self._graph_runner_override or default_runner
-
-        if uses_graph_engine:
+        if self.use_langgraph:
             try:
-                graph_state = await selected_runner(
+                graph_state = await self.graph_runner(
                     alert,
                     self.evidence_collector,
                     self.llm_provider,
@@ -384,19 +375,17 @@ class RcaService:
                 bundle = graph_state.get("bundle") or bundle
                 if graph_status == "completed":
                     analysis_result = graph_state.get("analysis_result")
-                elif graph_status == "insufficient_data":
-                    last_error = graph_state.get("error") or "INSUFFICIENT_DATA"
                 else:
                     last_error = (
                         graph_state.get("error")
                         or graph_state.get("validation_error")
-                        or f"GRAPH_{str(graph_status or 'FAILED').upper()}"
+                        or f"LANGGRAPH_{str(graph_status or 'FAILED').upper()}"
                     )
                 logger.info(
-                    f"Graph RCA run {run_id} ({self.rca_engine}) finished with status {graph_status}"
+                    f"LangGraph RCA run {run_id} finished with status {graph_status}"
                 )
             except Exception as ex:
-                logger.warning(f"Graph analysis failed for run {run_id}: {ex}")
+                logger.warning(f"LangGraph analysis failed for run {run_id}: {ex}")
                 last_error = str(ex)
             trace_recorder.record(
                 TraceEventDraft(
@@ -471,7 +460,7 @@ class RcaService:
                         )
                     )
 
-        if uses_graph_engine:
+        if self.use_langgraph:
             for item in bundle.items:
                 sanitize_evidence_item(item)
             async with self.session_factory() as session:
@@ -541,7 +530,7 @@ class RcaService:
                     alert=alert,
                     bundle=bundle,
                     analysis_result=analysis_result,
-                    graph_state=graph_state if uses_graph_engine else None,
+                    graph_state=graph_state if self.use_langgraph else None,
                 )
                 report = RcaReport(
                     id=str(uuid.uuid4()),
@@ -628,56 +617,17 @@ class RcaService:
 
                 await publish_work_wakeup(session, WorkKind.NOTIFICATION)
 
-                # Shadow-mode execution for allowlisted targets under legacy engine
-                canonical_target = getattr(alert, "target_id", None) or getattr(alert, "service", "")
-                if (
-                    self.rca_engine == "legacy"
-                    and settings.gala_shadow_enabled_for(canonical_target)
-                ):
-                    try:
-                        import copy
-                        shadow_bundle = copy.deepcopy(bundle)
-                        shadow_state = await asyncio.wait_for(
-                            run_gala_graph(
-                                alert,
-                                self.evidence_collector,
-                                self.llm_provider,
-                                run_id=run_id,
-                                thread_id=f"shadow-{run_id}",
-                                bundle=shadow_bundle,
-                            ),
-                            timeout=float(settings.GALA_WHOLE_RUN_TIMEOUT_SECONDS),
-                        )
-                        if shadow_state and shadow_state.get("bundle"):
-                            async with self.session_factory() as shadow_session:
-                                await RcaRepository(shadow_session).save_evidences(
-                                    _domain_evidences(shadow_state["bundle"], run_id)
-                                )
-                                await shadow_session.commit()
-                    except Exception as shadow_ex:
-                        logger.info(f"GALA shadow run failed for {run_id}: {shadow_ex}")
-
             else:
                 agent_thoughts, tool_calls = _build_agent_thoughts_and_tools(
                     alert=alert,
                     bundle=bundle,
                     analysis_result=None,
-                    graph_state=graph_state if uses_graph_engine else None,
-                )
-                terminal_state = (
-                    RcaState.INSUFFICIENT_DATA
-                    if graph_state and graph_state.get("status") == "insufficient_data"
-                    else RcaState.FAILED
-                )
-                summary_text = (
-                    "Insufficient telemetry evidence for grounded root-cause analysis."
-                    if terminal_state == RcaState.INSUFFICIENT_DATA
-                    else "RCA analysis failed before a grounded result was produced."
+                    graph_state=graph_state if self.use_langgraph else None,
                 )
                 report = RcaReport(
                     id=str(uuid.uuid4()),
                     run_id=run_id,
-                    summary=summary_text,
+                    summary="RCA analysis failed before a grounded result was produced.",
                     root_causes=[],
                     suggested_actions=[],
                     missing_data=list(dict.fromkeys(bundle.unavailable_sources)),
@@ -687,16 +637,13 @@ class RcaService:
                     trace_events=list(trace_recorder.events),
                     created_at=now,
                 )
-                err_code = (
-                    last_error
-                    or ("NO_EVIDENCE_FOUND" if terminal_state == RcaState.INSUFFICIENT_DATA else "LLM_ANALYSIS_FAILED")
-                )[:64]
+                err_code = (last_error or "LLM_ANALYSIS_FAILED")[:64]
 
                 if effective_token:
                     fenced_ok = await rca_repo.complete_run_fenced(
                         run_id=run_id,
                         claim_token=effective_token,
-                        state=terminal_state,
+                        state=RcaState.FAILED,
                         now=now,
                         error_code=err_code,
                         last_error=last_error,
@@ -705,7 +652,7 @@ class RcaService:
                         logger.warning(f"RcaRun {run_id} completion fenced out (claim token stale)")
                         await session.rollback()
                         return None
-                    persisted_run.state = terminal_state
+                    persisted_run.state = RcaState.FAILED
                     persisted_run.claim_token = None
                     persisted_run.claimed_by = None
                     persisted_run.claimed_at = None
@@ -716,7 +663,7 @@ class RcaService:
                     persisted_run.completed_at = now
                 else:
                     persisted_run.transition_to(
-                        terminal_state,
+                        RcaState.FAILED,
                         error_code=err_code,
                     )
                     persisted_run.last_error = last_error

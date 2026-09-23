@@ -53,8 +53,7 @@ $manifests = @(
     (Join-Path $ObsDir "loki.yaml"),
     (Join-Path $ObsDir "alloy.yaml"),
     (Join-Path $ObsDir "istio-telemetry.yaml"),
-    (Join-Path $ObsDir "gateway-services.yaml"),
-    (Join-Path $ObsDir "trace-gateways.yaml")
+    (Join-Path $ObsDir "gateway-services.yaml")
 )
 $hasIstioTelemetry = Test-KubernetesResource -Arguments @(
     "get", "crd", "telemetries.telemetry.istio.io"
@@ -70,27 +69,6 @@ foreach ($manifest in $manifests) {
         Write-Host "Applying manifest: $manifestName..."
         kubectl apply -f $manifest 2>$null | Out-Null
     }
-}
-
-foreach ($gateway in @(
-    @{ Namespace = "test-hotel-reservation"; NodePort = 32003 },
-    @{ Namespace = "test-social-network"; NodePort = 32004 }
-)) {
-    $namespace = $gateway.Namespace
-    $expectedNodePort = [string]$gateway.NodePort
-    $nodePort = & kubectl get service jaeger-query-gateway -n $namespace `
-        -o "jsonpath={.spec.ports[?(@.name=='query-http')].nodePort}" 2>$null
-    $actualNodePort = ""
-    if ($null -ne $nodePort) {
-        $actualNodePort = ([string]$nodePort).Trim()
-    }
-
-    if ($LASTEXITCODE -ne 0 -or $actualNodePort -ne $expectedNodePort) {
-        Write-Error "Jaeger query gateway in namespace '$namespace' must expose NodePort $expectedNodePort (found '$actualNodePort')."
-        exit 1
-    }
-
-    Write-Host "Verified Jaeger query gateway in namespace '$namespace' on NodePort $expectedNodePort."
 }
 
 Write-Host "Observation Plane installation completed."

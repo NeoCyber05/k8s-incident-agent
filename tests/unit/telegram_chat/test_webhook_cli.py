@@ -16,12 +16,8 @@ class FakeTelegramClient:
         self.calls.append(("setup", url, secret_token))
         return {"configured": True}
 
-    async def set_my_commands(self, commands, *, scope, language_code=None):
+    async def set_my_commands(self, commands, *, scope, language_code="vi"):
         self.calls.append(("set_my_commands", commands, scope, language_code))
-        return {"ok": True}
-
-    async def set_chat_menu_button(self, chat_id, *, menu_button):
-        self.calls.append(("set_chat_menu_button", chat_id, menu_button))
         return {"ok": True}
 
     async def get_webhook_info(self):
@@ -52,33 +48,12 @@ async def test_setup_uses_configured_https_url_and_secret():
     assert result == {
         "webhook": {"configured": True},
         "command_scopes_configured": 2,
-        "menu_buttons_configured": 2,
     }
     assert client.calls == [
         ("setup", "https://ops.example/api/v1/telegram/webhook", "Secret_token-01"),
-        ("set_my_commands", list(TELEGRAM_COMMANDS), {"type": "chat", "chat_id": 2001}, None),
         ("set_my_commands", list(TELEGRAM_COMMANDS), {"type": "chat", "chat_id": 2001}, "vi"),
-        ("set_chat_menu_button", 2001, {"type": "commands"}),
-        ("set_my_commands", list(TELEGRAM_COMMANDS), {"type": "chat", "chat_id": 2002}, None),
         ("set_my_commands", list(TELEGRAM_COMMANDS), {"type": "chat", "chat_id": 2002}, "vi"),
-        ("set_chat_menu_button", 2002, {"type": "commands"}),
     ]
-
-
-@pytest.mark.asyncio
-async def test_setup_skips_private_chat_menu_api_for_group_chat_ids():
-    client = FakeTelegramClient()
-
-    result = await execute(
-        "setup",
-        client=client,
-        config=config(allowed_chat_ids=frozenset({-1002002, 2001})),
-    )
-
-    assert result["command_scopes_configured"] == 2
-    assert result["menu_buttons_configured"] == 1
-    assert ("set_chat_menu_button", 2001, {"type": "commands"}) in client.calls
-    assert not any(call[0] == "set_chat_menu_button" and call[1] == -1002002 for call in client.calls)
 
 
 
