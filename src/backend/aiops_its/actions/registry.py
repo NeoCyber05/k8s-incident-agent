@@ -43,16 +43,22 @@ class DeleteFailedPodArgs(_StrictArgs):
 
 
 class StartLabRunArgs(_StrictArgs):
-    suite_id: str = Field(min_length=1, max_length=128)
+    suite_id: str = Field(default="aiopslab", min_length=1, max_length=128)
     scenario_id: str = Field(min_length=1, max_length=128)
+    problem_id: str | None = Field(default=None, min_length=1, max_length=128)
+    application_id: str | None = Field(default=None, min_length=1, max_length=128)
+    lab_run_id: str | None = Field(default=None, min_length=1, max_length=128)
+    target_generation: int | None = Field(default=None, ge=1)
 
 
 class RecoverLabRunArgs(_StrictArgs):
-    runtime_run_id: str = Field(min_length=1, max_length=128)
+    runtime_run_id: str | None = Field(default=None, min_length=1, max_length=128)
+    lab_run_id: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class CancelLabRunArgs(_StrictArgs):
-    runtime_run_id: str = Field(min_length=1, max_length=128)
+    runtime_run_id: str | None = Field(default=None, min_length=1, max_length=128)
+    lab_run_id: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class ExecuteLabShellArgs(_StrictArgs):

@@ -10,6 +10,7 @@ import { StatusBadge } from '../../components/StatusBadge';
 import { NotificationStatus } from './NotificationStatus';
 import { RcaResult } from './RcaResult';
 import { IncidentMetricsViewer } from './IncidentMetricsViewer';
+import { IncidentChatPanel } from './IncidentChatPanel';
 import { alertStatusLabel, severityLabel } from './presentation';
 import './alerts.css';
 
@@ -110,7 +111,7 @@ export const AlertDetailPage: React.FC = () => {
         </span>
       </div>
 
-      <div className="investigation-workspace investigation-grid">
+      <div className={`investigation-workspace investigation-grid ${alert.incident ? 'has-chat-panel' : ''}`}>
         <section className="investigation-context" aria-label="Bối cảnh sự cố">
           <section className="panel" aria-labelledby="incident-info-title">
             <div className="panel-header">
@@ -233,6 +234,12 @@ export const AlertDetailPage: React.FC = () => {
             isReanalyzing={reanalyzeMutation.isPending}
           />
         </div>
+
+        {alert.incident && (
+          <div className="investigation-chat-column">
+            <IncidentChatPanel incident={alert.incident} />
+          </div>
+        )}
       </div>
     </div>
   );

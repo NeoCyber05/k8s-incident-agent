@@ -62,6 +62,7 @@ class ActionWorker:
         policy: ActionPolicy | None = None,
         verifier: ActionVerifier | None = None,
         worker_id: str = "action-worker",
+        transition_recorder: ActionTransitionRecorder | None = None,
     ) -> None:
         self.session_factory = session_factory or get_session_factory()
         self.runner = runner
@@ -69,6 +70,7 @@ class ActionWorker:
         self.policy = policy or ActionPolicy()
         self.verifier = verifier or ObservedChangeVerifier()
         self.worker_id = worker_id
+        self.transition_recorder = transition_recorder
         self._last_request: ActionRequest | None = None
 
     async def last_request(self) -> ActionRequest | None:
@@ -76,7 +78,7 @@ class ActionWorker:
 
     async def run_once(self) -> bool:
         async with self.session_factory() as session:
-            repo = ActionRepository(session)
+            repo = ActionRepository(session, transition_recorder=self.transition_recorder)
             request = await repo.claim_next()
             if request is None:
                 return False
@@ -171,6 +173,7 @@ class ActionWorker:
             return await repo.save(request)
 
         request.transition_to(ActionState.VERIFYING, now=datetime.now(timezone.utc))
+        request = await repo.save(request)
         verification = await self.verifier.verify(request, result)
         if not verification.conclusive:
             request.transition_to(ActionState.INCONCLUSIVE)

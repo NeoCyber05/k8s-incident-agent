@@ -45,6 +45,9 @@ class _BenchmarkSession:
     decision_seconds: float = 0.0
     approval_wait_seconds: float = 0.0
     execution_seconds: float = 0.0
+    problem_desc: str = ""
+    instructions: str = ""
+    skill_catalog: str = ""
 
 
 class AiopsItsBenchmarkAgent:
@@ -78,11 +81,29 @@ class AiopsItsBenchmarkAgent:
             namespace=namespace,
             advertised_components=tuple(advertised_components or ()),
         )
+        self._decision_fn = decision_fn
         self._graph = build_benchmark_graph(decision_fn, self.capabilities)
         self._coordinator = (
             BenchmarkApprovalCoordinator(action_service) if action_service is not None else None
         )
         self._action_service = action_service
+
+    def init_context(
+        self,
+        problem_desc: str,
+        instructions: str,
+        apis: dict[str, Any] | list[str] | tuple[str, ...] | set[str],
+    ) -> None:
+        """Store AIOpsLab task text so the first observation is not context-free."""
+        if not isinstance(problem_desc, str) or not problem_desc.strip():
+            raise BenchmarkProtocolError("problem_desc is required")
+        self.session.problem_desc = problem_desc
+        self.session.instructions = instructions if isinstance(instructions, str) else ""
+        self.capabilities = BenchmarkCapabilities.from_advertised(
+            apis,
+            allow_write=self.capabilities.allow_write,
+        )
+        self._graph = build_benchmark_graph(self._decision_fn, self.capabilities)
 
     @property
     def history(self) -> tuple[dict[str, Any], ...]:
@@ -132,6 +153,9 @@ class AiopsItsBenchmarkAgent:
             "namespace": self.session.namespace,
             "advertised_components": list(self.session.advertised_components),
             "verified": self.session.verified,
+            "problem_desc": self.session.problem_desc,
+            "instructions": self.session.instructions,
+            "skill_catalog": self.session.skill_catalog,
         }
         result = await self._graph.ainvoke(state)
         self.session.decision_seconds += perf_counter() - started

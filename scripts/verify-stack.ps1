@@ -14,7 +14,9 @@ $endpoints = @(
     @{ Name = "Loki Ready"; Url = "http://localhost:3100/ready"; ExpectedStatus = 200 },
     @{ Name = "AIOps API Liveness"; Url = "http://localhost:8000/health/live"; ExpectedStatus = 200 },
     @{ Name = "AIOps API Readiness"; Url = "http://localhost:8000/health/ready"; ExpectedStatus = 200 },
-    @{ Name = "AIOps Web Console"; Url = "http://localhost:3000"; ExpectedStatus = 200 }
+    @{ Name = "AIOps Web Console"; Url = "http://localhost:3000"; ExpectedStatus = 200 },
+    @{ Name = "AIOpsLab Runtime Readiness"; Url = "http://localhost:1818/runtime/readiness"; ExpectedStatus = 200 },
+    @{ Name = "AIOpsLab Runtime Metrics"; Url = "http://localhost:1818/metrics"; ExpectedStatus = 200 }
 )
 
 Write-Host "=================================================================" -ForegroundColor Cyan
@@ -40,8 +42,11 @@ foreach ($ep in $endpoints) {
 
 $containerChecks = @(
     @{ Name = "Action Runner container"; Container = "aiops-its-action-runner" },
-    @{ Name = "Action Worker container"; Container = "aiops-its-action-worker" }
+    @{ Name = "Action Worker container"; Container = "aiops-its-action-worker" },
+    @{ Name = "Telegram Chat Worker container"; Container = "aiops-its-telegram-chat-worker" },
+    @{ Name = "AIOpsLab Runtime container"; Container = "aiops-its-aiopslab-runtime" }
 )
+
 foreach ($check in $containerChecks) {
     try {
         $status = (docker inspect -f "{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}" $check.Container 2>$null)

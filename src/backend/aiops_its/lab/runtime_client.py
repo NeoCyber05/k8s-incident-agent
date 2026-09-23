@@ -37,6 +37,21 @@ class AIOpsLabRuntimeClient:
     async def cancel(self, run_id: str) -> dict[str, Any]:
         return await self._request("POST", f"/runtime/runs/{run_id}/cancel")
 
+    async def start_experiment(self, request: dict[str, Any]) -> dict[str, Any]:
+        return await self._request("POST", "/runtime/experiments", json=request)
+
+    async def get_experiment(self, lab_run_id: str) -> dict[str, Any]:
+        return await self._request("GET", f"/runtime/experiments/{lab_run_id}")
+
+    async def recover_experiment(self, lab_run_id: str) -> dict[str, Any]:
+        return await self._request("POST", f"/runtime/experiments/{lab_run_id}/recover")
+
+    async def cancel_experiment(self, lab_run_id: str) -> dict[str, Any]:
+        return await self._request("POST", f"/runtime/experiments/{lab_run_id}/cancel")
+
+    async def get_target_status(self, application_id: str) -> dict[str, Any]:
+        return await self._request("GET", f"/runtime/applications/{application_id}")
+
     async def readiness(self) -> dict[str, Any]:
         return await self._request("GET", "/runtime/readiness")
 

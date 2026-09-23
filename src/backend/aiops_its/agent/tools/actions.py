@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from typing import Any
-
 from pydantic import BaseModel, ConfigDict, Field
 
 from aiops_its.actions.domain import ActionProposalSource, TargetRef
@@ -12,11 +11,12 @@ from aiops_its.agent.tools.base import AgentTool, ToolResult
 
 
 class _ProposalArgs(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    cluster: str = Field(min_length=1, max_length=128)
-    namespace: str = Field(min_length=1, max_length=128)
-    reason: str = Field(min_length=1, max_length=512)
+    model_config = ConfigDict(extra="ignore")
+    reason: str = Field(
+        default="proposed by operations assistant",
+        min_length=1,
+        max_length=512,
+    )
 
 
 class ScaleProposalArgs(_ProposalArgs):
@@ -26,16 +26,27 @@ class ScaleProposalArgs(_ProposalArgs):
 
 
 class GenericProposalArgs(_ProposalArgs):
-    workload: str = Field(min_length=1, max_length=253)
+    workload: str | None = Field(default=None, min_length=1, max_length=253)
     resource_kind: str = Field(default="Deployment", min_length=1, max_length=64)
+    suite_id: str | None = Field(default=None, max_length=128)
+    scenario_id: str | None = Field(default=None, max_length=128)
 
 
 class ActionProposalTool(AgentTool):
     mode = "write"
     action_name: str = ""
 
-    def __init__(self, action_service: Any) -> None:
+    def __init__(
+        self,
+        action_service: Any,
+        context: Any | None = None,
+        cluster: str = "kind-kind",
+        namespace: str = "default",
+    ) -> None:
         self.action_service = action_service
+        self.context = context
+        self.cluster = cluster
+        self.namespace = namespace
         if not self.description:
             self.description = (
                 f"Propose {self.name} against a real target. This creates an approval request "
@@ -43,29 +54,44 @@ class ActionProposalTool(AgentTool):
             )
 
     async def execute(self, **kwargs: Any) -> ToolResult:
-        cluster = kwargs.pop("cluster")
-        namespace = kwargs.pop("namespace")
-        reason = kwargs.pop("reason")
+        cluster = kwargs.pop("cluster", None) or (
+            self.context.cluster if self.context else self.cluster
+        )
+        namespace = kwargs.pop("namespace", None) or (
+            self.context.namespace if self.context else self.namespace
+        )
+        reason = kwargs.pop("reason", "proposed by operations assistant")
         resource_kind = str(kwargs.pop("resource_kind", None) or "Deployment")
         resource_name = str(
-            kwargs.pop("workload", None) or kwargs.pop("resource_name", None) or kwargs.pop("pod_name", None) or ""
+            kwargs.pop("workload", None)
+            or kwargs.pop("resource_name", None)
+            or kwargs.pop("pod_name", None)
+            or (self.context.application_id if self.context else "target-resource")
         )
-        if not resource_name:
-            raise ValueError("target resource name is required")
+
+        preconditions: dict[str, Any] = {}
+        if self.context and hasattr(self.context, "target_generation") and self.context.target_generation:
+            preconditions["target_generation"] = self.context.target_generation
+
         target = TargetRef(
             cluster=cluster,
             namespace=namespace,
             resource_kind=resource_kind,
             resource_name=resource_name,
         )
-        request = await self.action_service.propose(
-            action_name=self.action_name or self.name,
-            action_version="1",
-            target=target,
-            arguments=kwargs,
-            source=ActionProposalSource.ASSISTANT_CONVERSATION,
-            reason=reason,
-        )
+        source_correlation_ids = kwargs.pop("source_correlation_ids", None)
+        propose_kwargs = {
+            "action_name": self.action_name or self.name,
+            "action_version": "1",
+            "target": target,
+            "arguments": kwargs,
+            "source": ActionProposalSource.ASSISTANT_CONVERSATION,
+            "reason": reason,
+            "preconditions": preconditions,
+        }
+        if source_correlation_ids is not None:
+            propose_kwargs["source_correlation_ids"] = source_correlation_ids
+        request = await self.action_service.propose(**propose_kwargs)
         return ToolResult(
             status="awaiting_approval",
             summary="Approval required",
@@ -87,9 +113,12 @@ class ProposeScaleWorkloadTool(ActionProposalTool):
     )
 
 
-def build_action_proposal_tools(action_service: Any) -> list[AgentTool]:
+def build_action_proposal_tools(
+    action_service: Any,
+    context: Any | None = None,
+) -> list[AgentTool]:
     registry = build_default_action_registry()
-    tools: list[AgentTool] = [ProposeScaleWorkloadTool(action_service)]
+    tools: list[AgentTool] = [ProposeScaleWorkloadTool(action_service, context=context)]
     for definition in registry.list():
         if definition.name == "scale_workload":
             continue
@@ -102,5 +131,5 @@ def build_action_proposal_tools(action_service: Any) -> list[AgentTool]:
                 f"Propose {definition.name}. Creates an approval request rather than executing immediately."
             )
 
-        tools.append(_Generated(action_service))
+        tools.append(_Generated(action_service, context=context))
     return tools

@@ -21,5 +21,7 @@ async def stream_chat(request: Request, payload: ChatRequest) -> StreamingRespon
             "Cache-Control": "no-cache",
             "Connection": "keep-alive",
             "X-Accel-Buffering": "no",
+            "Deprecation": "true",
+            "Link": '</api/v1/chat/sessions>; rel="successor-version"',
         },
     )

@@ -52,6 +52,13 @@ async def test_publish_sorts_multiple_kinds_for_stable_payload():
 
 
 @pytest.mark.asyncio
+async def test_publish_includes_chat_session_kind():
+    session = RecordingSession()
+    await publish_work_wakeup(session, WorkKind.CHAT_SESSION, WorkKind.NOTIFICATION)
+    assert session.pg_notify_payloads == ['{"kinds":["chat_session","notification"]}']
+
+
+@pytest.mark.asyncio
 async def test_publish_uses_pg_notify_on_postgresql_only():
     session = RecordingSession(dialect_name="postgresql")
 
@@ -167,7 +174,7 @@ async def test_listener_reconnect_returns_both_work_kinds():
     )
     try:
         kinds = await listener.wait(timeout_seconds=1.0)
-        assert kinds == {WorkKind.RCA, WorkKind.NOTIFICATION}
+        assert kinds == set(WorkKind)
         assert attempts["count"] >= 2
     finally:
         await listener.close()

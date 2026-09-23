@@ -63,17 +63,62 @@ class AIOpsLabActionExecutor:
         )
         if not problem_id:
             raise ExecutorRejected("start_lab_run requires a problem or scenario id")
+        if hasattr(self.runtime, "start_experiment"):
+            lab_run_id = (
+                request.arguments.get("lab_run_id")
+                or (request.preconditions or {}).get("lab_run_id")
+                or request.arguments.get("runtime_run_id")
+                or f"lab-run-{problem_id}"
+            )
+            app_id = (
+                request.arguments.get("application_id")
+                or (request.preconditions or {}).get("application_id")
+                or (
+                    "hotel-reservation"
+                    if "hotel_res" in problem_id
+                    else "social-network"
+                    if "social_network" in problem_id
+                    else "hotel-reservation"
+                )
+            )
+            generation = int(
+                request.arguments.get("target_generation")
+                or (request.preconditions or {}).get("target_generation")
+                or 1
+            )
+            payload = await self.runtime.start_experiment(
+                lab_run_id=str(lab_run_id),
+                problem_id=problem_id,
+                application_id=str(app_id),
+                target_generation=generation,
+                metadata={"action": request.action_name},
+            )
+            return self._changed(
+                request,
+                payload,
+                {
+                    "problem_id": problem_id,
+                    "application_id": str(app_id),
+                    "lab_run_id": str(lab_run_id),
+                },
+            )
         payload = await self.runtime.start(problem_id)
         return self._changed(request, payload, {"problem_id": problem_id})
 
     async def _recover(self, request: ExecutorRequest) -> ExecutorResult:
         run_id = _runtime_run_id(request)
-        payload = await self.runtime.recover(run_id)
+        if hasattr(self.runtime, "recover_experiment"):
+            payload = await self.runtime.recover_experiment(run_id)
+        else:
+            payload = await self.runtime.recover(run_id)
         return self._changed(request, payload, {"runtime_run_id": run_id})
 
     async def _cancel(self, request: ExecutorRequest) -> ExecutorResult:
         run_id = _runtime_run_id(request)
-        payload = await self.runtime.cancel(run_id)
+        if hasattr(self.runtime, "cancel_experiment"):
+            payload = await self.runtime.cancel_experiment(run_id)
+        else:
+            payload = await self.runtime.cancel(run_id)
         return self._changed(request, payload, {"runtime_run_id": run_id})
 
     async def _shell(self, request: ExecutorRequest) -> ExecutorResult:
@@ -146,7 +191,7 @@ def _runtime_run_id(request: ExecutorRequest) -> str:
 
 
 def _optional_run_id(request: ExecutorRequest) -> str | None:
-    value = request.arguments.get("runtime_run_id")
+    value = request.arguments.get("runtime_run_id") or request.arguments.get("lab_run_id")
     if value:
         return str(value)
     return None

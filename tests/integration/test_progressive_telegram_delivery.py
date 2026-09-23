@@ -27,21 +27,21 @@ class FakeTelegramClient:
         self.edited_messages = []
         self._msg_counter = 0
 
-    async def send_message(self, chat_id: str, text: str) -> TelegramDeliveryReceipt:
+    async def send_message(self, chat_id: str, text: str, *args, **kwargs) -> TelegramDeliveryReceipt:
         self._msg_counter += 1
         msg_id = f"tg-msg-{self._msg_counter}"
-        self.sent_messages.append({"chat_id": chat_id, "text": text, "id": msg_id})
+        self.sent_messages.append({"chat_id": chat_id, "text": text, "id": msg_id, "kwargs": kwargs})
         return TelegramDeliveryReceipt(message_id=msg_id, status="SENT")
 
-    async def edit_message(self, chat_id: str, message_id: str, text: str) -> TelegramDeliveryReceipt:
-        self.edited_messages.append({"chat_id": chat_id, "message_id": message_id, "text": text})
+    async def edit_message(self, chat_id: str, message_id: str, text: str, *args, **kwargs) -> TelegramDeliveryReceipt:
+        self.edited_messages.append({"chat_id": chat_id, "message_id": message_id, "text": text, "kwargs": kwargs})
         return TelegramDeliveryReceipt(message_id=str(message_id), status="SENT")
 
 
 class NotModifiedTelegramClient(FakeTelegramClient):
-    async def edit_message(self, chat_id: str, message_id: str, text: str) -> TelegramDeliveryReceipt:
+    async def edit_message(self, chat_id: str, message_id: str, text: str, *args, **kwargs) -> TelegramDeliveryReceipt:
         # Giả lập phản hồi khi nội dung không đổi (đã được TelegramClient coi là SENT)
-        self.edited_messages.append({"chat_id": chat_id, "message_id": message_id, "text": text})
+        self.edited_messages.append({"chat_id": chat_id, "message_id": message_id, "text": text, "kwargs": kwargs})
         return TelegramDeliveryReceipt(message_id=str(message_id), status="SENT")
 
 

@@ -1,3 +1,7 @@
+import type { SessionActor } from './sessionTypes';
+
+export type { SessionActor };
+
 export type AssistantRole = 'user' | 'agent' | 'tool' | 'answer' | 'error';
 
 export type AssistantEventType =
@@ -13,7 +17,10 @@ export type AssistantEventType =
   | 'answer_started'
   | 'answer_delta'
   | 'run_completed'
-  | 'error';
+  | 'error'
+  | 'user_message'
+  | 'session_updated'
+  | 'notification_delivered';
 
 export type ActionLifecycleState =
   | 'proposed'
@@ -30,11 +37,14 @@ export type ActionLifecycleState =
   | 'policy_denied';
 
 export interface AssistantStreamEvent {
+  session_id?: string;
   run_id: string;
   sequence: number;
   timestamp: string;
   type: AssistantEventType;
   payload: Record<string, unknown>;
+  actor_source?: string;
+  actor_id?: string;
 }
 
 export interface AssistantHistoryMessage {
@@ -78,8 +88,8 @@ export interface ActionTimelineItem {
 }
 
 export type TimelineItem =
-  | { kind: 'user'; sequence: number; content: string }
-  | { kind: 'agent' | 'answer'; sequence: number; content: string }
+  | { kind: 'user'; sequence: number; content: string; actor?: SessionActor }
+  | { kind: 'agent' | 'answer'; sequence: number; content: string; actor?: SessionActor }
   | ToolTimelineItem
   | ActionTimelineItem
   | { kind: 'error'; sequence: number; content: string };

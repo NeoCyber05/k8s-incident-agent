@@ -1,4 +1,4 @@
-"""Load VietOps skill policy and compute the visible catalog."""
+"""Load AIOps-ITS skill policy and compute the visible catalog."""
 
 from __future__ import annotations
 

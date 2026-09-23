@@ -57,7 +57,7 @@ class FakeTelegramClient:
         self.sent = []
         self.edited = []
 
-    async def send_message(self, chat_id: str, text: str):
+    async def send_message(self, chat_id: str, text: str, *args, **kwargs):
         if self.failure_status:
             return TelegramDeliveryReceipt(
                 message_id=None,
@@ -66,12 +66,15 @@ class FakeTelegramClient:
                 retry_after=2 if self.failure_status == "RETRYING" else None,
             )
         message_id = str(len(self.sent) + 1)
-        self.sent.append({"id": message_id, "chat_id": chat_id, "text": text})
+        self.sent.append({"id": message_id, "chat_id": chat_id, "text": text, "kwargs": kwargs})
         return TelegramDeliveryReceipt(message_id=message_id, status="SENT")
 
-    async def edit_message(self, chat_id: str, message_id: str, text: str):
-        self.edited.append({"id": message_id, "chat_id": chat_id, "text": text})
+    async def edit_message(self, chat_id: str, message_id: str, text: str, *args, **kwargs):
+        self.edited.append({"id": message_id, "chat_id": chat_id, "text": text, "kwargs": kwargs})
         return TelegramDeliveryReceipt(message_id=message_id, status="SENT")
+
+    async def answer_callback_query(self, callback_query_id: str, text: str | None = None, *args, **kwargs):
+        return {"ok": True}
 
 
 @pytest.fixture
@@ -99,6 +102,9 @@ async def enqueue(factory, update_id: int, text: str):
 
 @pytest.mark.asyncio
 async def test_worker_runs_shared_graph_and_persists_conversation(session_factory):
+    async with session_factory() as session:
+        await TelegramChatRepository(session).set_target(2001, 3001, "hotel-reservation")
+
     await enqueue(session_factory, 601, "Kiểm tra hệ thống")
     chat_service = FakeChatService()
     telegram = FakeTelegramClient()
@@ -127,6 +133,8 @@ async def test_worker_runs_shared_graph_and_persists_conversation(session_factor
         ("user", "Kiểm tra hệ thống"),
         ("assistant", "Hệ thống đang ổn định."),
     ]
+    assert chat_service.requests[0].target_id == "hotel-reservation"
+    assert chat_service.requests[1].target_id == "hotel-reservation"
 
 
 @pytest.mark.asyncio
@@ -135,6 +143,11 @@ async def test_worker_runs_shared_graph_and_persists_conversation(session_factor
     [
         ("/start", "Trợ lý vận hành"),
         ("/help", "Lệnh hỗ trợ"),
+        ("/menu", "Trung tâm vận hành"),
+        ("/targets", "Mục tiêu vận hành"),
+        ("/incidents", "Sự cố đang mở"),
+        ("/pending", "Hành động chờ duyệt"),
+        ("/new", "khởi tạo phiên hội thoại mới"),
     ],
 )
 async def test_worker_handles_control_commands_without_running_graph(
@@ -148,14 +161,81 @@ async def test_worker_handles_control_commands_without_running_graph(
     processed = await worker.process_next()
 
     assert processed.state == TelegramUpdateState.COMPLETED.value
-    assert expected in telegram.sent[0]["text"]
+    assert expected.casefold() in telegram.sent[0]["text"].casefold()
     assert chat_service.requests == []
 
 
 @pytest.mark.asyncio
-async def test_reset_clears_only_callers_history(session_factory):
+async def test_start_command_does_not_say_read_only_and_mentions_approval(session_factory):
+    await enqueue(session_factory, 611, "/start")
+    telegram = FakeTelegramClient()
+    worker = TelegramChatWorker(session_factory, chat_service=FakeChatService(), telegram_client=telegram)
+
+    processed = await worker.process_next()
+    assert processed.state == TelegramUpdateState.COMPLETED.value
+    text = telegram.sent[0]["text"]
+    assert "chỉ sử dụng công cụ đọc dữ liệu" not in text
+    assert "đọc" in text.lower()
+    assert "phê duyệt" in text.lower()
+
+
+@pytest.mark.asyncio
+async def test_worker_handles_navigation_callbacks(session_factory):
+    from aiops_its.telegram_chat.commands import target_callback_token
+    from aiops_its.telegram_chat.schemas import TelegramInboundUpdate
+
+    async with session_factory() as session:
+        await TelegramChatRepository(session).enqueue(
+            TelegramInboundUpdate(
+                update_id=612,
+                chat_id=2001,
+                user_id=3001,
+                callback_query_id="cq-nav-1",
+                callback_data="menu:targets",
+            )
+        )
+
+    telegram = FakeTelegramClient()
+    worker = TelegramChatWorker(session_factory, chat_service=FakeChatService(), telegram_client=telegram)
+
+    processed = await worker.process_next()
+    assert processed.state == TelegramUpdateState.COMPLETED.value
+    assert any("Mục tiêu vận hành" in s["text"] for s in telegram.sent)
+
+
+@pytest.mark.asyncio
+async def test_target_command_persists_exact_target(session_factory):
+    await enqueue(session_factory, 640, "/target hotel-reservation")
+    chat_service = FakeChatService()
+    telegram = FakeTelegramClient()
+    worker = TelegramChatWorker(session_factory, chat_service=chat_service, telegram_client=telegram)
+
+    processed = await worker.process_next()
+    assert processed.state == TelegramUpdateState.COMPLETED.value
+    assert "Đã chọn target vận hành: hotel-reservation" in telegram.sent[0]["text"]
+    async with session_factory() as session:
+        target = await TelegramChatRepository(session).get_target(2001, 3001)
+    assert target == "hotel-reservation"
+
+
+@pytest.mark.asyncio
+async def test_message_without_selection_requests_target(session_factory):
+    await enqueue(session_factory, 641, "Kiểm tra hệ thống")
+    chat_service = FakeChatService()
+    telegram = FakeTelegramClient()
+    worker = TelegramChatWorker(session_factory, chat_service=chat_service, telegram_client=telegram)
+
+    processed = await worker.process_next()
+    assert processed.state == TelegramUpdateState.COMPLETED.value
+    assert "chọn target" in telegram.sent[0]["text"].casefold()
+    assert chat_service.requests == []
+
+
+@pytest.mark.asyncio
+async def test_reset_clears_only_callers_history_and_preserves_target(session_factory):
     async with session_factory() as session:
         repository = TelegramChatRepository(session)
+        await repository.set_target(2001, 3001, "hotel-reservation")
         await repository.add_history_message(chat_id=2001, user_id=3001, role="user", content="old")
         await session.commit()
     await enqueue(session_factory, 620, "/reset")
@@ -166,6 +246,7 @@ async def test_reset_clears_only_callers_history(session_factory):
 
     async with session_factory() as session:
         assert await TelegramChatRepository(session).get_history(2001, 3001) == []
+        assert await TelegramChatRepository(session).get_target(2001, 3001) == "hotel-reservation"
     assert "đã được làm mới" in telegram.sent[0]["text"]
 
 
@@ -177,6 +258,8 @@ async def test_reset_clears_only_callers_history(session_factory):
 async def test_worker_classifies_delivery_failures(
     session_factory, delivery_state, expected_state
 ):
+    async with session_factory() as session:
+        await TelegramChatRepository(session).set_target(2001, 3001, "hotel-reservation")
     await enqueue(session_factory, 630, "Kiểm tra hệ thống")
     worker = TelegramChatWorker(
         session_factory,

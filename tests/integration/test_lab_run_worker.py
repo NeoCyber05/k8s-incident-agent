@@ -16,21 +16,41 @@ from aiops_its.rca.repository import RcaRepository
 
 class FakeRuntime:
     state = "PREPARING"
+    target_state = "READY"
     recover_calls = 0
 
+    def __init__(self) -> None:
+        self.start_calls: list[Any] = []
+        self.receipt: dict[str, Any] | None = None
+
     async def start(self, problem_id: str):
+        self.start_calls.append(problem_id)
         return {"run_id": "runtime-1", "state": "PREPARING", "fault_injected": False}
+
+    async def start_experiment(self, request: dict[str, Any]):
+        self.start_calls.append(request)
+        return {"lab_run_id": request["lab_run_id"], "run_id": request["lab_run_id"], "phase": "FAULT_ACTIVE"}
 
     async def get(self, run_id: str):
         return {"run_id": run_id, "state": self.state, "fault_injected": self.state == "FAULT_ACTIVE"}
+
+    async def get_experiment(self, lab_run_id: str):
+        return {"lab_run_id": lab_run_id, "phase": self.state, "mutation_attempted": self.state == "FAULT_ACTIVE"}
 
     async def recover(self, run_id: str):
         self.recover_calls += 1
         return {"run_id": run_id, "state": "RECOVERED", "fault_injected": True}
 
+    async def recover_experiment(self, lab_run_id: str):
+        self.recover_calls += 1
+        return {"lab_run_id": lab_run_id, "phase": "RECOVERED"}
+
 
 class UnreachableRuntime(FakeRuntime):
     async def start(self, problem_id: str):
+        raise AIOpsLabRuntimeError("runtime is unreachable", code="RUNTIME_UNREACHABLE")
+
+    async def start_experiment(self, request: dict[str, Any]):
         raise AIOpsLabRuntimeError("runtime is unreachable", code="RUNTIME_UNREACHABLE")
 
 
@@ -137,3 +157,32 @@ async def test_worker_persists_the_specific_runtime_failure_code(factory) -> Non
     assert failed is not None
     assert failed.state is LabRunState.FAILED
     assert failed.failure_code == "RUNTIME_UNREACHABLE"
+
+
+@pytest.mark.asyncio
+async def test_worker_waits_until_target_ready(factory) -> None:
+    runtime = FakeRuntime()
+    runtime.target_state = "DEGRADED"
+    run = make_run()
+    async with factory() as session:
+        await LabRunRepository(session).create(run)
+    worker = LabRunWorker(factory, runtime)
+
+    processed = await worker.process(run.id)
+    assert processed.state is LabRunState.WAITING_FOR_TARGET
+    assert runtime.start_calls == []
+
+
+@pytest.mark.asyncio
+async def test_timeout_after_attempted_mutation_recovers(factory) -> None:
+    runtime = FakeRuntime()
+    runtime.receipt = {"phase": "INJECTING_FAULT", "mutation_attempted": True}
+    run = make_run()
+    run.state = LabRunState.INJECTING_FAULT
+    async with factory() as session:
+        await LabRunRepository(session).create(run)
+    worker = LabRunWorker(factory, runtime)
+
+    processed = await worker.process(run.id)
+    assert processed.state is LabRunState.RECOVERING
+    assert processed.mutation_attempted is True

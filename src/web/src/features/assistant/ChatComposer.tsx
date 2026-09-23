@@ -28,9 +28,10 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({ value, disabled = fa
         if (!running && value.trim()) onSubmit();
       }}
     >
-      <label htmlFor="assistant-message" className="assistant-sr-only">Yêu cầu điều tra</label>
+      <label htmlFor="assistant-message" className="assistant-sr-only">Tin nhắn / Yêu cầu điều tra</label>
       <textarea
         id="assistant-message"
+        aria-label="Tin nhắn / Yêu cầu điều tra"
         ref={textareaRef}
         rows={1}
         value={value}

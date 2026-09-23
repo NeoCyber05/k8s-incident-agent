@@ -1,11 +1,39 @@
 application_id: hotel-reservation
 display_name: Hotel Reservation
 runtime: aiopslab_kubernetes
+enabled: true
+cluster: kind-kind
 namespace: test-hotel-reservation
+reconcile_interval_seconds: 30
 telemetry_source: aiopslab-cluster
 frontend:
   service: frontend
   port: 5000
+  gateway_port: 32010
+baseline_traffic:
+  enabled: true
+  requests_per_second: 2
+  readiness_success_ratio: 0.95
+health:
+  telemetry_freshness_seconds: 60
+  required_workloads:
+    - frontend
+    - geo
+    - profile
+    - rate
+    - recommendation
+    - reservation
+    - search
+    - user
+  required_services:
+    - frontend
+    - geo
+    - profile
+    - rate
+    - recommendation
+    - reservation
+    - search
+    - user
 services:
   - service_id: frontend
   - service_id: geo

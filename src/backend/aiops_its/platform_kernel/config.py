@@ -1,4 +1,6 @@
+import math
 import re
+from typing import Literal
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -8,6 +10,47 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     ENVIRONMENT: str = "development"
+    RCA_ENGINE: Literal["legacy", "gala_plus"] = "legacy"
+    GALA_SHADOW_ENABLED: bool = False
+    GALA_SHADOW_TARGET_IDS: str = ""
+
+    # Graph-augmented RCA algorithm settings. The immutable GalaConfig copies
+    # these values and applies the cross-field constraints before use.
+    GALA_TOP_K: int = Field(default=3, ge=1, le=3)
+    GALA_PRUNING_THRESHOLD: float = Field(default=0.6, ge=0, le=1, allow_inf_nan=False)
+    GALA_NEIGHBOR_BATCH_SIZE: int = Field(default=2, ge=1)
+    GALA_AGENT_CONCURRENCY: int = Field(default=3, ge=1, le=3)
+    GALA_RWR_ALPHA: float = Field(default=0.15, gt=0, le=1, allow_inf_nan=False)
+    GALA_RWR_TOLERANCE: float = Field(default=1e-8, gt=0, allow_inf_nan=False)
+    GALA_RWR_MAX_ITERATIONS: int = Field(default=100, ge=1)
+    GALA_RWR_MASS_TOLERANCE: float = Field(default=1e-12, gt=0, allow_inf_nan=False)
+    GALA_RRF_EPSILON: float = Field(default=60, gt=0, allow_inf_nan=False)
+    GALA_MODALITY_WEIGHTS: dict[str, float] = Field(
+        default_factory=lambda: {"baro": 1 / 3, "fcadl": 1 / 3, "strix": 1 / 3}
+    )
+    GALA_GRAPH_DEPTH: int = Field(default=2, ge=0, le=5)
+    GALA_GRAPH_DEPTH_MAX: int = Field(default=5, ge=1, le=5)
+    GALA_GRAPH_FRESHNESS_SECONDS: int = Field(default=300, ge=1)
+    GALA_GRAPH_NODE_CAP: int = Field(default=200, ge=3)
+    GALA_GRAPH_EDGE_CAP: int = Field(default=1_000, ge=1)
+    GALA_MAX_INVESTIGATED_NODES: int = Field(default=12, ge=1)
+    GALA_LATENCY_FLOOR_MS: float = Field(default=0.001, gt=0, allow_inf_nan=False)
+    GALA_STRIX_MIN_SAMPLES: int = Field(default=5, ge=1)
+    GALA_PAGERANK_DAMPING: float = Field(default=0.85, gt=0, lt=1, allow_inf_nan=False)
+    GALA_PAGERANK_TOLERANCE: float = Field(default=1e-8, gt=0, allow_inf_nan=False)
+    GALA_PAGERANK_MAX_ITERATIONS: int = Field(default=100, ge=1)
+    GALA_DIAGNOSTIC_DELTA_SECONDS: int = Field(default=600, ge=1)
+    GALA_TRACE_SPAN_CAP_PER_SERVICE: int = Field(default=100, ge=1)
+    GALA_DIAGNOSTIC_PROMPT_TOKEN_CAP: int = Field(default=4_000, ge=1)
+    GALA_INVESTIGATOR_ATTEMPTS: int = Field(default=2, ge=1)
+    GALA_SYNTHESIS_ATTEMPTS: int = Field(default=2, ge=1)
+    GALA_REMEDIATION_ATTEMPTS: int = Field(default=2, ge=1)
+    GALA_LLM_TIMEOUT_SECONDS: float = Field(default=30, gt=0, allow_inf_nan=False)
+    GALA_PER_BRANCH_TIMEOUT_SECONDS: float = Field(default=120, gt=0, allow_inf_nan=False)
+    GALA_WHOLE_RUN_TIMEOUT_SECONDS: float = Field(default=240, gt=0, le=300, allow_inf_nan=False)
+    GALA_MAX_TOTAL_TOKENS: int = Field(default=80_000, ge=1)
+    GALA_PRODUCTION_TEMPERATURE: float = Field(default=0.0, ge=0, le=2, allow_inf_nan=False)
+
     DATABASE_URL: str = "postgresql+asyncpg://aiops_its:aiops_its_secret@localhost:5432/aiops_its"
     DATABASE_SYNC_URL: str = "postgresql://aiops_its:aiops_its_secret@localhost:5432/aiops_its"
 
@@ -29,6 +72,13 @@ class Settings(BaseSettings):
     NOTIFICATION_MAX_ATTEMPTS: int = Field(default=3, ge=1, le=20)
     RCA_METRICS_PORT: int = Field(default=9101, ge=1024, le=65535)
     NOTIFICATION_METRICS_PORT: int = Field(default=9102, ge=1024, le=65535)
+
+    # Incident and Chat Session settings
+    INCIDENT_CLOSE_GRACE_SECONDS: int = Field(default=600, ge=0, le=86400)
+    INCIDENT_USE_ALERTMANAGER_GROUP_KEY: bool = False
+    CHAT_SESSION_ARCHIVE_HOURS: int = Field(default=24, ge=1, le=8760)
+    CHAT_RUN_LEASE_SECONDS: int = Field(default=300, ge=1, le=86400)
+    CHAT_SESSION_WORKER_BATCH_SIZE: int = Field(default=20, ge=1, le=100)
 
     PROMETHEUS_URL: str = "http://localhost:9090"
     LOKI_URL: str = "http://localhost:3100"
@@ -72,6 +122,11 @@ class Settings(BaseSettings):
     TELEGRAM_ALLOWED_USER_IDS: str = ""
     TELEGRAM_CHAT_MAX_ATTEMPTS: int = Field(default=3, ge=1, le=10)
     TELEGRAM_CHAT_POLL_INTERVAL_SECONDS: float = Field(default=1.0, gt=0, le=60)
+    TELEGRAM_ACTION_APPROVER_USER_IDS: str = ""
+    TELEGRAM_ACTION_CARD_LEASE_SECONDS: int = Field(default=60, ge=1, le=3600)
+    TELEGRAM_ACTION_CARD_POLL_INTERVAL_SECONDS: float = Field(default=1.0, gt=0, le=60)
+    TELEGRAM_ACTION_CARD_MAX_ATTEMPTS: int = Field(default=5, ge=1, le=20)
+    TELEGRAM_WORKER_METRICS_PORT: int = Field(default=9103, ge=1024, le=65535)
 
     @field_validator("WORK_WAKE_CHANNEL")
     @classmethod
@@ -96,7 +151,11 @@ class Settings(BaseSettings):
             )
         return self
 
-    @field_validator("TELEGRAM_ALLOWED_CHAT_IDS", "TELEGRAM_ALLOWED_USER_IDS")
+    @field_validator(
+        "TELEGRAM_ALLOWED_CHAT_IDS",
+        "TELEGRAM_ALLOWED_USER_IDS",
+        "TELEGRAM_ACTION_APPROVER_USER_IDS",
+    )
     @classmethod
     def validate_telegram_id_list(cls, value: str) -> str:
         try:
@@ -119,6 +178,16 @@ class Settings(BaseSettings):
             raise ValueError("Telegram webhook URL must use HTTPS")
         return value
 
+    @field_validator("GALA_MODALITY_WEIGHTS")
+    @classmethod
+    def validate_gala_modality_weights(cls, value: dict[str, float]) -> dict[str, float]:
+        expected = {"baro", "fcadl", "strix"}
+        if set(value) != expected:
+            raise ValueError("GALA_MODALITY_WEIGHTS must contain baro, fcadl, and strix")
+        if any(not math.isfinite(weight) or weight <= 0 for weight in value.values()):
+            raise ValueError("GALA_MODALITY_WEIGHTS values must be finite and positive")
+        return value
+
     @staticmethod
     def _parse_telegram_ids(value: str) -> frozenset[int]:
         return frozenset(int(item.strip()) for item in value.split(",") if item.strip())
@@ -131,6 +200,17 @@ class Settings(BaseSettings):
     def telegram_allowed_user_ids(self) -> frozenset[int]:
         return self._parse_telegram_ids(self.TELEGRAM_ALLOWED_USER_IDS)
 
+    @property
+    def telegram_action_approver_user_ids(self) -> frozenset[int]:
+        return self._parse_telegram_ids(self.TELEGRAM_ACTION_APPROVER_USER_IDS)
+
+    def gala_shadow_enabled_for(self, canonical_target_id: str) -> bool:
+        if not self.GALA_SHADOW_ENABLED or not canonical_target_id:
+            return False
+        targets = {target.strip() for target in self.GALA_SHADOW_TARGET_IDS.split(",") if target.strip()}
+        return canonical_target_id in targets
+
+
     # Provider-neutral on-call gateway. Kept opt-in so local deployments do
     # not emit incidents until a webhook and routing policy are configured.
     ONCALL_ENABLED: bool = False
@@ -139,6 +219,12 @@ class Settings(BaseSettings):
 
     # UI Settings
     UI_BASE_URL: str = "http://localhost:3000"
+
+    # Chat Session Maintenance Settings
+    CHAT_SESSION_MAINTENANCE_LEASE_SECONDS: int = Field(default=300, ge=1, le=86400)
+    CHAT_SESSION_TITLE_MAX_ATTEMPTS: int = Field(default=3, ge=1, le=10)
+    CHAT_SESSION_TITLE_RETRY_SECONDS: int = Field(default=30, ge=1, le=3600)
+    CHAT_SESSION_MAINTENANCE_POLL_INTERVAL_SECONDS: float = Field(default=15.0, ge=0.5, le=300.0)
 
 
 settings = Settings()

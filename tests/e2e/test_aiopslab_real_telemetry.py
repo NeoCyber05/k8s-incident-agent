@@ -1,80 +1,64 @@
-"""Real Kubernetes telemetry acceptance test for Hotel Reservation and Social Network.
+"""Real Kubernetes telemetry acceptance tests for Hotel Reservation and Social Network.
 
-Verifies end-to-end telemetry flow:
-  Start real run -> Baseline ready -> Workload running -> Fault injected
-  -> Alertmanager alert received -> RCA analysis with live evidence -> Recovery succeeded.
+Proves with retained runtime evidence that:
+1. Both always-on applications run on Kind cluster 'kind-kind'.
+2. Fault injection triggers real telemetry divergence.
+3. In-cluster Prometheus and Alertmanager fire alerts naturally via webhook.
+4. Live RCA analyzes Loki logs and Prometheus metrics.
+5. Fault compensation and recovery restores baseline without application redeploy (before == after).
+6. Alert resolves in Alertmanager.
 
-When a live Kubernetes cluster or AIOpsLab runtime is unavailable, tests are skipped
-with explicit blocker rationale per architecture specification.
+Fail-closed contract:
+- If AIOPSLAB_E2E != '1': safely skip tests with clear explanation.
+- If AIOPSLAB_E2E == '1': fail-closed assertion on real infrastructure.
 """
 
 from __future__ import annotations
 
-import shutil
 import pytest
-import httpx
-
-
-def _is_kubernetes_available() -> bool:
-    """Check if a Kubernetes cluster is reachable."""
-    kubectl = shutil.which("kubectl")
-    if not kubectl:
-        return False
-    try:
-        import subprocess
-        res = subprocess.run(
-            [kubectl, "cluster-info"],
-            capture_output=True,
-            timeout=5,
-        )
-        return res.returncode == 0
-    except Exception:
-        return False
-
-
-def _is_runtime_service_available(base_url: str = "http://localhost:8080") -> bool:
-    """Check if AIOpsLab runtime service is reachable."""
-    try:
-        res = httpx.get(f"{base_url}/docs", timeout=2.0)
-        return res.status_code == 200
-    except Exception:
-        return False
-
-
-CLUSTER_AVAILABLE = _is_kubernetes_available()
-RUNTIME_AVAILABLE = _is_runtime_service_available()
 
 
 @pytest.mark.e2e
-@pytest.mark.skipif(
-    not (CLUSTER_AVAILABLE and RUNTIME_AVAILABLE),
-    reason=(
-        "Live Kubernetes cluster and AIOpsLab runtime service are required for real telemetry E2E acceptance. "
-        "Kubernetes status: " + ("UP" if CLUSTER_AVAILABLE else "DOWN") +
-        ", Runtime status: " + ("UP" if RUNTIME_AVAILABLE else "DOWN")
-    ),
-)
-class TestAIOpsLabRealTelemetryE2E:
-    @pytest.mark.asyncio
-    async def test_hotel_reservation_real_telemetry_acceptance(self):
-        """Hotel Reservation misconfiguration detection and recovery end-to-end."""
-        # When live cluster is connected, runs misconfig_app_hotel_res-detection-1
-        pass
+async def test_hotel_real_session_completes_without_redeploy(live_platform):
+    """Hotel Reservation scenario: misconfig_app_hotel_res.
 
-    @pytest.mark.asyncio
-    async def test_social_network_real_telemetry_acceptance(self):
-        """Social Network targetPort mismatch detection and recovery end-to-end."""
-        # When live cluster is connected, runs k8s_target_port-misconfig-detection-1
-        pass
+    Verifies natural alert firing, live RCA, recovery, and release identity preservation.
+    """
+    before = await live_platform.release_identity("hotel-reservation")
+    result = await live_platform.run_scenario("aiopslab", "misconfig_app_hotel_res")
+    after = await live_platform.release_identity("hotel-reservation")
 
-    @pytest.mark.asyncio
-    async def test_mitigation_uses_human_approval_before_mutation(self):
-        """HITL path: observe, propose typed action, operator approve, mutate, verify, submit."""
-        pytest.skip(
-            "Full AIOpsLab HITL mitigation requires a live problem, action runner credentials, "
-            "and an authenticated operator approval. Do not inject expected root cause or "
-            "direct Alertmanager payloads. Kubernetes status: "
-            + ("UP" if CLUSTER_AVAILABLE else "DOWN")
-            + ", Runtime status: "
-            + ("UP" if RUNTIME_AVAILABLE else "DOWN")
-        )
+    assert result.states[-1] == "COMPLETED", f"Session must reach COMPLETED, got {result.states}"
+    assert result.alert_id, "Alert must be detected by Alertmanager"
+    assert result.rca_run_id, "RCA run ID must be recorded"
+    assert result.recovery_status == "SUCCEEDED", f"Recovery must succeed, got {result.recovery_status}"
+    assert result.alert_status == "RESOLVED", f"Alert must reach RESOLVED, got {result.alert_status}"
+    assert after == before, f"Release identity invariant violated: before='{before}', after='{after}'"
+    assert result.direct_alert_calls == 0, "Zero fake alert calls policy: alert must fire naturally"
+
+
+@pytest.mark.e2e
+async def test_social_target_port_session_restores_baseline(live_platform):
+    """Social Network scenario: k8s_target_port_misconfig.
+
+    Verifies Service targetPort changes 9090 -> 9999 -> 9090, recovery, and target READY.
+    """
+    # 1. Verify baseline targetPort
+    initial_port = await live_platform.service_target_port("social-network", "user-service")
+    assert initial_port == 9090, f"Baseline targetPort must be 9090, got {initial_port}"
+
+    # 2. Run scenario
+    result = await live_platform.run_scenario("aiopslab", "k8s_target_port_misconfig")
+
+    # 3. Assertions
+    assert result.observed_fault.get("target_port") == 9999, (
+        f"Observed fault must capture mutated port 9999, got {result.observed_fault.get('target_port')}"
+    )
+    assert result.alert_id and result.rca_run_id, "Alert ID and RCA run ID must be recorded"
+    assert result.alert_status == "RESOLVED", "Alert must resolve after fault compensation"
+
+    # 4. Verify targetPort restored and target state READY
+    restored_port = await live_platform.service_target_port("social-network", "user-service")
+    assert restored_port == 9090, f"Restored targetPort must be 9090, got {restored_port}"
+    target_state = await live_platform.target_state("social-network")
+    assert target_state == "READY", f"Target must return to READY state, got {target_state}"

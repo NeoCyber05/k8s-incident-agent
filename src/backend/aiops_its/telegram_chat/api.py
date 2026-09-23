@@ -4,41 +4,94 @@ from __future__ import annotations
 
 import secrets
 from typing import Any
+from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, status
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from aiops_its.chat_sessions.repository import SessionRepository
 from aiops_its.platform_kernel.config import settings
 from aiops_its.platform_kernel.database import get_db_session
 from aiops_its.telegram_chat.repository import TelegramChatRepository
-from aiops_its.telegram_chat.schemas import TelegramInboundMessage
+from aiops_its.telegram_chat.schemas import CallbackKind, TelegramInboundUpdate, classify_callback
 
 telegram_chat_router = APIRouter(prefix="/api/v1/telegram", tags=["telegram-chat"])
 
 
-def _normalize_text_update(payload: dict[str, Any]) -> TelegramInboundMessage | None:
+def _normalize_inbound_update(payload: dict[str, Any]) -> TelegramInboundUpdate | None:
+    update_id = payload.get("update_id")
+    if not isinstance(update_id, int) or update_id < 0:
+        return None
+
+    # 1. Standard text message or reply
     message = payload.get("message")
-    if not isinstance(message, dict):
-        return None
-    sender = message.get("from")
-    chat = message.get("chat")
-    text = message.get("text")
-    if not isinstance(sender, dict) or not isinstance(chat, dict) or not isinstance(text, str):
-        return None
-    if sender.get("is_bot") is True:
-        return None
-    try:
-        return TelegramInboundMessage(
-            update_id=payload.get("update_id"),
-            message_id=message.get("message_id"),
-            chat_id=chat.get("id"),
-            user_id=sender.get("id"),
-            username=sender.get("username"),
-            text=text,
+    if isinstance(message, dict):
+        sender = message.get("from")
+        chat = message.get("chat")
+        text = message.get("text")
+        if not isinstance(sender, dict) or not isinstance(chat, dict) or not isinstance(text, str):
+            return None
+        if sender.get("is_bot") is True:
+            return None
+
+        reply_to_message = message.get("reply_to_message")
+        reply_to_id = (
+            reply_to_message.get("message_id")
+            if isinstance(reply_to_message, dict) and isinstance(reply_to_message.get("message_id"), int)
+            else None
         )
-    except (ValidationError, TypeError, ValueError):
-        return None
+
+        try:
+            return TelegramInboundUpdate(
+                update_id=update_id,
+                message_id=message.get("message_id"),
+                chat_id=chat.get("id"),
+                user_id=sender.get("id"),
+                username=sender.get("username"),
+                text=text,
+                reply_to_message_id=reply_to_id,
+            )
+        except (ValidationError, TypeError, ValueError):
+            return None
+
+    # 2. Callback query (e.g. discuss button)
+    callback = payload.get("callback_query")
+    if isinstance(callback, dict):
+        cb_id = callback.get("id")
+        cb_data = callback.get("data")
+        sender = callback.get("from")
+        msg = callback.get("message")
+        if (
+            not isinstance(cb_id, str)
+            or not isinstance(cb_data, str)
+            or not isinstance(sender, dict)
+            or not isinstance(msg, dict)
+        ):
+            return None
+        if sender.get("is_bot") is True:
+            return None
+
+        chat = msg.get("chat")
+        if not isinstance(chat, dict):
+            return None
+
+        msg_id = msg.get("message_id") if isinstance(msg.get("message_id"), int) else None
+
+        try:
+            return TelegramInboundUpdate(
+                update_id=update_id,
+                message_id=msg_id,
+                chat_id=chat.get("id"),
+                user_id=sender.get("id"),
+                username=sender.get("username"),
+                callback_query_id=cb_id,
+                callback_data=cb_data,
+            )
+        except (ValidationError, TypeError, ValueError):
+            return None
+
+    return None
 
 
 @telegram_chat_router.post("/webhook")
@@ -56,8 +109,8 @@ async def telegram_webhook(
     if secret_token is None or not secrets.compare_digest(secret_token, configured_secret):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
 
-    message = _normalize_text_update(payload)
-    if message is None:
+    inbound = _normalize_inbound_update(payload)
+    if inbound is None:
         return {"ok": True, "accepted": False}
 
     allowed_chats = settings.telegram_allowed_chat_ids
@@ -65,10 +118,29 @@ async def telegram_webhook(
     if (
         not allowed_chats
         or not allowed_users
-        or message.chat_id not in allowed_chats
-        or message.user_id not in allowed_users
+        or inbound.chat_id not in allowed_chats
+        or inbound.user_id not in allowed_users
     ):
         return {"ok": True, "accepted": False}
 
-    accepted = await TelegramChatRepository(session).enqueue(message)
+    # Validate callback query constraints
+    if inbound.callback_data:
+        kind = classify_callback(inbound.callback_data)
+        if kind == CallbackKind.UNKNOWN:
+            return {"ok": True, "accepted": False}
+
+        if kind == CallbackKind.DISCUSS:
+            session_id_str = inbound.callback_data.split(":", 1)[1]
+            try:
+                session_uuid = str(UUID(session_id_str))
+            except (ValueError, TypeError):
+                return {"ok": True, "accepted": False}
+
+            session_repo = SessionRepository(session)
+            is_bound = await session_repo.is_session_bound_to_chat(session_uuid, str(inbound.chat_id))
+            if not is_bound:
+                return {"ok": True, "accepted": False}
+
+    accepted = await TelegramChatRepository(session).enqueue(inbound)
     return {"ok": True, "accepted": accepted}
+

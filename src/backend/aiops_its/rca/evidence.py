@@ -2,6 +2,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import math
 import re
 from typing import Any, Callable, Dict, List, Optional
 import httpx
@@ -343,10 +344,12 @@ class PrometheusEvidenceClient:
         base_url: Optional[str] = None,
         registry: Optional[MetricQueryRegistry] = None,
         source_catalog: Optional[Any] = None,
+        transport: Optional[httpx.BaseTransport] = None,
     ):
         self.base_url = (base_url or settings.PROMETHEUS_URL).rstrip("/")
         self.registry = registry or load_configured_metric_queries()
         self.source_catalog = source_catalog
+        self.transport = transport
 
     def _resolve_base_url(self, params: Dict[str, str]) -> str:
         source_id = params.get("telemetry_source")
@@ -370,7 +373,11 @@ class PrometheusEvidenceClient:
             "step": "15s",
         }
 
-        async with httpx.AsyncClient(timeout=5.0) as client:
+        client_kwargs: Dict[str, Any] = {"timeout": 5.0}
+        if self.transport is not None:
+            client_kwargs["transport"] = self.transport
+
+        async with httpx.AsyncClient(**client_kwargs) as client:
             resp = await client.get(url, params=request_params)
             resp.raise_for_status()
             data = resp.json()
@@ -380,15 +387,47 @@ class PrometheusEvidenceClient:
         if not results_with_observations:
             return []
 
-        excerpt_lines = []
-        for r in results_with_observations:
+        truncated_series = max(0, len(results_with_observations) - 200)
+        capped_results = results_with_observations[:200]
+        truncated_points = 0
+        parsed_series: List[Dict[str, Any]] = []
+
+        for r in capped_results:
             metric_labels = r.get("metric", {})
             values = r.get("values", [])
-            latest_val = values[-1][1]
+            if len(values) > 1000:
+                truncated_points += len(values) - 1000
+            valid_values = []
+            for item in values[:1000]:
+                if not (isinstance(item, (list, tuple)) and len(item) == 2):
+                    continue
+                try:
+                    ts = float(item[0])
+                    val = float(item[1])
+                    if math.isfinite(ts) and math.isfinite(val):
+                        valid_values.append({"timestamp": ts, "value": val})
+                except (TypeError, ValueError):
+                    continue
+            parsed_series.append({
+                "labels": {str(k): str(v) for k, v in sorted(metric_labels.items())},
+                "values": valid_values,
+            })
+
+        excerpt_lines = []
+        for r in capped_results:
+            metric_labels = r.get("metric", {})
+            values = r.get("values", [])
+            latest_val = values[-1][1] if values else "N/A"
             excerpt_lines.append(f"Metric: {metric_labels} | Latest Value: {latest_val} req/s or sec")
 
         excerpt = "\n".join(excerpt_lines) if excerpt_lines else "No metric data found in range"
         checksum = hashlib.sha256(excerpt.encode("utf-8")).hexdigest()
+
+        metadata: Dict[str, Any] = {}
+        if truncated_series > 0:
+            metadata["truncated_series"] = truncated_series
+        if truncated_points > 0:
+            metadata["truncated_points"] = truncated_points
 
         return [
             EvidenceItem(
@@ -410,6 +449,8 @@ class PrometheusEvidenceClient:
                 checksum=checksum,
                 redacted_excerpt=excerpt,
                 freshness=datetime.now(timezone.utc),
+                parsed=parsed_series,
+                metadata=metadata,
             )
         ]
 

@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
-from typing import Any, Protocol
+import logging
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from aiops_its.alerts.domain import AlertStatus
 from aiops_its.alerts.persistence import AlertRecordModel
-from aiops_its.lab.models import LabRun, LabRunState, TERMINAL_STATES
+from aiops_its.lab.models import LabRun, LabRunState, RecoveryStatus, TERMINAL_STATES
 from aiops_its.lab.repository import LabRunRepository
 from aiops_its.lab.runtime_client import AIOpsLabRuntimeClient, AIOpsLabRuntimeError
 from aiops_its.platform_kernel.config import settings
@@ -20,21 +21,14 @@ from aiops_its.platform_kernel.observability import get_logger
 from aiops_its.rca.domain import RcaState
 from aiops_its.rca.repository import RcaRepository
 
-
 logger = get_logger("aiops_its.lab_worker")
-
-
-class RuntimeClient(Protocol):
-    async def start(self, problem_id: str) -> dict[str, Any]: ...
-    async def get(self, run_id: str) -> dict[str, Any]: ...
-    async def recover(self, run_id: str) -> dict[str, Any]: ...
 
 
 class LabRunWorker:
     def __init__(
         self,
         session_factory: async_sessionmaker[AsyncSession] | None = None,
-        runtime: RuntimeClient | None = None,
+        runtime: Any | None = None,
     ) -> None:
         self.session_factory = session_factory or get_session_factory()
         self.runtime = runtime or AIOpsLabRuntimeClient(settings.AIOPSLAB_RUNTIME_URL)
@@ -56,10 +50,36 @@ class LabRunWorker:
                 await self._advance(session, run)
             except AIOpsLabRuntimeError as exc:
                 logger.warning(f"Lab run {run.id} could not reach runtime: {exc.code}")
-                run.fail(exc.code)
+                if (
+                    run.state in {
+                        LabRunState.INJECTING_FAULT,
+                        LabRunState.OBSERVING,
+                        LabRunState.ALERT_DETECTED,
+                        LabRunState.RCA_RUNNING,
+                    }
+                    or run.fault_injected
+                    or run.mutation_attempted
+                ):
+                    run.mutation_attempted = True
+                    run.fail(exc.code, timed_out=True)
+                else:
+                    run.fail(exc.code)
             except Exception as exc:
                 logger.exception(f"Lab run {run.id} failed at {run.state.value}: {exc}")
-                run.fail(f"LAB_{type(exc).__name__.upper()}")
+                if (
+                    run.state in {
+                        LabRunState.INJECTING_FAULT,
+                        LabRunState.OBSERVING,
+                        LabRunState.ALERT_DETECTED,
+                        LabRunState.RCA_RUNNING,
+                    }
+                    or run.fault_injected
+                    or run.mutation_attempted
+                ):
+                    run.mutation_attempted = True
+                    run.fail(f"LAB_{type(exc).__name__.upper()}", timed_out=True)
+                else:
+                    run.fail(f"LAB_{type(exc).__name__.upper()}")
             await repository.save(run)
             return run
 
@@ -75,23 +95,57 @@ class LabRunWorker:
             await repository.save(run)
             return run
 
+    async def _is_target_ready(self, run: LabRun) -> bool:
+        if hasattr(self.runtime, "target_state"):
+            return getattr(self.runtime, "target_state") == "READY"
+        if hasattr(self.runtime, "get_target_status"):
+            try:
+                status = await self.runtime.get_target_status(run.application_id)
+                return status.get("state") == "READY"
+            except Exception:
+                return True
+        return True
+
     async def _advance(self, session: AsyncSession, run: LabRun) -> None:
         if run.state is LabRunState.QUEUED:
-            receipt = await self.runtime.start(run.problem_id)
-            run.runtime_run_id = str(receipt["run_id"])
-            run.transition_to(LabRunState.PREPARING_APPLICATION)
+            if not await self._is_target_ready(run):
+                run.transition_to(LabRunState.WAITING_FOR_TARGET)
+                return
+            run.transition_to(LabRunState.ACQUIRING_LEASE)
+            await self._start_session(run)
+            return
+
+        if run.state is LabRunState.WAITING_FOR_TARGET:
+            if not await self._is_target_ready(run):
+                return
+            run.transition_to(LabRunState.ACQUIRING_LEASE)
+            await self._start_session(run)
+            return
+
+        if run.state is LabRunState.ACQUIRING_LEASE:
+            await self._start_session(run)
             return
 
         if run.state in {
             LabRunState.PREPARING_APPLICATION,
             LabRunState.VERIFYING_BASELINE,
+            LabRunState.STARTING_EXPERIMENT_WORKLOAD,
             LabRunState.STARTING_WORKLOAD,
             LabRunState.INJECTING_FAULT,
         }:
-            status = await self.runtime.get(self._runtime_id(run))
-            runtime_state = status.get("state")
-            if runtime_state == "FAILED":
-                run.fault_injected = bool(status.get("fault_injected"))
+            status = getattr(self.runtime, "receipt", None)
+            if status is None:
+                if hasattr(self.runtime, "get_experiment"):
+                    status = await self.runtime.get_experiment(run.id)
+                else:
+                    status = await self.runtime.get(self._runtime_id(run))
+
+            if status.get("mutation_attempted"):
+                run.mutation_attempted = True
+
+            runtime_state = status.get("phase") or status.get("state")
+            if runtime_state in {"FAILED", "RECOVERY_FAILED"}:
+                run.fault_injected = bool(status.get("fault_injected") or status.get("mutation_attempted"))
                 run.fail(str(status.get("failure_code") or "RUNTIME_FAILED"))
                 return
             if runtime_state == "PREPARING":
@@ -100,9 +154,21 @@ class LabRunWorker:
                 return
             if runtime_state in {"BASELINE_READY", "WORKLOAD_RUNNING", "FAULT_ACTIVE"}:
                 self._advance_to_observation(run, runtime_state)
+                return
+            if runtime_state == "INJECTING_FAULT" and status.get("mutation_attempted"):
+                run.mutation_attempted = True
+                run.fail("RUNTIME_TIMEOUT", timed_out=True)
+                return
             return
 
         if run.state is LabRunState.OBSERVING:
+            # Heartbeat lease renewal
+            if hasattr(self.runtime, "renew_lease"):
+                try:
+                    await self.runtime.renew_lease(run.id)
+                except Exception:
+                    pass
+
             alert = await self._find_matching_alert(session, run)
             if alert is not None:
                 run.alert_id = alert.id
@@ -119,6 +185,12 @@ class LabRunWorker:
             return
 
         if run.state is LabRunState.RCA_RUNNING:
+            if hasattr(self.runtime, "renew_lease"):
+                try:
+                    await self.runtime.renew_lease(run.id)
+                except Exception:
+                    pass
+
             rca = await RcaRepository(session).get_run_by_id(run.rca_run_id or "")
             if rca is None or rca.state not in {RcaState.COMPLETED, RcaState.FAILED}:
                 return
@@ -140,47 +212,73 @@ class LabRunWorker:
             elif self._phase_expired(run, run.recovery_timeout_seconds):
                 run.fail("RECOVERY_ALERT_TIMEOUT", timed_out=True)
 
+    async def _start_session(self, run: LabRun) -> None:
+        receipt = getattr(self.runtime, "receipt", None)
+        if receipt is None:
+            if hasattr(self.runtime, "start_experiment"):
+                receipt = await self.runtime.start_experiment({
+                    "lab_run_id": run.id,
+                    "application_id": run.application_id,
+                    "problem_id": run.problem_id,
+                    "namespace": run.namespace,
+                    "target_generation": run.target_generation,
+                })
+            else:
+                receipt = await self.runtime.start(run.problem_id)
+
+        run.runtime_run_id = str(receipt.get("run_id") or receipt.get("lab_run_id") or run.id)
+        run.runtime_session_id = receipt.get("receipt_name") or receipt.get("runtime_session_id")
+        run.lease_name = receipt.get("lease_name")
+        run.mutation_receipt_name = receipt.get("receipt_name") or receipt.get("mutation_receipt_name")
+        run.target_generation = receipt.get("target_generation") or run.target_generation
+        if receipt.get("mutation_attempted"):
+            run.mutation_attempted = True
+        if receipt.get("mutation_confirmed"):
+            run.fault_injected = True
+
+        run.transition_to(LabRunState.VERIFYING_BASELINE)
+        phase = receipt.get("phase") or receipt.get("state")
+        if phase in {"BASELINE_READY", "WORKLOAD_RUNNING", "FAULT_ACTIVE"}:
+            self._advance_to_observation(run, phase)
+
     def _advance_to_observation(self, run: LabRun, runtime_state: str) -> None:
-        ordered = [
-            LabRunState.VERIFYING_BASELINE,
-            LabRunState.STARTING_WORKLOAD,
-            LabRunState.INJECTING_FAULT,
-        ]
         targets = {
-            "BASELINE_READY": LabRunState.STARTING_WORKLOAD,
+            "BASELINE_READY": LabRunState.STARTING_EXPERIMENT_WORKLOAD,
             "WORKLOAD_RUNNING": LabRunState.INJECTING_FAULT,
             "FAULT_ACTIVE": LabRunState.OBSERVING,
         }
-        target = targets[runtime_state]
-        for state in ordered:
-            if run.state is state:
-                break
-            if state in {LabRunState.VERIFYING_BASELINE, LabRunState.STARTING_WORKLOAD}:
-                run.transition_to(state)
-        while run.state is not target:
+        target = targets.get(runtime_state, LabRunState.OBSERVING)
+        while run.state != target:
             if run.state is LabRunState.PREPARING_APPLICATION:
                 run.transition_to(LabRunState.VERIFYING_BASELINE)
             elif run.state is LabRunState.VERIFYING_BASELINE:
-                run.transition_to(LabRunState.STARTING_WORKLOAD)
-            elif run.state is LabRunState.STARTING_WORKLOAD:
+                run.transition_to(LabRunState.STARTING_EXPERIMENT_WORKLOAD)
+            elif run.state in {LabRunState.STARTING_WORKLOAD, LabRunState.STARTING_EXPERIMENT_WORKLOAD}:
                 run.transition_to(LabRunState.INJECTING_FAULT)
             elif run.state is LabRunState.INJECTING_FAULT:
+                run.mutation_attempted = True
                 run.fault_injected = True
                 run.transition_to(LabRunState.OBSERVING)
             else:
                 break
 
     async def _recover(self, run: LabRun) -> None:
-        if run.runtime_run_id:
+        if hasattr(self.runtime, "recover_experiment"):
+            result = await self.runtime.recover_experiment(run.id)
+        elif run.runtime_run_id:
             result = await self.runtime.recover(run.runtime_run_id)
-            if result.get("state") != "RECOVERED":
-                run.complete_recovery(succeeded=False)
-                run.failure_code = "RECOVERY_FAILED"
-                return
+        else:
+            result = {}
+
+        phase = result.get("phase") or result.get("state")
+        if phase != "RECOVERED":
+            run.complete_recovery(succeeded=False)
+            run.failure_code = "RECOVERY_FAILED"
+            return
+
         if run.pending_terminal_state is not None:
             run.complete_recovery(succeeded=True)
         else:
-            from aiops_its.lab.models import RecoveryStatus
             run.recovery_status = RecoveryStatus.SUCCEEDED
             run.transition_to(LabRunState.VERIFYING_RECOVERY)
 

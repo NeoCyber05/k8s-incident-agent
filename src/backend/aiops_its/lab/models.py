@@ -16,9 +16,12 @@ from aiops_its.platform_kernel.database import Base
 
 class LabRunState(str, Enum):
     QUEUED = "QUEUED"
+    WAITING_FOR_TARGET = "WAITING_FOR_TARGET"
+    ACQUIRING_LEASE = "ACQUIRING_LEASE"
     PREPARING_APPLICATION = "PREPARING_APPLICATION"
     VERIFYING_BASELINE = "VERIFYING_BASELINE"
     STARTING_WORKLOAD = "STARTING_WORKLOAD"
+    STARTING_EXPERIMENT_WORKLOAD = "STARTING_EXPERIMENT_WORKLOAD"
     INJECTING_FAULT = "INJECTING_FAULT"
     OBSERVING = "OBSERVING"
     ALERT_DETECTED = "ALERT_DETECTED"
@@ -46,9 +49,19 @@ TERMINAL_STATES = {
 }
 
 _NEXT_STATES: dict[LabRunState, set[LabRunState]] = {
-    LabRunState.QUEUED: {LabRunState.PREPARING_APPLICATION},
+    LabRunState.QUEUED: {
+        LabRunState.WAITING_FOR_TARGET,
+        LabRunState.ACQUIRING_LEASE,
+        LabRunState.PREPARING_APPLICATION,
+    },
+    LabRunState.WAITING_FOR_TARGET: {LabRunState.ACQUIRING_LEASE},
+    LabRunState.ACQUIRING_LEASE: {LabRunState.VERIFYING_BASELINE},
     LabRunState.PREPARING_APPLICATION: {LabRunState.VERIFYING_BASELINE},
-    LabRunState.VERIFYING_BASELINE: {LabRunState.STARTING_WORKLOAD},
+    LabRunState.VERIFYING_BASELINE: {
+        LabRunState.STARTING_EXPERIMENT_WORKLOAD,
+        LabRunState.STARTING_WORKLOAD,
+    },
+    LabRunState.STARTING_EXPERIMENT_WORKLOAD: {LabRunState.INJECTING_FAULT},
     LabRunState.STARTING_WORKLOAD: {LabRunState.INJECTING_FAULT},
     LabRunState.INJECTING_FAULT: {LabRunState.OBSERVING},
     LabRunState.OBSERVING: {LabRunState.ALERT_DETECTED},
@@ -80,8 +93,13 @@ class LabRun:
     state: LabRunState = LabRunState.QUEUED
     recovery_status: RecoveryStatus = RecoveryStatus.NOT_REQUIRED
     fault_injected: bool = False
+    mutation_attempted: bool = False
     pending_terminal_state: LabRunState | None = None
     runtime_run_id: str | None = None
+    runtime_session_id: str | None = None
+    lease_name: str | None = None
+    mutation_receipt_name: str | None = None
+    target_generation: str | None = None
     alert_id: str | None = None
     rca_run_id: str | None = None
     failure_code: str | None = None
@@ -114,7 +132,7 @@ class LabRun:
             LabRunState.CANCELLED if cancelled else LabRunState.TIMED_OUT if timed_out else LabRunState.FAILED
         )
         self.failure_code = code
-        if self.fault_injected:
+        if self.fault_injected or self.mutation_attempted:
             self.pending_terminal_state = terminal
             self.recovery_status = RecoveryStatus.PENDING
             self._set_state(LabRunState.RECOVERING)
@@ -153,6 +171,11 @@ class LabRun:
             "recovery_timeout_seconds": self.recovery_timeout_seconds,
             "state": self.state.value,
             "recovery_status": self.recovery_status.value,
+            "mutation_attempted": self.mutation_attempted,
+            "target_generation": self.target_generation,
+            "runtime_session_id": self.runtime_session_id,
+            "lease_name": self.lease_name,
+            "mutation_receipt_name": self.mutation_receipt_name,
             "failure_code": self.failure_code,
             "alert_id": self.alert_id,
             "rca_run_id": self.rca_run_id,
@@ -184,8 +207,13 @@ class LabRunModel(Base):
     state: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     recovery_status: Mapped[str] = mapped_column(String(32), nullable=False)
     fault_injected: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    mutation_attempted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     pending_terminal_state: Mapped[str | None] = mapped_column(String(32), nullable=True)
     runtime_run_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    runtime_session_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    lease_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    mutation_receipt_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    target_generation: Mapped[str | None] = mapped_column(String(64), nullable=True)
     alert_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     rca_run_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     failure_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -214,8 +242,14 @@ class LabRunModel(Base):
             "recovery_timeout_seconds": run.recovery_timeout_seconds,
             "state": run.state.value, "recovery_status": run.recovery_status.value,
             "fault_injected": run.fault_injected,
+            "mutation_attempted": run.mutation_attempted,
             "pending_terminal_state": run.pending_terminal_state.value if run.pending_terminal_state else None,
-            "runtime_run_id": run.runtime_run_id, "alert_id": run.alert_id,
+            "runtime_run_id": run.runtime_run_id,
+            "runtime_session_id": run.runtime_session_id,
+            "lease_name": run.lease_name,
+            "mutation_receipt_name": run.mutation_receipt_name,
+            "target_generation": run.target_generation,
+            "alert_id": run.alert_id,
             "rca_run_id": run.rca_run_id, "failure_code": run.failure_code,
             "created_at": run.created_at, "updated_at": run.updated_at,
             "claimed_at": run.claimed_at, "transitions": list(run.transitions),
@@ -232,8 +266,14 @@ class LabRunModel(Base):
             recovery_timeout_seconds=self.recovery_timeout_seconds,
             state=LabRunState(self.state), recovery_status=RecoveryStatus(self.recovery_status),
             fault_injected=self.fault_injected,
+            mutation_attempted=self.mutation_attempted,
             pending_terminal_state=LabRunState(self.pending_terminal_state) if self.pending_terminal_state else None,
-            runtime_run_id=self.runtime_run_id, alert_id=self.alert_id, rca_run_id=self.rca_run_id,
+            runtime_run_id=self.runtime_run_id,
+            runtime_session_id=self.runtime_session_id,
+            lease_name=self.lease_name,
+            mutation_receipt_name=self.mutation_receipt_name,
+            target_generation=self.target_generation,
+            alert_id=self.alert_id, rca_run_id=self.rca_run_id,
             failure_code=self.failure_code, created_at=self.created_at, updated_at=self.updated_at,
             claimed_at=self.claimed_at, transitions=list(self.transitions or []),
         )

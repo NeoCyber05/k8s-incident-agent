@@ -121,9 +121,17 @@ export interface NotificationStatusInfo {
   updated_at: string;
 }
 
+export interface AlertIncidentSummary {
+  id: string;
+  status: 'OPEN' | 'RECOVERY_PENDING' | 'CLOSED';
+  session_id: string;
+  recovery_close_after: string | null;
+}
+
 export interface AlertDetail extends Alert {
   latest_rca?: RcaRun;
   notifications: NotificationStatusInfo[];
+  incident?: AlertIncidentSummary | null;
 }
 
 export type ProviderCapability =
@@ -427,4 +435,42 @@ export interface StartLabRunRequest {
   suite_id: string;
   scenario_id: string;
   environment?: string;
+}
+
+export interface TargetEndpoint {
+  name: string;
+  port: number;
+  gateway_port?: number | null;
+  ready: boolean;
+  url?: string | null;
+}
+
+
+export interface TargetWorkloadSummary {
+  name: string;
+  ready: boolean;
+}
+
+export interface OperationalTargetSummary {
+  target_id: string;
+  application_id: string;
+  namespace: string;
+  observed_state: string;
+  observed_at: string;
+}
+
+export interface OperationalTargetContext {
+  target_id: string;
+  application_id: string;
+  cluster: string;
+  namespace: string;
+  frontend_url: string;
+  telemetry_source_id: string;
+  service_ids: string[];
+  observed_state: string;
+  observed_at: string;
+  target_generation: string;
+  allowed_operations: string[];
+  workloads?: TargetWorkloadSummary[];
+  endpoints?: TargetEndpoint[];
 }

@@ -4,7 +4,7 @@ import type {
   StreamCallbacks,
 } from './types';
 
-function parseFrame(raw: string): AssistantStreamEvent | null {
+export function parseFrame(raw: string): AssistantStreamEvent | null {
   let eventType = '';
   const dataLines: string[] = [];
   for (const line of raw.split(/\r?\n/)) {
@@ -17,16 +17,43 @@ function parseFrame(raw: string): AssistantStreamEvent | null {
   return { ...payload, type: eventType as AssistantStreamEvent['type'] };
 }
 
+export interface StreamAssistantPayload {
+  message: string;
+  history: AssistantHistoryMessage[];
+  target_id: string;
+}
+
 export async function streamAssistant(
-  message: string,
-  history: AssistantHistoryMessage[],
-  callbacks: StreamCallbacks,
-  signal?: AbortSignal,
+  first: string | StreamAssistantPayload,
+  second: AssistantHistoryMessage[] | StreamCallbacks,
+  third?: StreamCallbacks | AbortSignal,
+  fourth?: AbortSignal,
+  fifth?: string,
 ): Promise<void> {
+  let message: string;
+  let history: AssistantHistoryMessage[];
+  let callbacks: StreamCallbacks;
+  let signal: AbortSignal | undefined;
+  let targetId: string | undefined;
+
+  if (typeof first === 'object' && first !== null) {
+    message = first.message;
+    history = first.history;
+    targetId = first.target_id;
+    callbacks = second as StreamCallbacks;
+    signal = third as AbortSignal | undefined;
+  } else {
+    message = first;
+    history = second as AssistantHistoryMessage[];
+    callbacks = third as StreamCallbacks;
+    signal = fourth;
+    targetId = fifth;
+  }
+
   const response = await fetch('/api/v1/chat/stream', {
     method: 'POST',
     headers: { Accept: 'text/event-stream', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message, history }),
+    body: JSON.stringify({ message, history, target_id: targetId }),
     signal,
   });
 
@@ -77,3 +104,7 @@ export async function streamAssistant(
     reader.releaseLock();
   }
 }
+
+export const chatApi = {
+  streamChat: streamAssistant,
+};

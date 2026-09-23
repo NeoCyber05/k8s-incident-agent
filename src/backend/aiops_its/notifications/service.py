@@ -296,6 +296,17 @@ class NotificationService:
                     await session.commit()
                     return attempt
 
+            incident_session_id: str | None = None
+            if attempt.channel == NotificationChannel.TELEGRAM and alert:
+                from aiops_its.chat_sessions.repository import IncidentRepository, SessionRepository
+                inc_repo = IncidentRepository(session)
+                sess_repo = SessionRepository(session)
+                incident_case = await inc_repo.get_current_for_alert(alert.id)
+                if incident_case:
+                    chat_session = await sess_repo.get_by_incident(incident_case.id)
+                    if chat_session:
+                        incident_session_id = chat_session.id
+
             content_checksum = (
                 hashlib.sha256(message_text.encode("utf-8")).hexdigest()
                 if message_text
@@ -319,6 +330,14 @@ class NotificationService:
                     is_edit = True
                     target_message_id = thread.provider_message_id
 
+        reply_markup: dict[str, Any] | None = None
+        if incident_session_id:
+            reply_markup = {
+                "inline_keyboard": [[
+                    {"text": "Thảo luận & Xử lý", "callback_data": f"discuss:{incident_session_id}"}
+                ]]
+            }
+
         try:
             if self.provider_gateway is not None and getattr(settings, "PROVIDER_GATEWAY_ENABLED", False):
                 capability = (
@@ -326,11 +345,12 @@ class NotificationService:
                     if attempt.channel == NotificationChannel.TELEGRAM
                     else ProviderCapability.NOTIFY_ONCALL_SEND
                 )
-                payload = (
-                    {"chat_id": target_chat_id, "text": message_text or ""}
-                    if attempt.channel == NotificationChannel.TELEGRAM
-                    else format_oncall_payload(alert, report)
-                )
+                if attempt.channel == NotificationChannel.TELEGRAM:
+                    payload = {"chat_id": target_chat_id, "text": message_text or ""}
+                    if reply_markup is not None:
+                        payload["reply_markup"] = reply_markup
+                else:
+                    payload = format_oncall_payload(alert, report)
                 context = InvocationContext(
                     invocation_id=f"notification-{attempt.id}",
                     correlation_id=f"rca-{attempt.run_id}",
@@ -360,11 +380,13 @@ class NotificationService:
                         chat_id=target_chat_id,
                         message_id=target_message_id,
                         text=message_text or "",
+                        reply_markup=reply_markup,
                     )
                 else:
                     receipt = await self.telegram_client.send_message(
                         chat_id=target_chat_id,
                         text=message_text or "",
+                        reply_markup=reply_markup,
                     )
             else:
                 receipt = await self.oncall_client.send_incident(alert, report)
@@ -471,6 +493,28 @@ class NotificationService:
                     current_thread.updated_at = now
 
                 await notif_repo.save_thread(current_thread)
+
+                if final_msg_id and target_chat_id:
+                    from aiops_its.chat_sessions.domain import BindingKind
+                    from aiops_its.chat_sessions.repository import (
+                        IncidentRepository,
+                        SessionRepository,
+                    )
+
+                    inc_repo = IncidentRepository(session)
+                    sess_repo = SessionRepository(session)
+                    incident_case = await inc_repo.get_current_for_alert(attempt_to_update.alert_id)
+                    if incident_case:
+                        chat_session = await sess_repo.get_by_incident(incident_case.id)
+                        if chat_session:
+                            await sess_repo.add_binding(
+                                session_id=chat_session.id,
+                                chat_id=str(target_chat_id),
+                                message_id=str(final_msg_id),
+                                kind=BindingKind.ALERT_NOTIFICATION,
+                                notification_thread_id=current_thread.id,
+                                now=now,
+                            )
 
             if effective_token:
                 fenced_ok = await notif_repo.complete_attempt_fenced(

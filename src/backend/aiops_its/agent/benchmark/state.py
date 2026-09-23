@@ -24,3 +24,6 @@ class BenchmarkGraphState(TypedDict, total=False):
     approval_wait_seconds: float
     execution_seconds: float
     error: str | None
+    problem_desc: str
+    instructions: str
+    skill_catalog: str

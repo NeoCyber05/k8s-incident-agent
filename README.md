@@ -55,13 +55,27 @@ docker compose -f infra/local/compose.yaml ps
 
 - **AIOps Web Console**: http://localhost:3000
 - **Backend API Docs (Swagger)**: http://localhost:8000/docs
-- **Prometheus Metrics**: http://localhost:9090
-- **Alertmanager**: http://localhost:9093
-- **Loki Log Gateway**: http://localhost:3100
+- **AIOpsLab Runtime Service**: http://localhost:1818
+- **Prometheus Metrics (Platform)**: http://localhost:9090
+- **Alertmanager (Platform)**: http://localhost:9093
+- **Loki Log Gateway (Platform)**: http://localhost:3100
 - **Alloy Dashboard**: http://localhost:12345
 - **Sample Service**: http://localhost:8001
+- **In-Cluster Prometheus Gateway**: http://localhost:32000
+- **In-Cluster Alertmanager Gateway**: http://localhost:32001
+- **In-Cluster Loki Gateway**: http://localhost:32002
+- **Hotel Reservation Frontend Gateway**: http://localhost:32010
+- **Social Network Frontend Gateway**: http://localhost:32011
+- **Hotel Reservation In-Cluster Jaeger Traces**: http://localhost:32003/api/services
+- **Social Network In-Cluster Jaeger Traces**: http://localhost:32004/api/services
 
 ---
+
+## 4.1. GALA+ Graph-Augmented RCA Engine
+
+Hệ thống hỗ trợ engine phân tích nguyên nhân gốc GALA+ (`RCA_ENGINE=gala_plus`) kết hợp đồ thị tô-pô phụ thuộc động, cục bộ hóa đa phương thức (FC-ADL, BARO, STRIX) và suy luận đồ thị có ràng buộc (giới hạn an toàn **240** giây, **80000** tokens, tự động theo dõi cho tới khi cảnh báo `resolved`).
+
+Chi tiết cấu hình, shadow rollout và kiểm thử nghiệm thu trực tiếp xem tại [GALA+ Operations Runbook](docs/operations/gala-plus-rca.md).
 
 ## 5. Hướng dẫn chạy mô phỏng sự cố
 
@@ -98,7 +112,7 @@ curl -X POST "http://localhost:8000/api/v1/demo/simulate-benchmark?scenario_id=m
 
 ## 6. Đo chỉ số agent trên AIOpsLab Orchestrator
 
-Đường này gắn VietOps agent vào vòng `get_action`/`submit` chính thức (Detection / Localization / Analysis). Không dùng Lab UI hay runtime `:1818`.
+Đường này gắn AIOps-ITS agent vào vòng `get_action`/`submit` chính thức (Detection / Localization / Analysis). Không dùng Lab UI hay runtime `:1818`.
 
 Yêu cầu: Docker Desktop đang chạy (`docker info` thành công), `kind`, `kubectl`, `helm`, Python 3.11 tại `AIOpsLab/.venv`. Không dùng `.venv` 3.14 của repo.
 
@@ -167,3 +181,51 @@ The sample service is optional. Start it only for the legacy local demo:
 ```bash
 docker compose -f infra/local/compose.yaml --profile demo up -d --build
 ```
+
+---
+
+## 9. Chat Sessions & Phối Hợp Xử Lý Sự Cố Liên Kênh (Cross-Channel Collaboration)
+
+Hệ thống Chat Sessions bền vững hợp nhất luồng trao đổi giữa Web Console (`/assistant` và `/alerts/{id}`) cùng kênh Telegram bot:
+
+- **Hai loại phiên hội thoại (Two Session Kinds)**:
+  - **Incident-scoped session (`INCIDENT`)**: Tự động khởi tạo đồng thời cùng `IncidentCase` khi có cảnh báo firing đầu tiên, ghim chặt với Incident ID và Primary Target. Khi toàn bộ cảnh báo liên kết hồi phục và hết 600 giây grace period (`INCIDENT_CLOSE_GRACE_SECONDS`), worker bảo trì sẽ tự động chuyển Incident và Session sang `CLOSED` (chỉ đọc, đóng vai trò biên bản kiểm toán sự cố).
+  - **Ad-hoc exploration session (`ADHOC`)**: Tạo bởi người dùng qua Web Assistant (`/assistant`) hoặc lệnh Telegram (`/new`), hỗ trợ phạm vi toàn hệ thống (`SYSTEM`) hoặc ứng dụng mục tiêu (`TARGET`). Tự động chuyển sang `ARCHIVED` sau 24 giờ không có hoạt động mới, và tự động kích hoạt lại (`ACTIVE`) ngay khi có tin nhắn mới.
+- **Phân nhóm Sidebar Web Console**: Phân định rõ rệt nhóm "Sự cố đang mở (Incident Sessions)" và "Hội thoại ad-hoc (Ad-hoc Sessions)".
+- **Định tuyến Telegram chuẩn xác & bất biến (Deterministic Telegram Routing)**:
+  - Cảnh báo gửi tới Telegram đi kèm nút inline keyboard **"Thảo luận & Xử lý"** (`callback_data="discuss:<session_id>"`).
+  - Khi bấm nút, bot gửi thông điệp Force-Reply yêu cầu trả lời trực tiếp vào đúng phiên sự cố.
+  - Phản hồi dạng Reply-To tới tin nhắn cảnh báo hoặc tin nhắn trợ lý được định tuyến chính xác vào đúng Incident Session tương ứng thông qua kênh liên kết (`ChatChannelBinding`).
+  - Lệnh `/new` và `/reset` khởi tạo phiên ad-hoc mới cho người dùng Telegram mà vẫn bảo toàn lịch sử các phiên trước.
+- **Giới hạn phạm vi & Single Actor**:
+  - Web Console hiện tại hoạt động dưới định danh `web-operator`.
+  - Phiên phạm vi `SYSTEM` chỉ kích hoạt công cụ khám phá/đọc (liệt kê targets, kiểm tra trạng thái sức khỏe, danh mục runbooks); các công cụ can thiệp sâu (Loki, Prometheus metrics chi tiết, Kubernetes mutations) yêu cầu phạm vi `TARGET` hoặc đề cập rõ ràng tên target.
+- **Kiểm toán sự cố đã đóng (Closed Incident Audit Access)**: Truy cập `/assistant/{session_id}` để xem lại toàn bộ dòng thời gian sự kiện, phân tích RCA, và các đề xuất hành động đã thực thi. Mọi nỗ lực ghi thêm tin nhắn mới vào phiên đã đóng đều bị từ chối với lỗi `SESSION_CLOSED`.
+- **Lệnh nghiệm thu PostgreSQL Concurrency**:
+  ```bash
+  AIOPS_TEST_POSTGRES_URL="postgresql+asyncpg://postgres:postgres@localhost:5432/aiops_its" uv run pytest tests/integration/test_chat_session_postgres.py tests/e2e/test_chat_sessions_cross_channel.py -v
+  ```
+
+---
+
+## 10. Telegram Guided Command Center & Phê duyệt ACP (Two-Step Approval)
+
+Trung tâm chỉ huy vận hành qua Telegram cho phép người vận hành điều hướng qua các lệnh native tiếng Việt (`/menu`, `/targets`, `/incidents`, `/pending`, `/new`), theo dõi vòng đời hành động ACP trên một thẻ thông điệp duy nhất và thực hiện quy trình phê duyệt hai bước an toàn:
+
+- **Phê duyệt hai bước an toàn (Two-Step Approval)**:
+  - Cú nhấp đầu tiên ("Tiếp tục duyệt") không làm thay đổi trạng thái ACP, chỉ mở thông điệp xác nhận.
+  - Chỉ người dùng được ủy quyền trong `TELEGRAM_ACTION_APPROVER_USER_IDS` mới có thể nhấn "Xác nhận phê duyệt" để tiêu thụ token callback một lần và chuyển trạng thái sang `APPROVED`.
+- **Thẻ hành động bền vững (Durable Action Card)**:
+  - Một thông điệp Telegram duy nhất được cập nhật xuyên suốt vòng đời: `AWAITING_APPROVAL` -> `APPROVED` -> `EXECUTING` -> `VERIFYING` -> `SUCCEEDED` / `FAILED`.
+  - Phân phối ít nhất một lần (at-least-once) với kiểm soát lease lock (`TELEGRAM_ACTION_CARD_LEASE_SECONDS`), tự động hội tụ về `lock_version` mới nhất của ACP.
+- **Biến môi trường mới (New Environment Variables)**:
+  - `TELEGRAM_ACTION_APPROVER_USER_IDS`: Danh sách numeric user ID Telegram được phép phê duyệt hành động (phân tách bởi dấu phẩy, phải thuộc `TELEGRAM_ALLOWED_USER_IDS`).
+  - `TELEGRAM_ACTION_CARD_LEASE_SECONDS`: Thời gian gia hạn lease lock cho worker xử lý thẻ (mặc định: 60).
+  - `TELEGRAM_ACTION_CARD_POLL_INTERVAL_SECONDS`: Khoảng thời gian thăm dò thẻ cần xử lý (mặc định: 1.0).
+  - `TELEGRAM_ACTION_CARD_MAX_ATTEMPTS`: Số lần thử tối đa khi gửi/sửa thẻ thất bại (mặc định: 5).
+  - `TELEGRAM_WORKER_METRICS_PORT`: Cổng Prometheus metrics của Telegram worker (mặc định: 9103).
+- **Kiểm tra không phá hủy**:
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File scripts/verify-telegram-command-center.ps1
+  ```
+- **Tài liệu vận hành chi tiết**: Xem [docs/operations/telegram-guided-command-center.md](docs/operations/telegram-guided-command-center.md).

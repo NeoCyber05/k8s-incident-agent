@@ -129,7 +129,13 @@ class TelegramClient:
             data = {}
 
         if response.status_code == 200 and data.get("ok", True):
-            message_id = str(data.get("result", {}).get("message_id", "unknown"))
+            result = data.get("result")
+            if isinstance(result, bool) and result:
+                message_id = str(payload.get("message_id", "unknown"))
+            elif isinstance(result, dict):
+                message_id = str(result.get("message_id", payload.get("message_id", "unknown")))
+            else:
+                message_id = str(payload.get("message_id", "unknown"))
             return TelegramDeliveryReceipt(message_id=message_id, status="SENT")
 
         description = self._redact(str(data.get("description") or response.text[:200]))
@@ -157,28 +163,69 @@ class TelegramClient:
             error=f"Telegram server error ({response.status_code})",
         )
 
-    async def send_message(self, chat_id: str, text: str) -> TelegramDeliveryReceipt:
-        return await self._message_request(
-            "sendMessage",
-            {
-                "chat_id": chat_id,
-                "text": text,
-                "link_preview_options": {"is_disabled": True},
-            },
-        )
+    async def send_message(
+        self,
+        chat_id: str,
+        text: str,
+        *,
+        reply_markup: dict[str, Any] | None = None,
+        reply_to_message_id: str | None = None,
+        parse_mode: str | None = None,
+    ) -> TelegramDeliveryReceipt:
+        payload: dict[str, Any] = {
+            "chat_id": chat_id,
+            "text": text,
+            "link_preview_options": {"is_disabled": True},
+        }
+        if parse_mode is not None:
+            payload["parse_mode"] = parse_mode
+        if reply_markup is not None:
+            payload["reply_markup"] = reply_markup
+        if reply_to_message_id is not None:
+            payload["reply_parameters"] = {"message_id": int(reply_to_message_id)}
+        return await self._message_request("sendMessage", payload)
 
     async def edit_message(
-        self, chat_id: str, message_id: str, text: str
+        self,
+        chat_id: str,
+        message_id: str,
+        text: str,
+        *,
+        reply_markup: dict[str, Any] | None = None,
+        parse_mode: str | None = None,
+    ) -> TelegramDeliveryReceipt:
+        payload: dict[str, Any] = {
+            "chat_id": chat_id,
+            "message_id": int(message_id),
+            "text": text,
+            "link_preview_options": {"is_disabled": True},
+        }
+        if parse_mode is not None:
+            payload["parse_mode"] = parse_mode
+        if reply_markup is not None:
+            payload["reply_markup"] = reply_markup
+        return await self._message_request("editMessageText", payload)
+
+    async def edit_message_reply_markup(
+        self,
+        chat_id: str,
+        message_id: str,
+        reply_markup: dict[str, Any] | None,
     ) -> TelegramDeliveryReceipt:
         return await self._message_request(
-            "editMessageText",
-            {
-                "chat_id": chat_id,
-                "message_id": int(message_id),
-                "text": text,
-                "link_preview_options": {"is_disabled": True},
-            },
+            "editMessageReplyMarkup",
+            {"chat_id": chat_id, "message_id": int(message_id), "reply_markup": reply_markup},
         )
+
+    async def answer_callback_query(
+        self,
+        callback_query_id: str,
+        text: str | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"callback_query_id": callback_query_id}
+        if text:
+            payload["text"] = text
+        return await self._control_request("answerCallbackQuery", payload)
 
     async def _control_request(
         self, method: str, payload: dict[str, Any], timeout: Optional[float] = None
@@ -221,9 +268,35 @@ class TelegramClient:
             {
                 "url": url,
                 "secret_token": secret_token,
-                "allowed_updates": ["message"],
+                "allowed_updates": ["message", "callback_query"],
                 "drop_pending_updates": False,
             },
+        )
+
+    async def set_my_commands(
+        self,
+        commands: list[dict[str, str]],
+        *,
+        scope: dict[str, Any],
+        language_code: str | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"commands": commands, "scope": scope}
+        if language_code:
+            payload["language_code"] = language_code
+        return await self._control_request(
+            "setMyCommands",
+            payload,
+        )
+
+    async def set_chat_menu_button(
+        self,
+        chat_id: int,
+        *,
+        menu_button: dict[str, str],
+    ) -> dict[str, Any]:
+        return await self._control_request(
+            "setChatMenuButton",
+            {"chat_id": chat_id, "menu_button": menu_button},
         )
 
     async def get_webhook_info(self) -> dict[str, Any]:
@@ -233,3 +306,4 @@ class TelegramClient:
         return await self._control_request(
             "deleteWebhook", {"drop_pending_updates": False}
         )
+

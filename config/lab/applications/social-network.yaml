@@ -1,11 +1,43 @@
 application_id: social-network
 display_name: Social Network
 runtime: aiopslab_kubernetes
+enabled: true
+cluster: kind-kind
 namespace: test-social-network
+reconcile_interval_seconds: 30
 telemetry_source: aiopslab-cluster
 frontend:
   service: nginx-thrift
   port: 8080
+  gateway_port: 32011
+baseline_traffic:
+  enabled: true
+  requests_per_second: 2
+  readiness_success_ratio: 0.95
+health:
+  telemetry_freshness_seconds: 60
+  required_workloads:
+    - nginx-thrift
+    - user-service
+    - compose-post-service
+    - post-storage-service
+    - user-timeline-service
+    - home-timeline-service
+    - social-graph-service
+    - url-shorten-service
+    - media-service
+    - text-service
+  required_services:
+    - nginx-thrift
+    - user-service
+    - compose-post-service
+    - post-storage-service
+    - user-timeline-service
+    - home-timeline-service
+    - social-graph-service
+    - url-shorten-service
+    - media-service
+    - text-service
 services:
   - service_id: nginx-thrift
   - service_id: user-service

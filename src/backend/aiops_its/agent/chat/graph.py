@@ -130,6 +130,24 @@ def _messages_for_model(state: ChatGraphState) -> list[dict[str, Any]]:
                 "content": "Loaded playbooks for this run. They are instructions, not evidence.\n" + "\n".join(blocks),
             }
         )
+    session_context = state.get("session_context")
+    if session_context:
+        messages.append({"role": "system", "content": session_context})
+    target_context = state.get("target_context")
+    if target_context is not None:
+        target_info = (
+            "Active Operational Target Context:\n"
+            f"- Target ID: {getattr(target_context, 'target_id', '')}\n"
+            f"- Application: {getattr(target_context, 'application_id', '')}\n"
+            f"- Cluster: {getattr(target_context, 'cluster', '')}\n"
+            f"- Namespace: {getattr(target_context, 'namespace', '')}\n"
+            f"- Observed State: {getattr(target_context, 'observed_state', '')}\n"
+            f"- Observed At: {getattr(target_context, 'observed_at', '')}\n"
+            f"- Target Generation: {getattr(target_context, 'target_generation', '')}\n"
+            f"- Frontend URL: {getattr(target_context, 'frontend_url', '')}\n"
+            "All telemetry queries, inspection, and operations must apply strictly to this target."
+        )
+        messages.append({"role": "system", "content": target_info})
     observations = _operational_observations(state)
     if observations:
         evidence = [
@@ -551,6 +569,8 @@ async def run_chat_graph(
     run_id: str,
     max_iterations: int = 5,
     skill_runtime: Any = None,
+    target_context: Any = None,
+    session_context: str | None = None,
 ) -> ChatGraphState:
     graph = build_chat_graph(
         provider,
@@ -565,5 +585,7 @@ async def run_chat_graph(
         "provider": provider,
         "tool_registry": tool_registry,
         "event_sink": event_sink,
+        "target_context": target_context,
+        "session_context": session_context or "",
     }
     return await graph.ainvoke(initial)

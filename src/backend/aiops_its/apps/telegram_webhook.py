@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 
 from aiops_its.notifications.telegram import TelegramClient
 from aiops_its.platform_kernel.config import settings
+from aiops_its.telegram_chat.commands import TELEGRAM_COMMANDS
 
 _SECRET_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,256}$")
 
@@ -32,7 +33,32 @@ async def execute(
             raise ValueError(
                 "TELEGRAM_WEBHOOK_SECRET must contain 1-256 letters, digits, underscores, or hyphens"
             )
-        return await telegram.set_webhook(url, secret)
+        webhook_result = await telegram.set_webhook(url, secret)
+        allowed_chat_ids = getattr(config, "telegram_allowed_chat_ids", frozenset())
+        menu_buttons_configured = 0
+        for chat_id in sorted(allowed_chat_ids):
+            scope = {"type": "chat", "chat_id": chat_id}
+            await telegram.set_my_commands(
+                list(TELEGRAM_COMMANDS),
+                scope=scope,
+                language_code=None,
+            )
+            await telegram.set_my_commands(
+                list(TELEGRAM_COMMANDS),
+                scope=scope,
+                language_code="vi",
+            )
+            if chat_id > 0:
+                await telegram.set_chat_menu_button(
+                    chat_id,
+                    menu_button={"type": "commands"},
+                )
+                menu_buttons_configured += 1
+        return {
+            "webhook": webhook_result,
+            "command_scopes_configured": len(allowed_chat_ids),
+            "menu_buttons_configured": menu_buttons_configured,
+        }
     if action == "info":
         return await telegram.get_webhook_info()
     if action == "delete":
@@ -40,8 +66,9 @@ async def execute(
     raise ValueError(f"Unsupported action: {action}")
 
 
+
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Manage the VietOps Telegram webhook")
+    parser = argparse.ArgumentParser(description="Manage the AIOps-ITS Telegram webhook")
     parser.add_argument("action", choices=("setup", "info", "delete"))
     return parser
 

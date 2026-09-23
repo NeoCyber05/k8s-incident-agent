@@ -31,6 +31,7 @@ _WAKE_QUEUE_MAXSIZE = 4
 class WorkKind(str, Enum):
     RCA = "rca"
     NOTIFICATION = "notification"
+    CHAT_SESSION = "chat_session"
 
 
 def _encode_kinds_payload(*kinds: WorkKind) -> str | None:

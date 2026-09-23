@@ -35,7 +35,12 @@ async def test_service_stream_emits_ordered_sse_frames():
     )
     service = ChatRunService(provider=provider, tool_registry=Registry())
 
-    frames = [chunk async for chunk in service.stream(ChatRequest(message="Kiểm tra CPU"))]
+    frames = [
+        chunk
+        async for chunk in service.stream(
+            ChatRequest(target_id="hotel-reservation", message="Kiểm tra CPU")
+        )
+    ]
     events = [chunk.decode("utf-8").splitlines()[0].removeprefix("event: ") for chunk in frames]
     sequences = [json.loads(chunk.decode("utf-8").split("data: ", 1)[1])['sequence'] for chunk in frames]
 
@@ -58,7 +63,12 @@ async def test_service_events_emits_typed_ordered_envelopes():
     )
     service = ChatRunService(provider=provider, tool_registry=Registry())
 
-    events = [event async for event in service.events(ChatRequest(message="Kiểm tra hệ thống"))]
+    events = [
+        event
+        async for event in service.events(
+            ChatRequest(target_id="hotel-reservation", message="Kiểm tra hệ thống")
+        )
+    ]
 
     assert all(event.__class__.__name__ == "ChatEventEnvelope" for event in events)
     assert [event.type for event in events] == [
