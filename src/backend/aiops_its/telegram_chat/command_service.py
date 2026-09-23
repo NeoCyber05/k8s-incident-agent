@@ -146,7 +146,7 @@ class TelegramCommandService:
     # --- Command Handlers ---
 
     async def _cmd_start(self, update: TelegramChatUpdateModel) -> None:
-        await self._send_text(update.chat_id, _START_MESSAGE)
+        await self._show_command_center(update, is_edit=False, lead_text=_START_MESSAGE)
 
     async def _cmd_help(self, update: TelegramChatUpdateModel) -> None:
         await self._send_text(update.chat_id, _HELP_MESSAGE)
@@ -327,7 +327,13 @@ class TelegramCommandService:
 
     # --- Domain Helpers ---
 
-    async def _show_command_center(self, update: TelegramChatUpdateModel, *, is_edit: bool) -> None:
+    async def _show_command_center(
+        self,
+        update: TelegramChatUpdateModel,
+        *,
+        is_edit: bool,
+        lead_text: str | None = None,
+    ) -> None:
         now = datetime.now(timezone.utc)
         async with self.session_factory() as session:
             tg_repo = TelegramChatRepository(session)
@@ -353,6 +359,11 @@ class TelegramCommandService:
             pending_count = len(pending_actions)
 
         view = render_command_center(current_target, incident_count, pending_count)
+        if lead_text:
+            view = TelegramView(
+                text=f"{lead_text}\n\n{view.text}",
+                reply_markup=view.reply_markup,
+            )
         if is_edit:
             await self._send_or_edit_view(update, view)
         else:

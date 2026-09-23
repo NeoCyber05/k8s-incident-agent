@@ -1,0 +1,207 @@
+{
+  "scenario_id": "downstream_dependency_fault",
+  "description": "Downstream database failure causes cascading latency in order and frontend callers",
+  "observations": {
+    "alert": {
+      "id": "alert-downstream-001",
+      "fingerprint": "fp-downstream-001",
+      "target_id": "hotel-reservation",
+      "rule_name": "HighLatencyDownstream",
+      "severity": "CRITICAL",
+      "labels": {
+        "alertname": "HighLatencyDownstream",
+        "service": "frontend",
+        "severity": "critical",
+        "env": "production"
+      },
+      "annotations": {
+        "summary": "Cascading latency caused by downstream database pool exhaustion"
+      },
+      "starts_at": "2026-09-23T10:00:00Z"
+    },
+    "evidence_items": [
+      {
+        "id": "ev-metric-database-latency",
+        "type": "METRIC",
+        "query_template_id": "request_latency_seconds",
+        "parameters": {"service": "database"},
+        "time_range": {"start": "2026-09-23T09:40:00Z", "end": "2026-09-23T10:05:00Z"},
+        "checksum": "chk-db-lat",
+        "redacted_excerpt": "database latency spike",
+        "parsed": [
+          {
+            "labels": {"__name__": "request_latency_seconds", "service": "database", "target": "hotel-reservation"},
+            "values": [
+              {"timestamp": 1790156400.0, "value": 0.005},
+              {"timestamp": 1790156460.0, "value": 0.005},
+              {"timestamp": 1790156520.0, "value": 0.006},
+              {"timestamp": 1790156580.0, "value": 0.005},
+              {"timestamp": 1790156640.0, "value": 0.005},
+              {"timestamp": 1790156700.0, "value": 0.005},
+              {"timestamp": 1790156760.0, "value": 0.006},
+              {"timestamp": 1790156820.0, "value": 0.005},
+              {"timestamp": 1790156880.0, "value": 0.005},
+              {"timestamp": 1790156940.0, "value": 0.006},
+              {"timestamp": 1790157000.0, "value": 0.005},
+              {"timestamp": 1790157060.0, "value": 0.005},
+              {"timestamp": 1790157120.0, "value": 0.005},
+              {"timestamp": 1790157180.0, "value": 0.006},
+              {"timestamp": 1790157240.0, "value": 0.005},
+              {"timestamp": 1790157300.0, "value": 0.005},
+              {"timestamp": 1790157360.0, "value": 0.006},
+              {"timestamp": 1790157420.0, "value": 0.005},
+              {"timestamp": 1790157480.0, "value": 0.005},
+              {"timestamp": 1790157540.0, "value": 0.006},
+              {"timestamp": 1790157600.0, "value": 2.450},
+              {"timestamp": 1790157660.0, "value": 2.890},
+              {"timestamp": 1790157720.0, "value": 3.120},
+              {"timestamp": 1790157780.0, "value": 3.250},
+              {"timestamp": 1790157840.0, "value": 3.300}
+            ]
+          }
+        ]
+      },
+      {
+        "id": "ev-metric-order-latency",
+        "type": "METRIC",
+        "query_template_id": "request_latency_seconds",
+        "parameters": {"service": "order"},
+        "time_range": {"start": "2026-09-23T09:40:00Z", "end": "2026-09-23T10:05:00Z"},
+        "checksum": "chk-order-lat",
+        "redacted_excerpt": "order latency degradation",
+        "parsed": [
+          {
+            "labels": {"__name__": "request_latency_seconds", "service": "order", "target": "hotel-reservation"},
+            "values": [
+              {"timestamp": 1790156400.0, "value": 0.010},
+              {"timestamp": 1790156460.0, "value": 0.011},
+              {"timestamp": 1790156520.0, "value": 0.010},
+              {"timestamp": 1790156580.0, "value": 0.010},
+              {"timestamp": 1790156640.0, "value": 0.011},
+              {"timestamp": 1790156700.0, "value": 0.010},
+              {"timestamp": 1790156760.0, "value": 0.010},
+              {"timestamp": 1790156820.0, "value": 0.011},
+              {"timestamp": 1790156880.0, "value": 0.010},
+              {"timestamp": 1790156940.0, "value": 0.010},
+              {"timestamp": 1790157000.0, "value": 0.011},
+              {"timestamp": 1790157060.0, "value": 0.010},
+              {"timestamp": 1790157120.0, "value": 0.010},
+              {"timestamp": 1790157180.0, "value": 0.011},
+              {"timestamp": 1790157240.0, "value": 0.010},
+              {"timestamp": 1790157300.0, "value": 0.010},
+              {"timestamp": 1790157360.0, "value": 0.011},
+              {"timestamp": 1790157420.0, "value": 0.010},
+              {"timestamp": 1790157480.0, "value": 0.010},
+              {"timestamp": 1790157540.0, "value": 0.011},
+              {"timestamp": 1790157600.0, "value": 2.500},
+              {"timestamp": 1790157660.0, "value": 2.950},
+              {"timestamp": 1790157720.0, "value": 3.180},
+              {"timestamp": 1790157780.0, "value": 3.310},
+              {"timestamp": 1790157840.0, "value": 3.350}
+            ]
+          }
+        ]
+      },
+      {
+        "id": "ev-metric-frontend-latency",
+        "type": "METRIC",
+        "query_template_id": "request_latency_seconds",
+        "parameters": {"service": "frontend"},
+        "time_range": {"start": "2026-09-23T09:40:00Z", "end": "2026-09-23T10:05:00Z"},
+        "checksum": "chk-fe-lat",
+        "redacted_excerpt": "frontend latency degradation",
+        "parsed": [
+          {
+            "labels": {"__name__": "request_latency_seconds", "service": "frontend", "target": "hotel-reservation"},
+            "values": [
+              {"timestamp": 1790156400.0, "value": 0.015},
+              {"timestamp": 1790156460.0, "value": 0.016},
+              {"timestamp": 1790156520.0, "value": 0.015},
+              {"timestamp": 1790156580.0, "value": 0.015},
+              {"timestamp": 1790156640.0, "value": 0.016},
+              {"timestamp": 1790156700.0, "value": 0.015},
+              {"timestamp": 1790156760.0, "value": 0.015},
+              {"timestamp": 1790156820.0, "value": 0.016},
+              {"timestamp": 1790156880.0, "value": 0.015},
+              {"timestamp": 1790156940.0, "value": 0.015},
+              {"timestamp": 1790157000.0, "value": 0.016},
+              {"timestamp": 1790157060.0, "value": 0.015},
+              {"timestamp": 1790157120.0, "value": 0.015},
+              {"timestamp": 1790157180.0, "value": 0.016},
+              {"timestamp": 1790157240.0, "value": 0.015},
+              {"timestamp": 1790157300.0, "value": 0.015},
+              {"timestamp": 1790157360.0, "value": 0.016},
+              {"timestamp": 1790157420.0, "value": 0.015},
+              {"timestamp": 1790157480.0, "value": 0.015},
+              {"timestamp": 1790157540.0, "value": 0.016},
+              {"timestamp": 1790157600.0, "value": 2.550},
+              {"timestamp": 1790157660.0, "value": 3.000},
+              {"timestamp": 1790157720.0, "value": 3.240},
+              {"timestamp": 1790157780.0, "value": 3.370},
+              {"timestamp": 1790157840.0, "value": 3.420}
+            ]
+          }
+        ]
+      },
+      {
+        "id": "ev-trace-downstream",
+        "type": "TRACE",
+        "query_template_id": "jaeger_traces",
+        "parameters": {"service": "frontend"},
+        "time_range": {"start": "2026-09-23T09:55:00Z", "end": "2026-09-23T10:05:00Z"},
+        "checksum": "chk-trace-downstream",
+        "redacted_excerpt": "Traces indicating order calling database with high latency",
+        "parsed": [
+          {
+            "trace_id": "trace-downstream-01",
+            "span_id": "span-fe",
+            "service": "frontend",
+            "operation": "GET /checkout",
+            "duration_ms": 2700.0,
+            "error": false
+          },
+          {
+            "trace_id": "trace-downstream-01",
+            "span_id": "span-ord",
+            "parent_span_id": "span-fe",
+            "service": "order",
+            "operation": "POST /order",
+            "duration_ms": 2600.0,
+            "error": false
+          },
+          {
+            "trace_id": "trace-downstream-01",
+            "span_id": "span-db",
+            "parent_span_id": "span-ord",
+            "service": "database",
+            "operation": "EXECUTE query",
+            "duration_ms": 2500.0,
+            "error": true
+          }
+        ]
+      },
+      {
+        "id": "ev-log-db-exhausted",
+        "type": "LOG",
+        "query_template_id": "loki_service_logs",
+        "parameters": {"service": "database"},
+        "time_range": {"start": "2026-09-23T09:55:00Z", "end": "2026-09-23T10:05:00Z"},
+        "checksum": "chk-log-db",
+        "redacted_excerpt": "database connection pool exhausted",
+        "parsed": [
+          {
+            "timestamp": "2026-09-23T10:00:15Z",
+            "service": "database",
+            "level": "ERROR",
+            "message": "Connection pool exhausted: timeout waiting for idle database connection after 30000ms"
+          }
+        ]
+      }
+    ]
+  },
+  "expected": {
+    "root_cause_service": "database",
+    "top3": ["database", "order", "frontend"],
+    "min_confidence": 0.6
+  }
+}

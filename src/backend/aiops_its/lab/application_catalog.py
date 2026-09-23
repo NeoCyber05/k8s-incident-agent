@@ -69,12 +69,39 @@ class FrozenModel(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
 
 
+class TraceEndpoint(FrozenModel):
+    backend: Literal["jaeger"]
+    url: AnyHttpUrl
+
+
+class FrozenTraceEndpointMap(dict[str, TraceEndpoint]):
+    """Dict-compatible immutable copy of namespace-scoped trace endpoints."""
+
+    def _immutable(self, *args: object, **kwargs: object) -> None:
+        raise TypeError("trace_endpoints is immutable")
+
+    __setitem__ = _immutable
+    __delitem__ = _immutable
+    clear = _immutable
+    pop = _immutable
+    popitem = _immutable
+    setdefault = _immutable
+    update = _immutable
+    __ior__ = _immutable
+
+
 class TelemetrySource(FrozenModel):
     source_id: IdentifierString
     prometheus_url: AnyHttpUrl
     alertmanager_url: AnyHttpUrl
     loki_url: AnyHttpUrl
     cluster: IdentifierString = "kind-kind"
+    trace_endpoints: dict[KubernetesNamespace, TraceEndpoint] = Field(default_factory=dict)
+
+    @field_validator("trace_endpoints")
+    @classmethod
+    def freeze_trace_endpoints(cls, value: dict[str, TraceEndpoint]) -> dict[str, TraceEndpoint]:
+        return FrozenTraceEndpointMap(value)
 
     @property
     def url(self) -> AnyHttpUrl:
