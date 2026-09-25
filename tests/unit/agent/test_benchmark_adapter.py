@@ -98,6 +98,25 @@ async def test_adapter_emits_one_action_and_tracks_benchmark_history():
     assert agent.history[0]["step"] == 0
 
 
+@pytest.mark.asyncio
+async def test_shell_write_needs_exact_operator_command_approval() -> None:
+    command = "kubectl set image deployment/geo hotel-reserv-geo=good:1 -n test-hotel-reservation"
+
+    async def decision(observation, state):
+        return BenchmarkAction("exec_shell", args=(command,))
+
+    base = dict(
+        available_actions={"exec_shell": {}, "submit": {}},
+        problem_id="mitigation-1", task_family="mitigation", allow_write=True,
+    )
+    unapproved = AiopsItsBenchmarkAgent(decision, **base)
+    with pytest.raises(BenchmarkProtocolError, match="exact operator approval"):
+        await unapproved.get_action("observe")
+
+    approved = AiopsItsBenchmarkAgent(decision, approved_commands=[command], **base)
+    assert "kubectl set image" in await approved.get_action("observe")
+
+
 @pytest.fixture
 def action_service():
     service = AsyncMock()

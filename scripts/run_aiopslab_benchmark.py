@@ -56,6 +56,23 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Use the deterministic Detection stub instead of the LLM",
     )
+    parser.add_argument(
+        "--engine",
+        choices=["gala_plus", "llm", "fcadl", "stub"],
+        default="gala_plus",
+        help="Decision engine to use (default: gala_plus)",
+    )
+    parser.add_argument(
+        "--output-prefix",
+        default=None,
+        help="Unique basename for summary files (default: timestamped benchmark run)",
+    )
+    parser.add_argument(
+        "--approve-command",
+        action="append",
+        default=[],
+        help="Approve exactly this single shell write for the current benchmark run",
+    )
     return parser.parse_args()
 
 
@@ -64,7 +81,7 @@ async def main() -> int:
     args = parse_args()
     if os.name == "nt" and not os.environ.get("AIOPSLAB_SKIP_OPENEBS"):
         os.environ["AIOPSLAB_SKIP_OPENEBS"] = "1"
-    if args.stub and not os.environ.get("AIOPSLAB_SKIP_PROMETHEUS"):
+    if not os.environ.get("AIOPSLAB_SKIP_PROMETHEUS"):
         os.environ["AIOPSLAB_SKIP_PROMETHEUS"] = "1"
 
     from aiops_its.agent.benchmark.runner import (
@@ -76,17 +93,9 @@ async def main() -> int:
     )
     from aiops_its.platform_kernel.config import settings
 
+    # The official orchestrator owns fault injection, workload and recovery.
+    # Starting a runtime scenario in parallel would mutate the same target twice.
     runtime = None
-    try:
-        from aiops_its.lab.runtime_client import AIOpsLabRuntimeClient
-
-        runtime_url = getattr(settings, "AIOPSLAB_RUNTIME_URL", None) or os.getenv("AIOPSLAB_RUNTIME_URL")
-        if runtime_url:
-            if "aiopslab-runtime" in runtime_url:
-                runtime_url = runtime_url.replace("aiopslab-runtime", "127.0.0.1")
-            runtime = AIOpsLabRuntimeClient(runtime_url)
-    except Exception:
-        runtime = None
 
     if args.problems:
         problems = tuple(args.problems)
@@ -95,27 +104,34 @@ async def main() -> int:
     else:
         problems = DEFAULT_PROBLEMS
 
-    allow_write = args.allow_write or (args.family == "mitigation") or any("-mitigation-" in p for p in problems)
+    allow_write = args.allow_write
+    if any("-mitigation-" in p for p in problems) and not allow_write:
+        raise SystemExit("Mitigation requires explicit --allow-write")
 
     rows = []
     exit_code = 0
     results_dir = AIOPSLAB_ROOT / "aiopslab" / "data" / "results"
-    model = None if args.stub else settings.LLM_MODEL
-    prefix = "vietops-mitigation" if args.family == "mitigation" or all("-mitigation-" in p for p in problems) else "latest"
+    model = "gala_plus_metric_adapter" if args.engine == "gala_plus" else (
+        args.engine if args.engine != "llm" and not args.stub else (None if args.stub else settings.LLM_MODEL)
+    )
+    from datetime import datetime, timezone
+    prefix = args.output_prefix or f"vietops-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}"
 
     for problem_id in problems:
-        print(f"== Running {problem_id} ==")
+        print(f"== Running {problem_id} with engine={args.engine} ==")
         payload = await run_problem(
             problem_id,
             max_steps=args.max_steps,
             stub=args.stub,
+            engine=args.engine,
             allow_write=allow_write,
+            approved_commands=args.approve_command,
             runtime=runtime,
         )
         row = summarize_payload(payload)
         rows.append(row)
         print(row)
-        if payload.get("failure"):
+        if payload.get("failure") or row["score"] in {"failed", "Incorrect", "Invalid Format", "unknown", "0.0"}:
             exit_code = 1
         summary_path = write_summary(rows, results_dir, model=model, prefix=prefix)
 

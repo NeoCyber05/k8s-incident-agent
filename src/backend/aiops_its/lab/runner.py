@@ -85,6 +85,7 @@ class LabRunner:
         session: AsyncSession,
         scenario: LabScenario,
         environment: str | None = None,
+        manual_investigation: bool = False,
     ) -> LabRunReceipt:
         benchmark_run_id = str(uuid.uuid4())
         selected_environment = environment or scenario.public_metadata.environment
@@ -107,6 +108,7 @@ class LabRunner:
                 baseline_timeout_seconds=scenario.baseline_timeout_seconds,
                 alert_timeout_seconds=scenario.alert_timeout_seconds,
                 recovery_timeout_seconds=scenario.recovery_timeout_seconds,
+                manual_investigation=manual_investigation,
             )
             await LabRunRepository(session).create(run)
             return LabRunReceipt(

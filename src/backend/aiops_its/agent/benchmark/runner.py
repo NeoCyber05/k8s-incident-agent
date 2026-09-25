@@ -14,6 +14,7 @@ from typing import Any, Iterable, Sequence
 
 from aiops_its.agent.benchmark.adapter import AiopsItsBenchmarkAgent
 from aiops_its.agent.benchmark.decision import LiteLlmBenchmarkDecision
+from aiops_its.agent.benchmark.gala_adapter import GalaBenchmarkDecision
 from aiops_its.agent.benchmark.protocol import BenchmarkAction
 from aiops_its.platform_kernel.config import settings
 
@@ -135,6 +136,7 @@ def summarize_payload(payload: dict[str, Any]) -> dict[str, Any]:
         "in_tokens": results.get("in_tokens"),
         "out_tokens": results.get("out_tokens"),
         "model": vietops.get("model"),
+        "engine": vietops.get("engine"),
         "failure": payload.get("failure"),
         "session_id": payload.get("session_id"),
     }
@@ -199,12 +201,15 @@ async def run_problem(
     *,
     max_steps: int = 12,
     stub: bool = False,
+    engine: str = "gala_plus",
     allow_write: bool = False,
+    approved_commands: Sequence[str] = (),
     runtime: Any | None = None,
     lab_run_id: str | None = None,
 ) -> dict[str, Any]:
     family = task_family_from_problem_id(problem_id)
     runtime_run_id: str | None = None
+    runtime_start_failure: str | None = None
     if runtime is not None:
         application_id = (
             "hotel-reservation"
@@ -214,17 +219,20 @@ async def run_problem(
             else "hotel-reservation"
         )
         run_id = lab_run_id or f"bench-{problem_id}"
-        if hasattr(runtime, "start_experiment"):
-            await runtime.start_experiment({
-                "lab_run_id": run_id,
-                "problem_id": problem_id,
-                "application_id": application_id,
-                "target_generation": "gen-1",
-            })
-            runtime_run_id = run_id
-        elif hasattr(runtime, "start"):
-            await runtime.start(problem_id)
-            runtime_run_id = run_id
+        try:
+            if hasattr(runtime, "start_experiment"):
+                await runtime.start_experiment({
+                    "lab_run_id": run_id,
+                    "problem_id": problem_id,
+                    "application_id": application_id,
+                    "target_generation": "gen-1",
+                })
+                runtime_run_id = run_id
+            elif hasattr(runtime, "start"):
+                await runtime.start(problem_id)
+                runtime_run_id = run_id
+        except Exception as exc:
+            runtime_start_failure = f"{type(exc).__name__}: {exc}"
 
     payload: dict[str, Any] = {"problem_id": problem_id}
     agent_step = 0
@@ -234,7 +242,14 @@ async def run_problem(
         from aiopslab.orchestrator import Orchestrator
 
         orch = Orchestrator()
-        decision: Any = stub_decision if stub else LiteLlmBenchmarkDecision()
+        if stub or engine == "stub":
+            decision: Any = stub_decision
+        elif engine == "gala_plus":
+            decision = GalaBenchmarkDecision()
+        elif engine == "fcadl":
+            decision = fcadl_decision
+        else:
+            decision = LiteLlmBenchmarkDecision()
         agent = AiopsItsBenchmarkAgent(
             decision,
             available_actions={"submit": {}},
@@ -242,6 +257,7 @@ async def run_problem(
             task_family=family,
             max_steps=max_steps,
             allow_write=allow_write,
+            approved_commands=tuple(approved_commands),
             namespace="test-hotel-reservation",
         )
         orch.register_agent(agent, name="vietops")
@@ -279,9 +295,20 @@ async def run_problem(
                 await runtime.recover(runtime_run_id)
         except Exception as exc:
             payload["runtime_recovery_failure"] = f"{type(exc).__name__}: {exc}"
+    if runtime_start_failure is not None:
+        payload["runtime_start_failure"] = runtime_start_failure
 
     payload["vietops"] = {
-        "model": None if stub else settings.LLM_MODEL,
+        "model": None if stub or engine == "stub" else (
+            "gala_plus_metric_deployment" if engine == "gala_plus" and family in {"analysis", "mitigation"}
+            else "gala_plus_metrics" if engine == "gala_plus" and family in {"detection", "localization"}
+            else settings.LLM_MODEL
+        ),
+        "engine": (
+            "gala_plus_metric_deployment" if engine == "gala_plus" and family in {"analysis", "mitigation"}
+            else "gala_plus_metrics" if engine == "gala_plus" and family in {"detection", "localization"}
+            else "llm_fallback" if engine == "gala_plus" else engine
+        ),
         "steps": agent_step,
         "decision_seconds": agent_decision_seconds,
         "total_duration_seconds": agent_duration,

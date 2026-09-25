@@ -12,7 +12,7 @@ from aiops_its.lab.catalog import LabScenarioNotFoundError
 from aiops_its.lab.domain import EnvironmentIdentifier
 from aiops_its.lab.runner import LabRunner, LabRunReceipt
 from aiops_its.lab.application_catalog import ApplicationNotFoundError
-from aiops_its.lab.models import LabRunState
+from aiops_its.lab.models import InvalidLabRunTransition, LabRunState
 from aiops_its.lab.repository import ActiveLabRunConflictError, LabRunRepository
 from aiops_its.lab.runtime_client import AIOpsLabRuntimeClient, AIOpsLabRuntimeError
 from aiops_its.platform_kernel.config import settings
@@ -26,6 +26,7 @@ class StartLabRunRequest(BaseModel):
     suite_id: NonBlank
     scenario_id: NonBlank
     environment: EnvironmentIdentifier | None = None
+    manual_investigation: bool = False
 
 
 lab_router = APIRouter(prefix="/api/v1/lab", tags=["lab"])
@@ -84,12 +85,23 @@ async def start_lab_run(
         raise HTTPException(status_code=404, detail=str(exc).strip("'")) from exc
     try:
         return await LabRunner(application_catalog=request.app.state.application_catalog).start(
-            session, scenario, body.environment
+            session, scenario, body.environment, manual_investigation=body.manual_investigation
         )
     except ApplicationNotFoundError as exc:
         raise HTTPException(status_code=422, detail=str(exc).strip("'")) from exc
     except ActiveLabRunConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@lab_router.get("/runs")
+async def list_lab_runs(
+    active: bool = Query(True),
+    session: AsyncSession = Depends(get_db_session),
+):
+    if not active:
+        raise HTTPException(status_code=422, detail="only active=true is supported")
+    runs = await LabRunRepository(session).list_active()
+    return {"items": [run.to_public_dict() for run in runs], "total": len(runs)}
 
 
 @lab_router.get("/runs/{run_id}")
@@ -111,4 +123,18 @@ async def cancel_lab_run(run_id: str, session: AsyncSession = Depends(get_db_ses
     }:
         run.fail("CANCELLED_BY_USER", cancelled=True)
         await repository.save(run)
+    return run.to_public_dict()
+
+
+@lab_router.post("/runs/{run_id}/recover", status_code=status.HTTP_202_ACCEPTED)
+async def recover_lab_run(run_id: str, session: AsyncSession = Depends(get_db_session)):
+    repository = LabRunRepository(session)
+    run = await repository.get(run_id, for_update=True)
+    if run is None:
+        raise HTTPException(status_code=404, detail="lab run not found")
+    try:
+        run.request_recovery()
+    except InvalidLabRunTransition as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    await repository.save(run)
     return run.to_public_dict()

@@ -59,6 +59,7 @@ class ExperimentManager:
         self.executor_factory = executor_factory or (lambda pid: None)
         self.fleet = fleet
         self._session_locks: dict[str, asyncio.Lock] = {}
+        self._executors_by_run: dict[str, Any] = {}
         self._global_lock = asyncio.Lock()
 
     def _get_lock(self, lab_run_id: str) -> asyncio.Lock:
@@ -120,7 +121,6 @@ class ExperimentManager:
             # 4. Create problem executor and execute lifecycle steps
             executor = self.executor_factory(request.problem_id)
             if executor is None:
-                # Stub/no-op executor fallback
                 receipt = await self.store.record_phase(
                     request.lab_run_id,
                     SessionPhase.FAULT_ACTIVE.value,
@@ -128,6 +128,7 @@ class ExperimentManager:
                     mutation_confirmed=True,
                 )
                 return receipt
+            self._executors_by_run[request.lab_run_id] = executor
 
             # Step 4a: Verify baseline
             receipt = await self.store.record_phase(
@@ -204,7 +205,7 @@ class ExperimentManager:
                     SessionPhase.RECOVERING.value,
                     recovery_status="PENDING",
                 )
-                executor = self.executor_factory(receipt.application_id)
+                executor = self._executors_by_run.get(lab_run_id) or self.executor_factory(receipt.application_id)
                 if executor is not None and hasattr(executor, "recover"):
                     try:
                         executor.recover(lab_run_id)
@@ -224,6 +225,7 @@ class ExperimentManager:
                     recovery_status="SUCCEEDED",
                 )
                 await self.store.release(lab_run_id)
+                self._executors_by_run.pop(lab_run_id, None)
                 return receipt
 
             receipt = await self.store.record_phase(
@@ -247,7 +249,7 @@ class ExperimentManager:
                 recovery_status="PENDING",
             )
 
-            executor = self.executor_factory(receipt.application_id)
+            executor = self._executors_by_run.get(lab_run_id) or self.executor_factory(receipt.application_id)
             recovery_succeeded = True
             if executor is not None and hasattr(executor, "recover"):
                 try:
@@ -264,6 +266,7 @@ class ExperimentManager:
                     recovery_status="SUCCEEDED",
                 )
                 await self.store.release(lab_run_id)
+                self._executors_by_run.pop(lab_run_id, None)
             else:
                 receipt = await self.store.record_phase(
                     lab_run_id,

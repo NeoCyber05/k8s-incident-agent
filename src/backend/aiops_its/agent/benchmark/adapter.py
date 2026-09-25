@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from time import perf_counter
+import re
 from typing import Any, Optional
 import uuid
 
@@ -66,6 +67,7 @@ class AiopsItsBenchmarkAgent:
         action_service: Any | None = None,
         namespace: str = "test-hotel-reservation",
         advertised_components: list[str] | tuple[str, ...] | None = None,
+        approved_commands: list[str] | tuple[str, ...] | None = None,
     ):
         if max_steps < 1:
             raise ValueError("max_steps must be positive")
@@ -87,6 +89,14 @@ class AiopsItsBenchmarkAgent:
             BenchmarkApprovalCoordinator(action_service) if action_service is not None else None
         )
         self._action_service = action_service
+        self._approved_commands = frozenset(approved_commands or ())
+
+    @staticmethod
+    def _read_only_shell(command: str) -> bool:
+        if re.search(r"[;&|`$<>\r\n]", command):
+            return False
+        return bool(re.match(r"^kubectl\s+(?:get|describe|logs|top)\s+", command)
+                    or re.match(r"^kubectl\s+rollout\s+status\s+", command))
 
     def init_context(
         self,
@@ -162,6 +172,15 @@ class AiopsItsBenchmarkAgent:
         action = result.get("pending_action")
         if not isinstance(action, BenchmarkAction):
             raise BenchmarkProtocolError("Benchmark graph did not return an action")
+        if action.name == "exec_shell" and self._coordinator is None:
+            command = action.args[0] if len(action.args) == 1 else None
+            if not isinstance(command, str):
+                raise BenchmarkProtocolError("exec_shell requires one literal command")
+            if not self._read_only_shell(command) and (
+                not self.capabilities.allow_write or command not in self._approved_commands
+            ):
+                detail = f": {command}" if command.startswith("kubectl set image ") else ""
+                raise BenchmarkProtocolError(f"shell write requires exact operator approval{detail}")
         classification = classify_benchmark_action(
             self.session.task_family,
             action,

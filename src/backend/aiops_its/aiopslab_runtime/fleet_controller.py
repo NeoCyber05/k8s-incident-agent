@@ -175,16 +175,13 @@ class ApplicationFleetController:
         try:
             observation = await self.adapter.observe(spec)
         except Exception as exc:
-            state = (
-                ObservedTargetState.UNKNOWN
-                if "k8s" in str(exc).lower() or "connection" in str(exc).lower()
-                else ObservedTargetState.DEGRADED
-            )
+            # Observation failure says nothing about target health, so report UNKNOWN.
+            logger.error(f"Observation failed for {spec.application_id}: {exc}", exc_info=True)
             status = TargetStatus(
                 application_id=spec.application_id,
                 cluster=spec.cluster,
                 namespace=spec.namespace,
-                state=state,
+                state=ObservedTargetState.UNKNOWN,
                 reason_code="OBSERVATION_FAILED",
                 checked_at=now,
                 telemetry_observed_at=None,

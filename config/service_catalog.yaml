@@ -71,12 +71,26 @@ applications:
     environments:
       benchmark:
         namespaces: [test-hotel-reservation]
+    services:
+      frontend:
+        metrics:
+          generic: [aiopslab_error_ratio, aiopslab_request_rate]
+      geo:
+        metrics:
+          generic: [aiopslab_error_ratio, aiopslab_request_rate]
   social-network:
     display_name: Social Network
     description: Thrift-based microservice social network.
     environments:
       benchmark:
         namespaces: [test-social-network]
+    services:
+      nginx-thrift:
+        metrics:
+          generic: [aiopslab_error_ratio, aiopslab_request_rate]
+      user-service:
+        metrics:
+          generic: [aiopslab_error_ratio, aiopslab_request_rate]
   astronomy-shop:
     display_name: OpenTelemetry Demo Astronomy Shop
     description: Trace-rich OpenTelemetry microservice application.

@@ -8,7 +8,7 @@ scenarios:
       application: Hotel Reservation
       problem_id: misconfig_app_hotel_res-detection-1
       service: hotel-geo-service
-      environment: production
+      environment: benchmark
       fault_type: misconfig_app
       phase: Detection / RCA
       severity: critical
@@ -28,7 +28,7 @@ scenarios:
       application: Social Network
       problem_id: k8s_target_port-misconfig-detection-1
       service: user-service
-      environment: production
+      environment: benchmark
       fault_type: k8s_target_port_misconfig
       phase: Detection / Localization
       severity: critical

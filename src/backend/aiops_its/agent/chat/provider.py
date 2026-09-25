@@ -158,7 +158,9 @@ class LiteLlmChatProvider:
                         "reveal private chain-of-thought. Write the entire answer in the same "
                         "language as the user's latest message. Translate tool summaries instead "
                         "of copying them, and never reproduce internal evidence wrappers or field labels. "
-                        "Maintain a professional operations tone."
+                        "Maintain a professional operations tone. Reply in plain prose or Markdown only; "
+                        "never emit decision fields such as kind, message, or tool_calls. Never claim "
+                        "that a remediation or recovery was started unless a tool observation proves it."
                     ),
                 },
                 *messages,

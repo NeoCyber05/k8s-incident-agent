@@ -26,6 +26,7 @@ class LabRunState(str, Enum):
     OBSERVING = "OBSERVING"
     ALERT_DETECTED = "ALERT_DETECTED"
     RCA_RUNNING = "RCA_RUNNING"
+    AWAITING_MANUAL_RECOVERY = "AWAITING_MANUAL_RECOVERY"
     RECOVERING = "RECOVERING"
     VERIFYING_RECOVERY = "VERIFYING_RECOVERY"
     COMPLETED = "COMPLETED"
@@ -65,11 +66,15 @@ _NEXT_STATES: dict[LabRunState, set[LabRunState]] = {
     LabRunState.STARTING_WORKLOAD: {LabRunState.INJECTING_FAULT},
     LabRunState.INJECTING_FAULT: {LabRunState.OBSERVING},
     LabRunState.OBSERVING: {LabRunState.ALERT_DETECTED},
-    LabRunState.ALERT_DETECTED: {LabRunState.RCA_RUNNING},
+    LabRunState.ALERT_DETECTED: {LabRunState.RCA_RUNNING, LabRunState.AWAITING_MANUAL_RECOVERY},
     LabRunState.RCA_RUNNING: {LabRunState.RECOVERING},
+    LabRunState.AWAITING_MANUAL_RECOVERY: {LabRunState.RECOVERING},
     LabRunState.RECOVERING: {LabRunState.VERIFYING_RECOVERY},
     LabRunState.VERIFYING_RECOVERY: {LabRunState.COMPLETED},
 }
+
+
+DEFAULT_MANUAL_HOLD_SECONDS = 3600
 
 
 class InvalidLabRunTransition(ValueError):
@@ -90,6 +95,11 @@ class LabRun:
     baseline_timeout_seconds: int = 300
     alert_timeout_seconds: int = 300
     recovery_timeout_seconds: int = 300
+    # Manual investigation keeps the fault active and skips automatic RCA so an
+    # operator can drive the agent; recovery waits for request_recovery() or the hold limit.
+    manual_investigation: bool = False
+    manual_hold_seconds: int = DEFAULT_MANUAL_HOLD_SECONDS
+    recovery_requested: bool = False
     state: LabRunState = LabRunState.QUEUED
     recovery_status: RecoveryStatus = RecoveryStatus.NOT_REQUIRED
     fault_injected: bool = False
@@ -126,6 +136,11 @@ class LabRun:
         if state not in allowed:
             raise InvalidLabRunTransition(f"cannot transition from {self.state.value} to {state.value}")
         self._set_state(state, now)
+
+    def request_recovery(self) -> None:
+        if self.state is not LabRunState.AWAITING_MANUAL_RECOVERY:
+            raise InvalidLabRunTransition(f"cannot request recovery from {self.state.value}")
+        self.recovery_requested = True
 
     def fail(self, code: str, *, timed_out: bool = False, cancelled: bool = False) -> LabRunState:
         terminal = (
@@ -169,6 +184,9 @@ class LabRun:
             "baseline_timeout_seconds": self.baseline_timeout_seconds,
             "alert_timeout_seconds": self.alert_timeout_seconds,
             "recovery_timeout_seconds": self.recovery_timeout_seconds,
+            "manual_investigation": self.manual_investigation,
+            "manual_hold_seconds": self.manual_hold_seconds,
+            "recovery_requested": self.recovery_requested,
             "state": self.state.value,
             "recovery_status": self.recovery_status.value,
             "mutation_attempted": self.mutation_attempted,
@@ -204,6 +222,9 @@ class LabRunModel(Base):
     baseline_timeout_seconds: Mapped[int] = mapped_column(nullable=False, default=300)
     alert_timeout_seconds: Mapped[int] = mapped_column(nullable=False, default=300)
     recovery_timeout_seconds: Mapped[int] = mapped_column(nullable=False, default=300)
+    manual_investigation: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    manual_hold_seconds: Mapped[int] = mapped_column(nullable=False, default=DEFAULT_MANUAL_HOLD_SECONDS)
+    recovery_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     state: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     recovery_status: Mapped[str] = mapped_column(String(32), nullable=False)
     fault_injected: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
@@ -240,6 +261,9 @@ class LabRunModel(Base):
             "baseline_timeout_seconds": run.baseline_timeout_seconds,
             "alert_timeout_seconds": run.alert_timeout_seconds,
             "recovery_timeout_seconds": run.recovery_timeout_seconds,
+            "manual_investigation": run.manual_investigation,
+            "manual_hold_seconds": run.manual_hold_seconds,
+            "recovery_requested": run.recovery_requested,
             "state": run.state.value, "recovery_status": run.recovery_status.value,
             "fault_injected": run.fault_injected,
             "mutation_attempted": run.mutation_attempted,
@@ -264,6 +288,9 @@ class LabRunModel(Base):
             baseline_timeout_seconds=self.baseline_timeout_seconds,
             alert_timeout_seconds=self.alert_timeout_seconds,
             recovery_timeout_seconds=self.recovery_timeout_seconds,
+            manual_investigation=self.manual_investigation,
+            manual_hold_seconds=self.manual_hold_seconds,
+            recovery_requested=self.recovery_requested,
             state=LabRunState(self.state), recovery_status=RecoveryStatus(self.recovery_status),
             fault_injected=self.fault_injected,
             mutation_attempted=self.mutation_attempted,

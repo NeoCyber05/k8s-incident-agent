@@ -162,6 +162,42 @@ async def test_final_answer_context_keeps_internal_observations_out_of_assistant
     )
 
 
+class EnvelopeLeakingProvider(FakeChatModelProvider):
+    async def stream_answer(self, messages):
+        for chunk in ("kind: resp", "ond\nmessage: Chưa có ", "hành động nào được thực hiện.", "\ntool_", "calls: []"):
+            yield chunk
+
+
+@pytest.mark.asyncio
+async def test_final_answer_strips_leaked_decision_envelope():
+    sink = RecordingSink()
+    provider = EnvelopeLeakingProvider([ChatDecision(kind="respond", message="")])
+
+    await run_chat_graph(
+        "Xin chào", [], provider, RecordingRegistry(), sink,
+        run_id="00000000-0000-0000-0000-000000000006",
+    )
+
+    streamed = "".join(event.payload["content"] for event in sink.events if event.type == "answer_delta")
+    assert streamed == "Chưa có hành động nào được thực hiện."
+
+
+@pytest.mark.parametrize(
+    "chunks",
+    [
+        ("Dòng một\nDòng ", "hai\n- kiểm tra ", "kind: không phải envelope"),
+        ("kin", "dly note: ok"),
+        ("",),
+    ],
+)
+def test_answer_sanitizer_preserves_ordinary_answers(chunks):
+    sanitizer = chat_graph._AnswerSanitizer()
+
+    streamed = "".join(sanitizer.feed(chunk) for chunk in chunks) + sanitizer.finish()
+
+    assert streamed == "".join(chunks)
+
+
 def test_sequenced_event_sink_redacts_sensitive_values():
     import asyncio
 
@@ -239,6 +275,8 @@ def test_litellm_fallback_narration_does_not_expose_internal_lab_tool_name():
         ("Hệ thống đang như thế nào?", True),
         ("Kiểm tra CPU của checkout", True),
         ("Có log lỗi mới nào không?", True),
+        ("xử lý hộ tôi", True),
+        ("Khắc phục giúp mình với", True),
         ("Xin chào", False),
         ("Bạn có thể hỗ trợ gì?", False),
     ],
@@ -254,6 +292,7 @@ def test_operational_requests_require_live_evidence(message, expected):
         ("Kiểm tra log lỗi mới nhất", "query_loki_logs"),
         ("Tìm runbook xử lý timeout", "search_runbooks"),
         ("Có sự cố nào trong mô phỏng đang chạy?", "inspect_lab_runs"),
+        ("xử lý hộ tôi", "inspect_active_alerts"),
     ],
 )
 def test_grounding_policy_limits_first_check_to_the_relevant_source(message, expected_name):
@@ -262,6 +301,7 @@ def test_grounding_policy_limits_first_check_to_the_relevant_source(message, exp
         {"type": "function", "function": {"name": "query_loki_logs"}},
         {"type": "function", "function": {"name": "search_runbooks"}},
         {"type": "function", "function": {"name": "inspect_lab_runs"}},
+        {"type": "function", "function": {"name": "inspect_active_alerts"}},
     ]
 
     selected = chat_graph.select_evidence_tools(message, tools)

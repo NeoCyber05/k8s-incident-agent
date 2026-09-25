@@ -426,15 +426,24 @@ export interface LabRun {
   failure_code?: string | null;
   alert_id?: string | null;
   rca_run_id?: string | null;
+  manual_investigation?: boolean;
+  manual_hold_seconds?: number;
+  recovery_requested?: boolean;
   created_at: string;
   updated_at: string;
   transitions: { state: string; at: string }[];
+}
+
+export interface LabRunsResponse {
+  items: LabRun[];
+  total: number;
 }
 
 export interface StartLabRunRequest {
   suite_id: string;
   scenario_id: string;
   environment?: string;
+  manual_investigation?: boolean;
 }
 
 export interface TargetEndpoint {

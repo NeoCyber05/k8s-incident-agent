@@ -1,20 +1,29 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Play, RotateCw } from 'lucide-react';
+import { ArrowRight, MessageSquareText, Play, RotateCw, ShieldCheck } from 'lucide-react';
 import { PageHeader } from '../../components/PageHeader';
 import { StatePanel } from '../../components/StatePanel';
 import { StatusBadge, type StatusBadgeTone } from '../../components/StatusBadge';
 import { StatusSummary } from '../../components/StatusSummary';
 import { Toolbar } from '../../components/Toolbar';
-import { fetchLabReadiness, fetchLabRun, fetchLabScenarios, fetchLabSuites, startLabRun } from './api';
-import { LabReadiness, LabRunReceipt, LabScenario } from '../../api/types';
+import {
+  fetchActiveLabRuns,
+  fetchLabReadiness,
+  fetchLabRun,
+  fetchLabScenarios,
+  fetchLabSuites,
+  recoverLabRun,
+  startLabRun,
+} from './api';
+import { LabReadiness, LabRun, LabRunReceipt, LabScenario } from '../../api/types';
 import './lab.css';
 
 const TERMINAL_RUN_STATES = ['COMPLETED', 'FAILED', 'TIMED_OUT', 'CANCELLED'];
+const HELD_RUN_STATE = 'AWAITING_MANUAL_RECOVERY';
 
 type ProvenanceLabel = 'Fixture benchmark' | 'Telemetry-backed run';
-type RunBadgeLabel = 'queued' | 'running' | 'completed' | 'failed';
+type RunBadgeLabel = 'queued' | 'running' | 'held' | 'completed' | 'failed';
 
 function provenanceLabel(mode: string | undefined): ProvenanceLabel {
   return mode === 'telemetry' ? 'Telemetry-backed run' : 'Fixture benchmark';
@@ -27,6 +36,7 @@ function provenanceTone(mode: string | undefined): StatusBadgeTone {
 function runBadge(state: string): { label: RunBadgeLabel; tone: StatusBadgeTone } {
   const normalized = state.toUpperCase();
   if (normalized === 'QUEUED') return { label: 'queued', tone: 'info' };
+  if (normalized === HELD_RUN_STATE) return { label: 'held', tone: 'warning' };
   if (normalized === 'COMPLETED') return { label: 'completed', tone: 'success' };
   if (['FAILED', 'TIMED_OUT', 'CANCELLED'].includes(normalized)) return { label: 'failed', tone: 'danger' };
   return { label: 'running', tone: 'warning' };
@@ -39,7 +49,14 @@ function runPanelTitle(state: string | null, pollFailed: boolean): string {
   if (label === 'failed') return 'Mô phỏng thất bại';
   if (label === 'completed') return 'Kích hoạt thành công';
   if (label === 'queued') return 'Mô phỏng đang chờ';
+  if (label === 'held') return 'Lỗi đang được giữ để điều tra';
   return 'Đang chạy mô phỏng';
+}
+
+function holdDeadline(run: LabRun): Date | null {
+  const heldAt = run.transitions[run.transitions.length - 1]?.at;
+  if (!heldAt || run.manual_hold_seconds == null) return null;
+  return new Date(new Date(heldAt).getTime() + run.manual_hold_seconds * 1000);
 }
 
 function severityTone(severity: string): StatusBadgeTone {
@@ -92,6 +109,9 @@ export const LabPage: React.FC = () => {
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [runReceipt, setRunReceipt] = useState<LabRunReceipt | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
+  const [manualInvestigation, setManualInvestigation] = useState<boolean>(false);
+  const [isRecovering, setIsRecovering] = useState<boolean>(false);
+  const [recoverError, setRecoverError] = useState<string | null>(null);
 
   const { data: readiness } = useQuery({
     queryKey: ['lab-readiness'],
@@ -99,15 +119,25 @@ export const LabPage: React.FC = () => {
     refetchInterval: 10_000,
   });
 
+  // Resume an in-flight run (e.g. a held manual investigation) after navigating away.
+  const { data: activeRunsData } = useQuery({
+    queryKey: ['lab-runs-active'],
+    queryFn: fetchActiveLabRuns,
+    enabled: !runReceipt,
+  });
+  const trackedRunId = runReceipt
+    ? (runReceipt.execution_mode === 'telemetry' ? runReceipt.run_id : undefined)
+    : activeRunsData?.items[0]?.run_id;
+
   const {
     data: activeRun,
     error: activeRunError,
     isError: isActiveRunError,
     refetch: refetchActiveRun,
   } = useQuery({
-    queryKey: ['lab-run', runReceipt?.run_id],
-    queryFn: () => fetchLabRun(runReceipt!.run_id),
-    enabled: Boolean(runReceipt?.run_id && runReceipt.execution_mode === 'telemetry'),
+    queryKey: ['lab-run', trackedRunId],
+    queryFn: () => fetchLabRun(trackedRunId!),
+    enabled: Boolean(trackedRunId),
     refetchInterval: (query) => {
       const state = query.state.data?.state;
       return state && TERMINAL_RUN_STATES.includes(state) ? false : 1500;
@@ -141,6 +171,7 @@ export const LabPage: React.FC = () => {
   });
 
   const scenarios = scenariosData?.items ?? [];
+  const telemetryScenarios = scenarios.filter((scenario) => scenario.execution_mode === 'telemetry');
 
   const appCategories = useMemo(
     () => ['all', ...Array.from(new Set(scenarios.map((scenario) => scenario.public_metadata.application)))],
@@ -156,6 +187,11 @@ export const LabPage: React.FC = () => {
   const currentScenario: LabScenario | undefined =
     filteredScenarios.find((scenario) => scenario.scenario_id === selectedScenarioId) ?? filteredScenarios[0];
   const environmentInput = environmentOverride ?? currentScenario?.public_metadata.environment ?? '';
+  const quickScenario = telemetryScenarios.find((scenario) => scenario.scenario_id === selectedScenarioId) ?? telemetryScenarios[0];
+  const quickEnvironment = quickScenario?.public_metadata.environment ?? '';
+  const quickPrerequisites = quickScenario
+    ? telemetryPrerequisites(quickScenario, quickEnvironment, readiness) : [];
+  const canQuickStart = Boolean(quickScenario) && !isSubmitting && quickPrerequisites.every((item) => item.met);
 
   useEffect(() => {
     const visibleId = currentScenario?.scenario_id ?? '';
@@ -179,22 +215,36 @@ export const LabPage: React.FC = () => {
     void refetchScenarios();
   };
 
-  const handleStartRun = async () => {
-    if (!currentScenario || !canStart) return;
+  const handleStartRun = async (scenario: LabScenario | undefined = currentScenario, selectedEnvironment = environmentInput) => {
+    if (!scenario || isSubmitting) return;
     setIsSubmitting(true);
     setRunReceipt(null);
     setRunError(null);
     try {
       const receipt = await startLabRun({
-        suite_id: currentScenario.suite_id,
-        scenario_id: currentScenario.scenario_id,
-        environment: environmentInput.trim() || undefined,
+        suite_id: scenario.suite_id,
+        scenario_id: scenario.scenario_id,
+        environment: selectedEnvironment.trim() || undefined,
+        ...(manualInvestigation && scenario.execution_mode === 'telemetry' ? { manual_investigation: true } : {}),
       });
       setRunReceipt(receipt);
     } catch (err) {
       setRunError((err as Error).message || 'Kích hoạt benchmark thất bại.');
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleRecover = async (runId: string) => {
+    setIsRecovering(true);
+    setRecoverError(null);
+    try {
+      await recoverLabRun(runId);
+      await refetchActiveRun();
+    } catch (err) {
+      setRecoverError((err as Error).message || 'Không gửi được yêu cầu khôi phục.');
+    } finally {
+      setIsRecovering(false);
     }
   };
 
@@ -212,7 +262,7 @@ export const LabPage: React.FC = () => {
       <PageHeader
         eyebrow="Vận hành"
         title="Mô phỏng"
-        description="Catalogue kịch bản kiểm thử có kiểm soát. Tách biệt fixture khỏi telemetry; kết quả fixture không phải bằng chứng production."
+        description="Chọn một kịch bản lỗi rồi inject một lần. Các dịch vụ tiếp tục chạy; hệ thống theo dõi tín hiệu, phát hiện, RCA và khôi phục theo luồng thực tế."
         actions={
           <button
             type="button"
@@ -225,6 +275,50 @@ export const LabPage: React.FC = () => {
           </button>
         }
       />
+
+      {selectedMode !== 'fixture' && telemetryScenarios.length > 0 ? (
+        <section className="lab-inject-bar" aria-label="Chọn lỗi inject">
+          <div className="lab-field">
+            <label htmlFor="lab-fault-select">Chọn lỗi để inject</label>
+            <select
+              id="lab-fault-select"
+              className="select"
+              aria-label="Chọn lỗi để inject"
+              value={quickScenario.scenario_id}
+              onChange={(event) => {
+                setSelectedApp('all');
+                setSelectedMode('telemetry');
+                setSelectedScenarioId(event.target.value);
+                setEnvironmentOverride(null);
+              }}
+            >
+              {telemetryScenarios.map((scenario) => (
+                <option key={scenario.scenario_id} value={scenario.scenario_id}>
+                  {scenario.public_metadata.application}: {scenario.public_metadata.fault_type} ({scenario.public_metadata.service})
+                </option>
+              ))}
+            </select>
+          </div>
+          <button
+            type="button"
+            className="button button-primary"
+            onClick={() => void handleStartRun(quickScenario, quickEnvironment)}
+            disabled={!canQuickStart}
+          >
+            {isSubmitting ? <RotateCw size={15} className="is-spinning" /> : <Play size={15} />}
+            <span>{isSubmitting ? 'Đang inject…' : 'Inject lỗi đã chọn'}</span>
+          </button>
+          <label className="lab-manual-toggle">
+            <input
+              type="checkbox"
+              checked={manualInvestigation}
+              onChange={(event) => setManualInvestigation(event.target.checked)}
+            />
+            <span>Điều tra thủ công: giữ lỗi, không chạy RCA tự động</span>
+          </label>
+          <p>Ứng dụng tiếp tục chạy. Mỗi lần chỉ inject lỗi đang chọn.</p>
+        </section>
+      ) : null}
 
       <section aria-label="Tóm tắt mô phỏng">
         <StatusSummary
@@ -272,13 +366,49 @@ export const LabPage: React.FC = () => {
             <>
               <p className="lab-run-copy">Khôi phục: {activeRun.recovery_status}</p>
               <dl className="lab-run-transitions">
-                {activeRun.transitions.map((transition) => (
+                {activeRun.transitions.slice(-12).map((transition) => (
                   <div className="lab-fact" key={`${transition.state}-${transition.at}`}>
                     <dt>{transition.state}</dt>
                     <dd className="mono">{new Date(transition.at).toLocaleTimeString()}</dd>
                   </div>
                 ))}
               </dl>
+              {activeRun.state === HELD_RUN_STATE ? (
+                <div className="lab-held-run">
+                  <p className="lab-run-copy">
+                    Lỗi vẫn đang hoạt động trên <code className="mono">{activeRun.namespace}</code>. RCA tự động đã
+                    tắt. Hãy tự điều tra với Trợ lý AI, rồi khôi phục khi xong.
+                    {holdDeadline(activeRun)
+                      ? ` Nếu chưa khôi phục, hệ thống sẽ tự khôi phục lúc ${holdDeadline(activeRun)!.toLocaleTimeString()}.`
+                      : null}
+                  </p>
+                  <div className="lab-run-actions">
+                    <Link
+                      className="button button-sm"
+                      to={`/assistant?target=${encodeURIComponent(activeRun.application_id)}`}
+                    >
+                      <MessageSquareText size={13} /> Điều tra với Trợ lý AI
+                    </Link>
+                    {activeRun.alert_id ? (
+                      <Link className="button button-ghost button-sm" to={`/alerts/${encodeURIComponent(activeRun.alert_id)}`}>
+                        Xem cảnh báo <ArrowRight size={13} />
+                      </Link>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="button button-primary button-sm"
+                      onClick={() => void handleRecover(activeRun.run_id)}
+                      disabled={isRecovering || Boolean(activeRun.recovery_requested)}
+                    >
+                      {isRecovering ? <RotateCw size={13} className="is-spinning" /> : <ShieldCheck size={13} />}
+                      <span>{activeRun.recovery_requested ? 'Đang khôi phục…' : 'Khôi phục ngay'}</span>
+                    </button>
+                  </div>
+                  {recoverError ? (
+                    <StatePanel state="error" title="Không khôi phục được" description={recoverError} />
+                  ) : null}
+                </div>
+              ) : null}
               {activeRun.failure_code ? (
                 <StatePanel state="error" title="Chạy mô phỏng thất bại" description={activeRun.failure_code} />
               ) : null}
@@ -302,6 +432,7 @@ export const LabPage: React.FC = () => {
       ) : null}
 
       <section className="lab-catalogue" aria-label="Danh mục kịch bản mô phỏng">
+        <p className="lab-selection-help">Mỗi lần chạy chỉ inject lỗi đang chọn. Chọn chế độ Telemetry để tác động lên ứng dụng đang chạy.</p>
         <Toolbar>
           <div className="lab-filters">
             {suites.length > 0 ? (
@@ -492,26 +623,40 @@ export const LabPage: React.FC = () => {
 
                   <div className="lab-run-control">
                     <div className="lab-run-row">
-                      <div className="lab-field">
-                        <label htmlFor="lab-env-input">Môi trường thực thi</label>
-                        <input
-                          id="lab-env-input"
-                          aria-label="Môi trường thực thi"
-                          className="select"
-                          value={environmentInput}
-                          onChange={(event) => setEnvironmentOverride(event.target.value)}
-                          placeholder="ví dụ staging"
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        className="button button-primary"
-                        onClick={handleStartRun}
-                        disabled={!canStart}
-                      >
-                        {isSubmitting ? <RotateCw size={15} className="is-spinning" /> : <Play size={15} />}
-                        <span>{isSubmitting ? 'Đang kích hoạt…' : 'Kích hoạt benchmark'}</span>
-                      </button>
+                      {currentScenario.execution_mode === 'fixture' ? (
+                        <div className="lab-field">
+                          <label htmlFor="lab-env-input">Môi trường thực thi (tùy chọn)</label>
+                          <input
+                            id="lab-env-input"
+                            aria-label="Môi trường thực thi"
+                            className="select"
+                            value={environmentInput}
+                            onChange={(event) => setEnvironmentOverride(event.target.value)}
+                            placeholder="ví dụ staging"
+                          />
+                        </div>
+                      ) : null}
+                      {currentScenario.execution_mode === 'fixture' ? (
+                        <button
+                          type="button"
+                          className="button button-primary"
+                          onClick={() => void handleStartRun()}
+                          disabled={!canStart}
+                        >
+                          {isSubmitting ? <RotateCw size={15} className="is-spinning" /> : <Play size={15} />}
+                          <span>{isSubmitting ? 'Đang chạy…' : 'Chạy fixture'}</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="button button-primary"
+                          onClick={() => void handleStartRun()}
+                          disabled={!canStart}
+                        >
+                          {isSubmitting ? <RotateCw size={15} className="is-spinning" /> : <Play size={15} />}
+                          <span>{isSubmitting ? 'Đang inject…' : 'Inject kịch bản này'}</span>
+                        </button>
+                      )}
                     </div>
                     <p className="lab-run-note">
                       {currentScenario.execution_mode === 'telemetry'

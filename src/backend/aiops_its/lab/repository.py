@@ -38,6 +38,16 @@ class LabRunRepository:
         self.session.add(LabRunModel.from_domain(run))
         await self.session.commit()
 
+    async def list_active(self) -> list[LabRun]:
+        models = (
+            await self.session.execute(
+                select(LabRunModel)
+                .where(LabRunModel.state.in_(ACTIVE_STATES))
+                .order_by(LabRunModel.created_at.desc())
+            )
+        ).scalars()
+        return [model.to_domain() for model in models]
+
     async def get(self, run_id: str, *, for_update: bool = False) -> LabRun | None:
         statement = select(LabRunModel).where(LabRunModel.id == run_id)
         if for_update:

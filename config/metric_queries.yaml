@@ -9,3 +9,7 @@ metric_queries:
     query: 'histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{service="{service}"}[1m])))'
   generic_request_rate:
     query: 'sum(rate(http_requests_total{service="{service}"}[1m]))'
+  aiopslab_error_ratio:
+    query: 'app:http_errors:ratio1m{service="{service}",environment="{environment}"}'
+  aiopslab_request_rate:
+    query: 'app:http_requests:rate1m{service="{service}",environment="{environment}"}'

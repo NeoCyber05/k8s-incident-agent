@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 from typing import Any, Dict, List, Optional, Set
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sqlalchemy.exc import IntegrityError, OperationalError
@@ -184,6 +185,28 @@ class AlertService:
             )
             await self.notification_repo.save(oncall_attempt)
 
+    async def _held_by_manual_lab_run(self, labels: Dict[str, Any]) -> bool:
+        """An active manual-investigation lab run owns its alerts: the operator drives the agent."""
+        # Local import: aiops_its.lab imports this module through its runner.
+        from aiops_its.lab.models import LabRunModel
+        from aiops_its.lab.repository import ACTIVE_STATES as ACTIVE_LAB_RUN_STATES
+
+        application = labels.get("application")
+        namespace = labels.get("namespace")
+        if not application or not namespace:
+            return False
+        run_id = await self.session.scalar(
+            select(LabRunModel.id)
+            .where(
+                LabRunModel.manual_investigation.is_(True),
+                LabRunModel.application_id == application,
+                LabRunModel.namespace == namespace,
+                LabRunModel.state.in_(ACTIVE_LAB_RUN_STATES),
+            )
+            .limit(1)
+        )
+        return run_id is not None
+
     async def _ingest_alertmanager_payload(self, payload: Dict[str, Any]) -> WebhookIngestionResponse:
         alerts_list = payload.get("alerts", [])
         if not alerts_list and "labels" in payload:
@@ -278,7 +301,11 @@ class AlertService:
                     if attachment.created:
                         wake_kinds.add(WorkKind.CHAT_SESSION)
 
-                    if transition.should_start_rca:
+                    if transition.should_start_rca and await self._held_by_manual_lab_run(
+                        existing_alert.labels
+                    ):
+                        accepted += 1
+                    elif transition.should_start_rca:
                         next_version = await self.rca_repo.get_next_analysis_version(
                             existing_alert.id
                         )
@@ -330,15 +357,16 @@ class AlertService:
                     if attachment.created:
                         wake_kinds.add(WorkKind.CHAT_SESSION)
 
-                    new_run = RcaRun.create(alert_id=new_alert.id, analysis_version=1)
-                    await self.rca_repo.save_run(new_run)
-                    await self._enqueue_notification(
-                        alert=new_alert,
-                        run_id=new_run.id,
-                        phase=NotificationPhase.INITIAL,
-                        wake_kinds=wake_kinds,
-                    )
-                    wake_kinds.add(WorkKind.RCA)
+                    if not await self._held_by_manual_lab_run(new_alert.labels):
+                        new_run = RcaRun.create(alert_id=new_alert.id, analysis_version=1)
+                        await self.rca_repo.save_run(new_run)
+                        await self._enqueue_notification(
+                            alert=new_alert,
+                            run_id=new_run.id,
+                            phase=NotificationPhase.INITIAL,
+                            wake_kinds=wake_kinds,
+                        )
+                        wake_kinds.add(WorkKind.RCA)
                     accepted += 1
 
         if wake_kinds:
