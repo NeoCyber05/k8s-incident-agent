@@ -82,6 +82,7 @@ class IncidentCaseModel(Base):
             "close_after",
         ),
         Index("ix_incident_case_lease", "lease_expires_at"),
+        Index("ix_incident_case_activity", "last_operational_activity_at"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
@@ -102,6 +103,12 @@ class IncidentCaseModel(Base):
     claim_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
     claimed_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_operational_activity_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+    activity_time_estimated: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
 
     def to_domain(self) -> IncidentCase:
         return IncidentCase(
@@ -121,6 +128,8 @@ class IncidentCaseModel(Base):
             claim_token=self.claim_token,
             claimed_by=self.claimed_by,
             lease_expires_at=_ensure_utc(self.lease_expires_at),
+            last_operational_activity_at=_ensure_utc(self.last_operational_activity_at) or _ensure_utc(self.opened_at),
+            activity_time_estimated=bool(self.activity_time_estimated),
         )
 
     @classmethod
@@ -142,6 +151,8 @@ class IncidentCaseModel(Base):
             claim_token=entity.claim_token,
             claimed_by=entity.claimed_by,
             lease_expires_at=entity.lease_expires_at,
+            last_operational_activity_at=entity.last_operational_activity_at or entity.opened_at,
+            activity_time_estimated=entity.activity_time_estimated,
         )
 
 

@@ -146,13 +146,12 @@ async def get_alert_detail(
     incident_data = None
     if incident is not None:
         incident_session = await session_repo.get_by_incident(incident.id)
-        if incident_session is not None:
-            incident_data = {
-                "id": incident.id,
-                "status": incident.status.value,
-                "session_id": incident_session.id,
-                "recovery_close_after": incident.close_after.isoformat() if incident.close_after else None,
-            }
+        incident_data = {
+            "id": incident.id,
+            "status": incident.status.value,
+            "session_id": incident_session.id if incident_session is not None else None,
+            "recovery_close_after": incident.close_after.isoformat() if incident.close_after else None,
+        }
 
     return {
         "id": alert.id,

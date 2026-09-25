@@ -9,9 +9,9 @@ export const navigationGroups: NavigationGroup[] = [
     key: 'operations',
     label: 'Vận hành',
     items: [
-      { label: 'Dashboard', to: '/dashboard', icon: Activity },
-      { label: 'Mục tiêu vận hành', to: '/targets', icon: Server },
       { label: 'Sự cố', to: '/', end: true, icon: BellRing },
+      { label: 'Tổng quan', to: '/dashboard', icon: Activity },
+      { label: 'Mục tiêu vận hành', to: '/targets', icon: Server },
       { label: 'Trợ lý AI', to: '/assistant', icon: MessageSquareText },
     ],
   },

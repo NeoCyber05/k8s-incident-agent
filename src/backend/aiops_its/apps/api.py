@@ -27,6 +27,7 @@ from aiops_its.telegram_chat.api import telegram_chat_router
 from aiops_its.actions.api import actions_router
 from aiops_its.targets.api import targets_router
 from aiops_its.chat_sessions.api import chat_sessions_router
+from aiops_its.chat_sessions.incident_api import incidents_router
 from aiops_its.chat_sessions.context import SessionContextBuilder
 from aiops_its.chat_sessions.service import SessionChatService
 
@@ -172,6 +173,7 @@ def create_app(session_factory: async_sessionmaker[AsyncSession] | None = None) 
     app.include_router(actions_router)
     app.include_router(targets_router)
     app.include_router(chat_sessions_router)
+    app.include_router(incidents_router)
 
     setup_metrics(app, service_name="aiops-its-api")
 

@@ -142,6 +142,12 @@ class IncidentCase:
     claim_token: str | None = None
     claimed_by: str | None = None
     lease_expires_at: datetime | None = None
+    last_operational_activity_at: datetime | None = None
+    activity_time_estimated: bool = False
+
+    def __post_init__(self) -> None:
+        if self.last_operational_activity_at is None:
+            self.last_operational_activity_at = self.opened_at
 
     @classmethod
     def open(
@@ -167,6 +173,8 @@ class IncidentCase:
             created_at=now,
             updated_at=now,
             version=1,
+            last_operational_activity_at=now,
+            activity_time_estimated=False,
         )
 
     def begin_recovery(self, now: datetime, grace_seconds: int = 600) -> None:
@@ -176,6 +184,9 @@ class IncidentCase:
         self.recovery_started_at = now
         self.close_after = now + timedelta(seconds=grace_seconds)
         self.updated_at = now
+        if self.last_operational_activity_at is None or now > self.last_operational_activity_at:
+            self.last_operational_activity_at = now
+        self.activity_time_estimated = False
 
     def reopen(self, now: datetime) -> None:
         if self.status is IncidentStatus.CLOSED:
@@ -184,12 +195,18 @@ class IncidentCase:
         self.recovery_started_at = None
         self.close_after = None
         self.updated_at = now
+        if self.last_operational_activity_at is None or now > self.last_operational_activity_at:
+            self.last_operational_activity_at = now
+        self.activity_time_estimated = False
 
     def close(self, now: datetime) -> None:
         self.status = IncidentStatus.CLOSED
         self.closed_at = now
         self.close_after = None
         self.updated_at = now
+        if self.last_operational_activity_at is None or now > self.last_operational_activity_at:
+            self.last_operational_activity_at = now
+        self.activity_time_estimated = False
 
 
 @dataclass

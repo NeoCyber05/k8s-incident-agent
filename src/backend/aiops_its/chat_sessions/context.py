@@ -113,7 +113,12 @@ class SessionContextBuilder:
                 if latest_report_summary:
                     lines.append(f"- Investigation: {latest_report_summary}")
                 if incident.recovery_started_at:
-                    lines.append(f"- Recovery started: {incident.recovery_started_at.isoformat()}")
+                    # This is the moment every linked alert resolved, not a remediation action.
+                    lines.append(
+                        f"- All linked alerts resolved at {incident.recovery_started_at.isoformat()}; "
+                        "the incident closes automatically after a grace period. "
+                        "No remediation was performed by this assistant."
+                    )
                 return "\n".join(lines)
 
         if session.scope.type is ScopeType.TARGET:
