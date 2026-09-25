@@ -1,7 +1,20 @@
+import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
 import { RcaRun, TraceEvent } from '../../api/types';
 import { RcaResult } from './RcaResult';
+import * as alertsApi from './rcaTraceApi';
+
+vi.mock('./rcaTraceApi', () => ({ fetchRcaTrace: vi.fn().mockResolvedValue([]) }));
+
+// `wrapper` (not inline JSX) so the existing `rerender` calls keep the provider.
+function renderWithClient(ui: React.ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(ui, {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+}
 
 const buildRcaRun = (): RcaRun => ({
   id: 'run-1',
@@ -72,7 +85,7 @@ const buildRcaRun = (): RcaRun => ({
 
 describe('RcaResult incident logs', () => {
   it('renders parsed LOG evidence as an incident-scoped log snapshot', () => {
-    render(<RcaResult rcaRun={buildRcaRun()} />);
+    renderWithClient(<RcaResult rcaRun={buildRcaRun()} />);
 
     expect(screen.getByRole('heading', { name: 'Incident logs' })).toBeInTheDocument();
     expect(screen.getByText('Snapshot used by this RCA run')).toBeInTheDocument();
@@ -84,7 +97,7 @@ describe('RcaResult incident logs', () => {
   });
 
   it('filters incident logs by message text and severity', () => {
-    render(<RcaResult rcaRun={buildRcaRun()} />);
+    renderWithClient(<RcaResult rcaRun={buildRcaRun()} />);
 
     const search = screen.getByRole('searchbox', { name: 'Search incident logs' });
     fireEvent.change(search, { target: { value: 'database' } });
@@ -100,7 +113,7 @@ describe('RcaResult incident logs', () => {
   });
 
   it('opens structured attributes for an individual log entry', () => {
-    render(<RcaResult rcaRun={buildRcaRun()} />);
+    renderWithClient(<RcaResult rcaRun={buildRcaRun()} />);
 
     fireEvent.click(screen.getByRole('button', {
       name: 'View log details: Database connection timeout',
@@ -124,7 +137,7 @@ describe('RcaResult incident logs', () => {
       },
     ];
 
-    render(<RcaResult rcaRun={run} />);
+    renderWithClient(<RcaResult rcaRun={run} />);
 
     expect(screen.getByText('Raw redacted snapshot')).toBeInTheDocument();
     expect(screen.getByText('ERROR legacy raw timeout log')).toBeInTheDocument();
@@ -159,7 +172,7 @@ describe('RcaResult agent trace', () => {
       { tool: 'legacy_tool', status: 'success', summary: 'legacy summary' },
     ];
 
-    render(<RcaResult rcaRun={run} />);
+    renderWithClient(<RcaResult rcaRun={run} />);
 
     expect(screen.getAllByTestId('trace-event').map((node) => node.dataset.sequence)).toEqual([
       '1',
@@ -182,7 +195,7 @@ describe('RcaResult agent trace', () => {
       { tool: 'query_prometheus_metric', status: 'success', summary: 'metrics collected' },
     ];
 
-    render(<RcaResult rcaRun={run} />);
+    renderWithClient(<RcaResult rcaRun={run} />);
 
     expect(screen.getByText('Không có thứ tự chính xác cho bản phân tích này')).toBeInTheDocument();
     expect(screen.queryByTestId('trace-event')).not.toBeInTheDocument();
@@ -197,7 +210,7 @@ describe('RcaResult agent trace', () => {
 
 describe('RcaResult operational states', () => {
   it('shows an empty state when no RCA run exists', () => {
-    render(<RcaResult />);
+    renderWithClient(<RcaResult />);
 
     const panel = screen.getByRole('status');
     expect(panel).toHaveAttribute('data-state', 'empty');
@@ -208,7 +221,7 @@ describe('RcaResult operational states', () => {
     const queued = buildRcaRun();
     queued.state = 'QUEUED';
     queued.report = undefined;
-    const { rerender } = render(<RcaResult rcaRun={queued} />);
+    const { rerender } = renderWithClient(<RcaResult rcaRun={queued} />);
     expect(screen.getByRole('status')).toHaveAttribute('data-state', 'loading');
     expect(screen.getByText(/chờ worker/i)).toBeInTheDocument();
 
@@ -230,7 +243,7 @@ describe('RcaResult operational states', () => {
     run.report = undefined;
     const onReanalyze = vi.fn();
 
-    render(<RcaResult rcaRun={run} onReanalyze={onReanalyze} />);
+    renderWithClient(<RcaResult rcaRun={run} onReanalyze={onReanalyze} />);
 
     const panel = screen.getByRole('alert');
     expect(panel).toHaveAttribute('data-state', 'error');
@@ -246,7 +259,7 @@ describe('RcaResult operational states', () => {
     run.report!.suggested_actions = [];
     run.report!.missing_data = ['prometheus', 'loki'];
 
-    render(<RcaResult rcaRun={run} />);
+    renderWithClient(<RcaResult rcaRun={run} />);
 
     const panel = screen.getByRole('status');
     expect(panel).toHaveAttribute('data-state', 'insufficient');
@@ -285,7 +298,7 @@ describe('RcaResult operational states', () => {
       },
     ];
 
-    render(<RcaResult rcaRun={run} />);
+    renderWithClient(<RcaResult rcaRun={run} />);
 
     expect(screen.getByText('Database connectivity failed.')).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Hoạt động Agent' })).toBeInTheDocument();
@@ -295,5 +308,24 @@ describe('RcaResult operational states', () => {
     expect(screen.getByText('Restart the connection pool')).toBeInTheDocument();
     expect(screen.getByText('Rủi ro thấp')).toBeInTheDocument();
     expect(screen.queryByText(/LOW risk/i)).not.toBeInTheDocument();
+  });
+
+  it('shows agent steps live while the analysis is still running', async () => {
+    vi.mocked(alertsApi.fetchRcaTrace).mockResolvedValue([
+      { id: 't1', sequence: 1, phase: 'collect_context', kind: 'phase', status: 'completed', evidence_ids: [] },
+      { id: 't2', sequence: 2, phase: 'query_metrics', kind: 'tool_action', status: 'running', tool: 'prometheus', evidence_ids: [] },
+    ]);
+
+    renderWithClient(
+      <RcaResult
+        rcaRun={{ id: 'run-1', analysis_version: 1, state: 'ANALYZING', started_at: '2026-09-28T04:00:00Z' }}
+        onReanalyze={vi.fn()}
+        isReanalyzing={false}
+      />,
+    );
+
+    expect(await screen.findByText('collect_context')).toBeInTheDocument();
+    expect(screen.getByText('query_metrics')).toBeInTheDocument();
+    expect(alertsApi.fetchRcaTrace).toHaveBeenCalledWith('run-1');
   });
 });

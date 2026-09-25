@@ -116,3 +116,44 @@ describe('RealtimeQueryInvalidation', () => {
     });
   });
 });
+
+describe('live incident and RCA events', () => {
+  beforeEach(() => {
+    ControllableEventSource.instances = [];
+    vi.stubGlobal('EventSource', ControllableEventSource);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it('maps incident.updated to incident queries', () => {
+    expect(queryKeysForSseEvent('incident.updated', { incident_id: 'i-1' })).toEqual([
+      { queryKey: ['incidents'] },
+    ]);
+  });
+
+  it('appends rca.trace steps into the run trace cache in sequence order', async () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(['rca-trace', 'run-1'], [{ sequence: 1, phase: 'a' }]);
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RealtimeQueryInvalidation />
+      </QueryClientProvider>,
+    );
+    const source = ControllableEventSource.instances[ControllableEventSource.instances.length - 1]!;
+
+    source.emit('rca.trace', { run_id: 'run-1', sequence: 3, event: { sequence: 3, phase: 'c' } });
+    source.emit('rca.trace', { run_id: 'run-1', sequence: 2, event: { sequence: 2, phase: 'b' } });
+    source.emit('rca.trace', { run_id: 'run-1', sequence: 2, event: { sequence: 2, phase: 'b' } });
+
+    await waitFor(() =>
+      expect(queryClient.getQueryData(['rca-trace', 'run-1'])).toEqual([
+        { sequence: 1, phase: 'a' },
+        { sequence: 2, phase: 'b' },
+        { sequence: 3, phase: 'c' },
+      ]),
+    );
+  });
+});

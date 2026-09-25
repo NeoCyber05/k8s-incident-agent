@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timedelta, timezone
 import inspect
 from typing import Any, Awaitable, Callable, Optional
@@ -20,6 +21,7 @@ from aiops_its.platform_kernel.observability import get_logger
 from aiops_its.platform_kernel.work_wake import WorkKind, publish_work_wakeup
 from aiops_its.rca.domain import EvidenceReference, RcaReport, RcaRun, RcaState
 from aiops_its.rca.evidence import EvidenceCollector, sanitize_evidence_item
+from aiops_its.rca.live_trace import LiveTraceWriter
 from aiops_its.rca.providers import LiteLlmProvider, LlmProvider
 from aiops_its.rca.repository import DEFAULT_CLAIM_LEASE_SECONDS, RcaRepository
 from aiops_its.rca.schemas import RcaAnalysisResult
@@ -200,6 +202,8 @@ class RcaService:
         claim_token: Optional[str] = None,
     ) -> Optional[RcaRun]:
         """Collect and analyze one run without holding a DB transaction open."""
+        # Steps are persisted and pushed to the UI as they happen, not only in the final report.
+        live_writer: Optional[LiveTraceWriter] = None
         trace_recorder = TraceRecorder()
         async with self.session_factory() as session:
             rca_repo = RcaRepository(session)
@@ -234,6 +238,40 @@ class RcaService:
                 await rca_repo.save_run(run)
                 await session.commit()
 
+        # A lock scoped to this single run: some session_factory backends used in
+        # tests (e.g. a single shared SQLite connection) cannot tolerate the
+        # live-trace writer committing while this method's own session is
+        # mid-transaction. Sharing this lock keeps that intra-run interleaving
+        # safe without serializing unrelated concurrent runs.
+        db_lock = asyncio.Lock()
+        live_writer = LiveTraceWriter(
+            self.session_factory,
+            run_id=run_id,
+            alert_id=run.alert_id,
+            db_lock=db_lock,
+        )
+        await live_writer.reset()
+        trace_recorder = TraceRecorder(on_record=live_writer.enqueue)
+        try:
+            return await self._analyze_run_body(
+                run_id=run_id,
+                effective_token=effective_token,
+                alert=alert,
+                trace_recorder=trace_recorder,
+                db_lock=db_lock,
+            )
+        finally:
+            await live_writer.drain()
+
+    async def _analyze_run_body(
+        self,
+        *,
+        run_id: str,
+        effective_token: Optional[str],
+        alert: Any,
+        trace_recorder: TraceRecorder,
+        db_lock: "asyncio.Lock",
+    ) -> Optional[RcaRun]:
         # Provider calls happen outside the database transaction.
         if _accepts_trace_sink(self.evidence_collector):
             bundle = await self.evidence_collector.collect(
@@ -245,7 +283,7 @@ class RcaService:
         for item in bundle.items:
             sanitize_evidence_item(item)
 
-        async with self.session_factory() as session:
+        async with db_lock, self.session_factory() as session:
             rca_repo = RcaRepository(session)
             persisted_run = await rca_repo.get_run_by_id(run_id)
             if not persisted_run:
@@ -474,7 +512,7 @@ class RcaService:
         if uses_graph_engine:
             for item in bundle.items:
                 sanitize_evidence_item(item)
-            async with self.session_factory() as session:
+            async with db_lock, self.session_factory() as session:
                 graph_evidence_mapping = await RcaRepository(session).save_evidences(
                     _domain_evidences(bundle, run_id)
                 )
@@ -520,7 +558,7 @@ class RcaService:
         _remap_trace_evidence_ids(trace_recorder, evidence_id_mapping)
 
         # Persist the report, terminal state and notification request together.
-        async with self.session_factory() as session:
+        async with db_lock, self.session_factory() as session:
             rca_repo = RcaRepository(session)
             notif_repo = NotificationRepository(session)
             persisted_run = await rca_repo.get_run_by_id(run_id)

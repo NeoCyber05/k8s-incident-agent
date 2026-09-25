@@ -56,6 +56,7 @@ class Settings(BaseSettings):
 
     # PostgreSQL LISTEN/NOTIFY wake hints for durable work queues (not a broker).
     WORK_WAKE_CHANNEL: str = "aiops_work_available"
+    LIVE_EVENT_CHANNEL: str = "aiops_live_events"
     WORK_WAKE_RECONNECT_INITIAL_SECONDS: float = Field(default=0.5, gt=0, le=60)
     WORK_WAKE_RECONNECT_MAX_SECONDS: float = Field(default=30.0, gt=0, le=300)
 
@@ -128,7 +129,7 @@ class Settings(BaseSettings):
     TELEGRAM_ACTION_CARD_MAX_ATTEMPTS: int = Field(default=5, ge=1, le=20)
     TELEGRAM_WORKER_METRICS_PORT: int = Field(default=9103, ge=1024, le=65535)
 
-    @field_validator("WORK_WAKE_CHANNEL")
+    @field_validator("WORK_WAKE_CHANNEL", "LIVE_EVENT_CHANNEL")
     @classmethod
     def validate_work_wake_channel(cls, value: str) -> str:
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value):

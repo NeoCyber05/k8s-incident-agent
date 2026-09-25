@@ -238,6 +238,13 @@ async def get_rca_run_detail(
     )
 
 
+@bff_router.get("/rca-runs/{run_id}/trace")
+async def get_rca_run_trace(run_id: str, session: AsyncSession = Depends(get_db_session)):
+    from aiops_its.rca.live_trace import RcaTraceRepository
+
+    return {"items": await RcaTraceRepository(session).list_for_run(run_id)}
+
+
 @bff_router.post("/alerts/{alert_id}/reanalyze", status_code=status.HTTP_202_ACCEPTED)
 async def reanalyze_alert(
     alert_id: str,

@@ -167,3 +167,6 @@ class RcaReportModel(Base):
             tool_calls=self.tool_calls or [],
             trace_events=[trace_event_from_dict(event) for event in (self.trace_events or [])],
         )
+
+
+import aiops_its.rca.live_trace  # noqa: F401,E402

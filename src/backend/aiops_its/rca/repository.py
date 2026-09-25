@@ -6,6 +6,7 @@ from sqlalchemy import desc, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from aiops_its.platform_kernel.live_events import publish_live_event
 from aiops_its.rca.domain import EvidenceReference, RcaReport, RcaRun, RcaState
 from aiops_its.rca.persistence import EvidenceReferenceModel, RcaReportModel, RcaRunModel
 from aiops_its.rca.trace import trace_event_to_dict
@@ -416,6 +417,12 @@ class RcaRepository:
                 updated_at=entity.updated_at,
             )
             self.session.add(model)
+
+        await publish_live_event(
+            self.session,
+            "rca.updated",
+            {"run_id": entity.id, "alert_id": entity.alert_id, "state": entity.state.value},
+        )
 
     async def save_evidences(self, evidences: List[EvidenceReference]) -> Dict[str, str]:
         if not evidences:

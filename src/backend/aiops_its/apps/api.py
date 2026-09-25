@@ -1,3 +1,5 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
@@ -10,13 +12,17 @@ from aiops_its.agent.chat.api import chat_router
 from aiops_its.agent.chat.service import ChatRunService
 from aiops_its.apps.demo_api import demo_router
 from aiops_its.bff.api import bff_router
+from aiops_its.bff.sse import LiveEventRelay, sse_broadcaster
 from aiops_its.lab.api import lab_router
 from aiops_its.lab.runner import load_configured_lab_catalog
 from aiops_its.lab.application_catalog import load_configured_application_catalog
 from aiops_its.integrations.api import integrations_router
+from aiops_its.platform_kernel import live_events
+from aiops_its.platform_kernel.config import settings
 from aiops_its.platform_kernel.database import get_db_session, get_session_factory
 from aiops_its.platform_kernel.errors import AuthenticationError, DomainError
 from aiops_its.platform_kernel.metrics import setup_metrics
+from aiops_its.platform_kernel.observability import get_logger
 from aiops_its.telegram_chat.api import telegram_chat_router
 from aiops_its.actions.api import actions_router
 from aiops_its.targets.api import targets_router
@@ -24,12 +30,32 @@ from aiops_its.chat_sessions.api import chat_sessions_router
 from aiops_its.chat_sessions.context import SessionContextBuilder
 from aiops_its.chat_sessions.service import SessionChatService
 
+logger = get_logger("aiops_its.api")
+
 
 def create_app(session_factory: async_sessionmaker[AsyncSession] | None = None) -> FastAPI:
+    # In-process fallback (SQLite/tests); PostgreSQL events arrive through the relay.
+    live_events.set_local_dispatch(sse_broadcaster.publish_nowait)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        relay: LiveEventRelay | None = None
+        if session_factory is None and settings.DATABASE_URL.startswith("postgresql"):
+            relay = LiveEventRelay(sse_broadcaster)
+            try:
+                await relay.start()
+            except Exception as exc:  # live UI is best-effort; the API must still boot
+                logger.warning(f"live_event_relay_unavailable: {exc}")
+                relay = None
+        yield
+        if relay is not None:
+            await relay.stop()
+
     app = FastAPI(
         title="aiops-its API",
         version="0.1.0",
         description="aiops-its AIOps Core Management and Ingestion API",
+        lifespan=lifespan,
     )
 
     app.add_middleware(
