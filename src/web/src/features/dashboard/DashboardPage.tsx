@@ -1,24 +1,18 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { RotateCw } from 'lucide-react';
+import { ArrowUpRight, RotateCw } from 'lucide-react';
 import { PageHeader } from '../../components/PageHeader';
 import { StatePanel } from '../../components/StatePanel';
-import { StatusBadge } from '../../components/StatusBadge';
-import { StatusSummary, type StatusSummaryItem } from '../../components/StatusSummary';
 import { Toolbar } from '../../components/Toolbar';
 import { fetchDashboardOverview } from './api';
+import { fetchIncidentSummary, incidentKeys } from '../incidents/api';
 import { fetchLabApplications } from '../lab/api';
 import { GoldenSignalsPanel } from './GoldenSignalsPanel';
 import { ServiceMatrixView } from './ServiceMatrixView';
 import { MetricExplorerView } from './MetricExplorerView';
 import { LokiLogExplorerView } from './LokiLogExplorerView';
 import './dashboard.css';
-
-function formatCount(value: number | undefined): string {
-  if (value == null || Number.isNaN(value)) return '0';
-  return String(value);
-}
 
 export const DashboardPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'overview' | 'promql' | 'logs'>('overview');
@@ -33,6 +27,12 @@ export const DashboardPage: React.FC = () => {
   const selectedApplication = applicationsData?.items.find(
     (application) => application.application_id === applicationId,
   );
+
+  const { data: incidentSummary, isPending: incidentsPending, isError: incidentsError, refetch: refetchIncidents } = useQuery({
+    queryKey: incidentKeys.summary(),
+    queryFn: fetchIncidentSummary,
+    refetchInterval: refreshInterval || false,
+  });
 
   const { data, isPending, isFetching, isError, error, refetch } = useQuery({
     queryKey: ['dashboard', 'overview', applicationId, selectedApplication?.telemetry_source],
@@ -50,63 +50,37 @@ export const DashboardPage: React.FC = () => {
   const alertsSummary = data?.alerts_summary;
   const loki = data?.loki;
 
-  const firing = alertsSummary?.firing ?? 0;
-  const critical = alertsSummary?.critical ?? 0;
-  const warning = alertsSummary?.warning ?? 0;
-  const isQuiet = !isPending && !isError && firing === 0 && critical === 0 && warning === 0;
+  const firing = alertsSummary?.firing;
+  const critical = alertsSummary?.critical;
+  const warning = alertsSummary?.warning;
+  const openIncidents = incidentSummary?.open_count;
+  const criticalIncidents = incidentSummary?.critical_count;
+  const recoveryPendingIncidents = incidentSummary?.recovery_pending_count;
   const lokiDown = Boolean(loki && loki.status.toUpperCase() !== 'UP');
 
-  const summaryItems: StatusSummaryItem[] = [
-    {
-      label: 'Đang xảy ra',
-      value: (
-        <Link to="/?status=FIRING" aria-label={`${formatCount(alertsSummary?.firing)} sự cố đang xảy ra`}>
-          {formatCount(alertsSummary?.firing)}
-        </Link>
-      ),
-    },
-    {
-      label: 'Nghiêm trọng',
-      value: (
-        <Link to="/?severity=critical&status=FIRING" aria-label={`${formatCount(alertsSummary?.critical)} sự cố mức nghiêm trọng`}>
-          {formatCount(alertsSummary?.critical)}
-        </Link>
-      ),
-    },
-    {
-      label: 'Cảnh báo',
-      value: (
-        <Link to="/?severity=warning&status=FIRING" aria-label={`${formatCount(alertsSummary?.warning)} sự cố cảnh báo`}>
-          {formatCount(alertsSummary?.warning)}
-        </Link>
-      ),
-    },
-  ];
-
-  if (loki) {
-    const lokiUp = loki.status.toUpperCase() === 'UP';
-    summaryItems.push({
-      label: 'Telemetry Loki',
-      value: <StatusBadge tone={lokiUp ? 'success' : 'danger'}>{lokiUp ? 'Hoạt động' : 'Mất kết nối'}</StatusBadge>,
-    });
-  }
+  const updatedTimeStr = data?.timestamp
+    ? new Date(data.timestamp).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', hour12: false })
+    : null;
 
   return (
     <div className="dashboard-page">
       <PageHeader
         eyebrow="Vận hành"
         title="Tổng quan vận hành"
-        description="Áp lực sự cố và sức khỏe telemetry trước, khám phá số liệu sau. Không phải tường thẻ KPI."
+        description="Sự cố toàn hệ thống; cảnh báo và telemetry theo ứng dụng đang chọn."
         actions={
+          <div className="dashboard-header-actions">
+          <span className="dashboard-updated">{updatedTimeStr ? `Dữ liệu lúc ${updatedTimeStr}` : 'Chưa có thời điểm cập nhật'}</span>
           <button
             type="button"
             className="button button-icon"
-            onClick={() => refetch()}
+            onClick={() => { refetch(); refetchIncidents(); }}
             disabled={isFetching}
             aria-label="Làm mới tổng quan"
           >
             <RotateCw size={15} className={isFetching ? 'is-spinning' : ''} />
           </button>
+          </div>
         }
       />
 
@@ -161,75 +135,37 @@ export const DashboardPage: React.FC = () => {
         </div>
       </Toolbar>
 
-      {isPending && (
-        <StatePanel
-          state="loading"
-          title="Đang đồng bộ tín hiệu"
-          description="Đang tải tổng quan vận hành từ hệ thống quan sát."
-        />
-      )}
+          <div className="dashboard-operational-grid">
+            <section className="dashboard-pressure" aria-label="Áp lực sự cố">
+              <div className="dashboard-surface-heading"><span className="dashboard-overline">Toàn hệ thống</span><h2>Sự cố cần xử lý</h2></div>
+              {incidentsPending ? <p className="dashboard-availability" role="status">Đang tải tình trạng sự cố…</p> :
+                incidentsError || !incidentSummary ? <div className="dashboard-availability" role="alert">Chưa lấy được tình trạng sự cố. <button type="button" className="dashboard-inline-action" onClick={() => refetchIncidents()}>Thử lại</button></div> : <>
+                  <div className="dashboard-incident-primary"><Link to="/?status=OPEN" aria-label={`${openIncidents} sự cố đang mở`}>{openIncidents}</Link><span>đang mở</span></div>
+                  <p className="dashboard-incident-context">{openIncidents === 0 ? 'Chưa có sự cố đang mở trong hàng đợi.' : 'Xem hàng đợi để xác định mức ưu tiên xử lý.'}</p>
+                  <div className="dashboard-incident-breakdown">
+                    <Link to="/?severity=critical" aria-label={`${criticalIncidents} sự cố mức nghiêm trọng`}><strong>{criticalIncidents}</strong><span>Nghiêm trọng</span></Link>
+                    <Link to="/?status=RECOVERY_PENDING" aria-label={`${recoveryPendingIncidents} sự cố chờ khôi phục`}><strong>{recoveryPendingIncidents}</strong><span>Chờ khôi phục</span></Link>
+                  </div>
+                </>}
+              <Link className="dashboard-panel-action" to="/">Mở hàng đợi sự cố <ArrowUpRight size={16} /></Link>
+            </section>
 
-      {isError && (
-        <StatePanel
-          state="error"
-          title="Lỗi tải tổng quan vận hành"
-          description={(error as Error).message}
-          action={
-            <button type="button" className="button" onClick={() => refetch()}>
-              Thử lại
-            </button>
-          }
-        />
-      )}
-
-      {!isPending && !isError && (
-        <>
-          <section aria-label="Tóm tắt vận hành">
-            <StatusSummary items={summaryItems} />
-          </section>
-
-          <section className="dashboard-pressure" aria-label="Áp lực sự cố">
-            <div className="dashboard-section-head">
-              <div>
-                <h2>Áp lực sự cố</h2>
-                <p className="subtle">Phân bố mức độ từ tổng quan cảnh báo. Không tạo hàng sự cố khi API không trả danh sách.</p>
-              </div>
-              <Link className="dashboard-critical-link" to="/?severity=critical&status=FIRING">
-                Xem sự cố nghiêm trọng
-              </Link>
-            </div>
-
-            {isQuiet ? (
-              <StatePanel
-                state="empty"
-                title="Không có sự cố ưu tiên"
-                description="Hệ thống đang yên tĩnh. Không có cảnh báo đang xảy ra."
-              />
-            ) : (
-              <dl className="pressure-counts">
-                <div className="pressure-count" data-tone="danger">
-                  <dt>Nghiêm trọng</dt>
-                  <dd>{formatCount(critical)}</dd>
-                </div>
-                <div className="pressure-count" data-tone="warning">
-                  <dt>Cảnh báo</dt>
-                  <dd>{formatCount(warning)}</dd>
-                </div>
-                <div className="pressure-count" data-tone="info">
-                  <dt>Đang xảy ra</dt>
-                  <dd>{formatCount(firing)}</dd>
-                </div>
-              </dl>
-            )}
-          </section>
-        </>
-      )}
+            <section className="dashboard-alerts" aria-label="Cảnh báo kỹ thuật">
+              <div className="dashboard-surface-heading"><span className="dashboard-overline">Ứng dụng đang chọn</span><h2>Cảnh báo đang phát</h2></div>
+              {isPending ? <p className="dashboard-availability" role="status">Đang tải cảnh báo…</p> : isError ? <div className="dashboard-availability" role="alert">Không tải được cảnh báo. {(error as Error).message} <button type="button" className="dashboard-inline-action" onClick={() => refetch()}>Thử lại</button></div> : <>
+              <div className="dashboard-alert-primary"><strong className={firing == null ? 'is-unavailable' : undefined}>{firing ?? 'Chưa có dữ liệu'}</strong>{firing != null && <span>cảnh báo</span>}</div>
+              <p className="dashboard-alert-context">Cảnh báo là tín hiệu kỹ thuật; nhiều cảnh báo có thể liên quan đến một sự cố.</p>
+              <div className="dashboard-alert-breakdown"><span>Nghiêm trọng <strong>{critical ?? 'Chưa có dữ liệu'}</strong></span><span>Mức cảnh báo <strong>{warning ?? 'Chưa có dữ liệu'}</strong></span></div>
+              </>}
+              <Link className="dashboard-panel-action" to="/alerts?status=FIRING">Xem cảnh báo <ArrowUpRight size={16} /></Link>
+            </section>
+          </div>
 
       <section className="dashboard-telemetry" aria-label="Tín hiệu telemetry">
         <div className="dashboard-section-head">
           <div>
-            <h2>Tín hiệu telemetry</h2>
-            <p className="subtle">Khám phá số liệu, dịch vụ scrape, PromQL và nhật ký sau phần tổng quan.</p>
+            <div className="dashboard-surface-heading"><span className="dashboard-overline">Ứng dụng đang chọn</span><h2>Tín hiệu hệ thống</h2></div>
+            <p className="subtle">Giá trị hiện tại và diễn biến trong khoảng thời gian đã chọn.</p>
           </div>
         </div>
 
@@ -273,6 +209,7 @@ export const DashboardPage: React.FC = () => {
                 timeRangeMinutes={timeRangeMinutes}
                 applicationId={applicationId}
                 sourceId={selectedApplication?.telemetry_source || 'aiopslab-cluster'}
+                refreshInterval={refreshInterval}
               />
               <ServiceMatrixView services={services} targets={targets} />
             </div>

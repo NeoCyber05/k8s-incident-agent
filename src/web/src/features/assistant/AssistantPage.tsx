@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { type InfiniteData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams } from 'react-router-dom';
-import { CircleCheck, LockKeyhole, Menu, Radar, RotateCw } from 'lucide-react';
+import { ArrowDown, CircleCheck, LockKeyhole, Menu, Radar, RotateCw } from 'lucide-react';
 import { AssistantTimeline } from './AssistantTimeline';
 import { AgentActivity } from './AgentActivity';
 import { ChatComposer } from './ChatComposer';
@@ -25,7 +25,7 @@ import type {
   AssistantStreamEvent,
   TimelineItem,
 } from './types';
-import type { SessionScope } from './sessionTypes';
+import type { ChatSessionSummary, SessionListResponse, SessionScope } from './sessionTypes';
 import { toolLabel } from './toolPresentation';
 import './assistant.css';
 
@@ -35,6 +35,22 @@ export const sessionKeys = {
   detail: (id: string) => ['chat-sessions', 'detail', id] as const,
   events: (id: string) => ['chat-sessions', 'events', id] as const,
 };
+
+// Distance from the bottom (px) within which new output keeps following the conversation.
+const STICK_TO_BOTTOM_THRESHOLD = 120;
+
+type SessionPages = InfiniteData<SessionListResponse, string | null>;
+
+function renameInPages(pages: SessionPages | undefined, id: string, title: string): SessionPages | undefined {
+  if (!pages) return pages;
+  return {
+    ...pages,
+    pages: pages.pages.map((page) => ({
+      ...page,
+      items: page.items.map((s) => (s.id === id ? { ...s, title } : s)),
+    })),
+  };
+}
 
 const SUGGESTIONS = [
   'Tìm các dịch vụ có mức sử dụng CPU lệch baseline nhiều nhất trong 2 giờ qua.',
@@ -61,14 +77,25 @@ export const AssistantPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [busyError, setBusyError] = useState<{ activeRunId?: string } | null>(null);
   const [isCreatingSession, setIsCreatingSession] = useState(false);
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const controllerRef = useRef<AbortController | null>(null);
   const orderRef = useRef(0);
+  const scrollerRef = useRef<HTMLElement | null>(null);
+  // Captures the operator's intent at scroll time: reading older output pauses auto-follow.
+  const stickToBottomRef = useRef(true);
 
-  const { data: sessionListData } = useQuery({
+  const {
+    data: sessionPages,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+  } = useInfiniteQuery({
     queryKey: sessionKeys.list({}),
-    queryFn: () => fetchSessions(),
+    queryFn: ({ pageParam }) => fetchSessions(pageParam ? { cursor: pageParam } : undefined),
+    initialPageParam: null as string | null,
+    getNextPageParam: (lastPage) => lastPage.next_cursor ?? null,
   });
-  const sessions = sessionListData?.items ?? [];
+  const sessions: ChatSessionSummary[] = sessionPages?.pages.flatMap((page) => page.items) ?? [];
 
   const { data: activeSessionData } = useQuery({
     queryKey: sessionKeys.detail(sessionId!),
@@ -111,6 +138,34 @@ export const AssistantPage: React.FC = () => {
       setTimeline((prev) => (prev.length > 0 ? [] : prev));
     }
   }, [serverEvents, sessionId]);
+
+  const scrollToLatest = useCallback(() => {
+    const el = scrollerRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+    stickToBottomRef.current = true;
+    setShowJumpToLatest(false);
+  }, []);
+
+  const handleChatScroll = () => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const atBottom = distance <= STICK_TO_BOTTOM_THRESHOLD;
+    stickToBottomRef.current = atBottom;
+    setShowJumpToLatest(!atBottom);
+  };
+
+  // Opening a session starts at its latest message.
+  useEffect(() => {
+    stickToBottomRef.current = true;
+    setShowJumpToLatest(false);
+  }, [sessionId]);
+
+  // Follow streamed output only while the operator is at the bottom.
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (el && stickToBottomRef.current) el.scrollTop = el.scrollHeight;
+  }, [timeline, running, activityPhase]);
 
   const nextSequence = () => {
     const sequence = orderRef.current;
@@ -255,6 +310,9 @@ export const AssistantPage: React.FC = () => {
       }
     }
 
+    // Sending is an explicit request to follow the new turn.
+    stickToBottomRef.current = true;
+    setShowJumpToLatest(false);
     append({
       kind: 'user',
       sequence: nextSequence(),
@@ -283,15 +341,9 @@ export const AssistantPage: React.FC = () => {
                 queryClient.setQueryData(sessionKeys.detail(targetSessionId), (old: any) =>
                   old ? { ...old, title: nextTitle } : old,
                 );
-                queryClient.setQueryData(sessionKeys.list({}), (old: any) => {
-                  if (!old?.items) return old;
-                  return {
-                    ...old,
-                    items: old.items.map((s: any) =>
-                      s.id === targetSessionId ? { ...s, title: nextTitle } : s,
-                    ),
-                  };
-                });
+                queryClient.setQueryData<SessionPages>(sessionKeys.list({}), (old) =>
+                  renameInPages(old, targetSessionId!, nextTitle),
+                );
               }
             }
           },
@@ -334,6 +386,9 @@ export const AssistantPage: React.FC = () => {
         onArchiveSession={handleArchiveSession}
         isCreating={isCreatingSession}
         collapsed={isRailCollapsed}
+        hasMore={Boolean(hasNextPage)}
+        isLoadingMore={isFetchingNextPage}
+        onLoadMore={() => void fetchNextPage()}
       />
 
       <div className="assistant-page">
@@ -407,38 +462,46 @@ export const AssistantPage: React.FC = () => {
           </div>
         )}
 
-        <main className="assistant-chat-scroll">
-          {timeline.length === 0 ? (
-            <section className="assistant-empty-state" aria-label="Bắt đầu phiên điều tra">
-              <span className="assistant-empty-mark">
-                <Radar size={22} />
-              </span>
-              <p className="assistant-eyebrow">Điều tra dựa trên dữ liệu</p>
-              <h2>Bắt đầu một phiên điều tra.</h2>
-              <p>
-                Mô tả tín hiệu cần kiểm tra. Trợ lý sẽ nêu hướng phân tích, truy vấn nguồn dữ liệu phù
-                hợp và trình bày kết luận theo đúng thứ tự thực thi.
-              </p>
-              <div className="assistant-suggestions">
-                {SUGGESTIONS.map((suggestion) => (
-                  <button
-                    type="button"
-                    key={suggestion}
-                    onClick={() => setInput(suggestion)}
-                  >
-                    {suggestion}
-                    <RotateCw size={13} />
-                  </button>
-                ))}
+        <div className="assistant-chat-region">
+          <main className="assistant-chat-scroll" ref={scrollerRef} onScroll={handleChatScroll}>
+            {timeline.length === 0 ? (
+              <section className="assistant-empty-state" aria-label="Bắt đầu phiên điều tra">
+                <span className="assistant-empty-mark">
+                  <Radar size={22} />
+                </span>
+                <p className="assistant-eyebrow">Điều tra dựa trên dữ liệu</p>
+                <h2>Bắt đầu một phiên điều tra.</h2>
+                <p>
+                  Mô tả tín hiệu cần kiểm tra. Trợ lý sẽ nêu hướng phân tích, truy vấn nguồn dữ liệu phù
+                  hợp và trình bày kết luận theo đúng thứ tự thực thi.
+                </p>
+                <div className="assistant-suggestions">
+                  {SUGGESTIONS.map((suggestion) => (
+                    <button
+                      type="button"
+                      key={suggestion}
+                      onClick={() => setInput(suggestion)}
+                    >
+                      {suggestion}
+                      <RotateCw size={13} />
+                    </button>
+                  ))}
+                </div>
+              </section>
+            ) : (
+              <div className="assistant-conversation">
+                <AssistantTimeline items={timeline} onActionUpdated={handleActionUpdated} />
+                {running ? <AgentActivity phase={activityPhase} /> : null}
               </div>
-            </section>
-          ) : (
-            <div className="assistant-conversation">
-              <AssistantTimeline items={timeline} onActionUpdated={handleActionUpdated} />
-              {running ? <AgentActivity phase={activityPhase} /> : null}
-            </div>
-          )}
-        </main>
+            )}
+          </main>
+          {showJumpToLatest ? (
+            <button type="button" className="assistant-jump-latest" onClick={scrollToLatest}>
+              <ArrowDown size={13} />
+              <span>Về tin mới nhất</span>
+            </button>
+          ) : null}
+        </div>
 
         {error ? (
           <div className="assistant-error-banner" role="alert">

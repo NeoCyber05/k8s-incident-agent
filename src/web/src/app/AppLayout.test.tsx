@@ -54,11 +54,20 @@ describe('AppLayout', () => {
     expect(within(navigation).getByRole('region', { name: 'Kiểm thử' })).toHaveAttribute('aria-labelledby', 'sidebar-group-testing');
     expect(within(navigation).getByRole('region', { name: 'Hệ thống' })).toHaveAttribute('aria-labelledby', 'sidebar-group-system');
 
-    expect(screen.getByRole('link', { name: /dashboard/i })).toHaveAttribute('href', '/dashboard');
+    expect(screen.getByRole('link', { name: /tổng quan/i })).toHaveAttribute('href', '/dashboard');
     expect(screen.getByRole('link', { name: /sự cố/i })).toHaveAttribute('href', '/');
     expect(screen.getByRole('link', { name: /mô phỏng/i })).toHaveAttribute('href', '/lab');
     expect(screen.getByRole('link', { name: /integrations/i })).toHaveAttribute('href', '/integrations');
     expect(screen.getByRole('link', { name: /trợ lý ai/i })).toHaveAttribute('href', '/assistant');
+
+    const opGroup = within(navigation).getByRole('region', { name: 'Vận hành' });
+    const opLinks = within(opGroup).getAllByRole('link');
+    expect(opLinks.map((l) => l.textContent?.trim())).toEqual([
+      'Sự cố',
+      'Tổng quan',
+      'Mục tiêu vận hành',
+      'Trợ lý AI',
+    ]);
   });
 
   it('persists a desktop sidebar collapse choice under the dedicated key', () => {
@@ -147,14 +156,14 @@ describe('AppLayout', () => {
     fetchAlerts.mockImplementation(() => new Promise(() => undefined));
     const { unmount } = renderLayout();
 
-    expect(screen.getByText('Đang tải sự cố')).toBeInTheDocument();
+    expect(screen.getByText('Đang tải cảnh báo')).toBeInTheDocument();
     expect(screen.queryByText('0 sự cố mở')).not.toBeInTheDocument();
 
     unmount();
     fetchAlerts.mockRejectedValue(new Error('network unavailable'));
     renderLayout();
 
-    expect(await screen.findByText('Không tải được sự cố')).toBeInTheDocument();
+    expect(await screen.findByText('Không tải được cảnh báo')).toBeInTheDocument();
     expect(screen.queryByText('0 sự cố mở')).not.toBeInTheDocument();
   });
 
@@ -182,7 +191,7 @@ describe('AppLayout', () => {
     expect(alertsNav).toBeInTheDocument();
     expect(alertsNav).toHaveAttribute('href', '/');
 
-    const dashboardNav = screen.getByRole('link', { name: /dashboard/i });
+    const dashboardNav = screen.getByRole('link', { name: /tổng quan/i });
     expect(dashboardNav).toBeInTheDocument();
     expect(dashboardNav).toHaveAttribute('href', '/dashboard');
 

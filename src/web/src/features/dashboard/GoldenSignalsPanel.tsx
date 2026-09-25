@@ -11,9 +11,10 @@ interface GoldenSignalsPanelProps {
   timeRangeMinutes: number;
   applicationId: string;
   sourceId: string;
+  refreshInterval?: number;
 }
 
-function formatSignal(value: number | undefined, digits: number): string | null {
+function formatSignal(value: number | null | undefined, digits: number): string | null {
   if (value == null || Number.isNaN(value)) return null;
   return value.toFixed(digits);
 }
@@ -23,6 +24,7 @@ export const GoldenSignalsPanel: React.FC<GoldenSignalsPanelProps> = ({
   timeRangeMinutes,
   applicationId,
   sourceId,
+  refreshInterval = 10000,
 }) => {
   const nowSec = Math.floor(Date.now() / 1000);
   const startSec = nowSec - timeRangeMinutes * 60;
@@ -39,7 +41,7 @@ export const GoldenSignalsPanel: React.FC<GoldenSignalsPanelProps> = ({
         end: nowSec,
         step,
       }),
-    refetchInterval: 10000,
+    refetchInterval: refreshInterval || false,
   });
 
   const errorRateQuery = useQuery({
@@ -53,7 +55,7 @@ export const GoldenSignalsPanel: React.FC<GoldenSignalsPanelProps> = ({
         end: nowSec,
         step,
       }),
-    refetchInterval: 10000,
+    refetchInterval: refreshInterval || false,
   });
 
   const latencyQuery = useQuery({
@@ -67,7 +69,7 @@ export const GoldenSignalsPanel: React.FC<GoldenSignalsPanelProps> = ({
         end: nowSec,
         step,
       }),
-    refetchInterval: 10000,
+    refetchInterval: refreshInterval || false,
   });
 
   const memoryQuery = useQuery({
@@ -81,14 +83,19 @@ export const GoldenSignalsPanel: React.FC<GoldenSignalsPanelProps> = ({
         end: nowSec,
         step,
       }),
-    refetchInterval: 10000,
+    refetchInterval: refreshInterval || false,
   });
 
   const traffic = formatSignal(currentSignals?.request_rate_rps, 2);
   const errors = formatSignal(currentSignals?.error_rate_percent, 2);
   const latency = formatSignal(currentSignals?.p95_latency_ms, 1);
-  const saturation = formatSignal(currentSignals?.resident_memory_mb, 1);
-  const hasCurrentSignals = Boolean(currentSignals);
+  const saturation = formatSignal(currentSignals?.cpu_cores_total, 4);
+  const hasCurrentSignals = Boolean(currentSignals && [
+    currentSignals.request_rate_rps,
+    currentSignals.error_rate_percent,
+    currentSignals.p95_latency_ms,
+    currentSignals.cpu_cores_total,
+  ].some((value) => value != null));
   const rangeFailed =
     throughputQuery.isError || errorRateQuery.isError || latencyQuery.isError || memoryQuery.isError;
 
@@ -110,6 +117,20 @@ export const GoldenSignalsPanel: React.FC<GoldenSignalsPanelProps> = ({
           state="error"
           title="Không truy vấn được tín hiệu chuẩn"
           description="Một hoặc nhiều chuỗi PromQL không trả về. Thử lại khoảng thời gian hiện tại."
+          action={
+            <button
+              type="button"
+              className="button"
+              onClick={() => {
+                throughputQuery.refetch();
+                errorRateQuery.refetch();
+                latencyQuery.refetch();
+                memoryQuery.refetch();
+              }}
+            >
+              Thử lại
+            </button>
+          }
         />
       )}
 
@@ -163,7 +184,7 @@ export const GoldenSignalsPanel: React.FC<GoldenSignalsPanelProps> = ({
                   <span className="signal-missing">Chưa có mẫu</span>
                 ) : (
                   <>
-                    <strong className={currentSignals && currentSignals.error_rate_percent > 0 ? 'text-danger' : ''}>
+                    <strong className={currentSignals?.error_rate_percent != null && currentSignals.error_rate_percent > 0 ? 'text-danger' : ''}>
                       {errors}
                     </strong>
                     <span className="unit">%</span>
@@ -217,14 +238,14 @@ export const GoldenSignalsPanel: React.FC<GoldenSignalsPanelProps> = ({
               <Cpu size={16} />
             </div>
             <div>
-              <span className="signal-name">Bão hòa (bộ nhớ)</span>
+              <span className="signal-name">CPU namespace</span>
               <div className="signal-metric-val">
                 {saturation == null ? (
                   <span className="signal-missing">Chưa có mẫu</span>
                 ) : (
                   <>
                     <strong>{saturation}</strong>
-                    <span className="unit">MB</span>
+                    <span className="unit">core</span>
                   </>
                 )}
               </div>
@@ -233,7 +254,7 @@ export const GoldenSignalsPanel: React.FC<GoldenSignalsPanelProps> = ({
           <div className="signal-chart-wrapper">
             <MetricTimeSeriesChart
               series={memoryQuery.data?.result || []}
-              unit="MB"
+              unit="core"
               color="#7d9eac"
               height={140}
             />

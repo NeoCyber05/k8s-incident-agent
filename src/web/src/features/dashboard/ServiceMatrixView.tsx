@@ -17,7 +17,7 @@ export const ServiceMatrixView: React.FC<ServiceMatrixViewProps> = ({
       <div className="section-title-row">
         <div>
           <h3>Dịch vụ & scrape target</h3>
-          <p className="subtle">Trạng thái dịch vụ, cổng, và thời gian scrape Prometheus</p>
+          <p className="subtle">Dịch vụ đã đăng ký và mẫu CPU từ Prometheus. Không có mẫu không đồng nghĩa dịch vụ ngừng chạy.</p>
         </div>
       </div>
 
@@ -28,6 +28,7 @@ export const ServiceMatrixView: React.FC<ServiceMatrixViewProps> = ({
               <th>Dịch vụ</th>
               <th>Vai trò</th>
               <th>Cổng</th>
+              <th>CPU (core)</th>
               <th>Trạng thái</th>
               <th>Scrape target</th>
               <th>Thời gian scrape</th>
@@ -36,10 +37,11 @@ export const ServiceMatrixView: React.FC<ServiceMatrixViewProps> = ({
           </thead>
           <tbody>
             {services.map((svc) => {
-              const matchedTarget = targets.find(
-                (t) => t.job === svc.scrape_job || t.scrape_url.includes(String(svc.port)),
-              );
+              const matchedTarget = svc.namespace
+                ? targets.find((t) => t.namespace === svc.namespace && t.pod?.replace(/-[a-z0-9]{8,10}-[a-z0-9]{5}$/, '') === svc.name && t.job === 'istio-mesh')
+                : svc.scrape_job ? targets.find((t) => t.job === svc.scrape_job) : undefined;
               const isUp = svc.status === 'UP' || matchedTarget?.health === 'up';
+              const isDown = svc.status === 'DOWN' || matchedTarget?.health === 'down';
 
               return (
                 <tr key={svc.name} className="service-row">
@@ -50,18 +52,19 @@ export const ServiceMatrixView: React.FC<ServiceMatrixViewProps> = ({
                   <td>
                     <span className="service-role-tag">{svc.type}</span>
                   </td>
-                  <td className="mono">{svc.port} / HTTP</td>
+                  <td className="mono">{svc.port == null ? '—' : `${svc.port} / HTTP`}</td>
+                  <td className="mono">{svc.cpu_cores == null ? 'Chưa có mẫu' : svc.cpu_cores.toFixed(4)}</td>
                   <td>
-                    <StatusBadge tone={isUp ? 'success' : 'danger'}>
+                    <StatusBadge tone={isUp ? 'success' : isDown ? 'danger' : 'info'}>
                       {isUp ? (
                         <>
                           <CheckCircle2 size={11} className="service-status-icon" /> Hoạt động
                         </>
-                      ) : (
+                      ) : isDown ? (
                         <>
                           <XCircle size={11} className="service-status-icon" /> Mất kết nối
                         </>
-                      )}
+                      ) : 'Chưa quan sát'}
                     </StatusBadge>
                   </td>
                   <td>
@@ -80,7 +83,7 @@ export const ServiceMatrixView: React.FC<ServiceMatrixViewProps> = ({
                   </td>
                   <td>
                     <div className="table-actions">
-                      <a
+                      {svc.endpoint && <a
                         href={svc.endpoint}
                         target="_blank"
                         rel="noreferrer"
@@ -88,7 +91,7 @@ export const ServiceMatrixView: React.FC<ServiceMatrixViewProps> = ({
                       >
                         <ExternalLink size={12} />
                         <span>Mở URL</span>
-                      </a>
+                      </a>}
                       {svc.name === 'sample-service' && (
                         <a href="/lab" className="button button-ghost button-xs">
                           <Zap size={12} />

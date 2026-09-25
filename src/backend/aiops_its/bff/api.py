@@ -358,7 +358,7 @@ async def get_canonical_signal_range(
     step: str = Query("15s"),
     source_id: Optional[str] = Query(None),
 ):
-    from aiops_its.bff.telemetry import query_prometheus_range
+    from aiops_its.bff.telemetry import application_cpu_query, query_prometheus_range
     from aiops_its.lab.application_catalog import load_configured_application_catalog
 
     application = load_configured_application_catalog().get(application_id)
@@ -370,7 +370,15 @@ async def get_canonical_signal_range(
     }
     if signal not in signal_map:
         raise NotFoundError(f"Canonical signal {signal} not found")
-    query = f'{signal_map[signal]}{{application="{application.application_id}"}}'
+    query = (
+        application_cpu_query(application.namespace)
+        if signal == "saturation"
+        else f'{signal_map[signal]}{{application="{application.application_id}"}}'
+    )
+    if signal == "errors":
+        query = f"({query}) * 100"
+    elif signal == "latency_p95":
+        query = f"({query} == {query}) * 1000"
     result = await query_prometheus_range(
         query, start, end, step, source_id or application.telemetry_source
     )

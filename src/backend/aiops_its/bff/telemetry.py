@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 import httpx
@@ -35,6 +36,14 @@ def resolve_sample_service_urls() -> List[str]:
         urls.append(settings.SAMPLE_SERVICE_URL.rstrip("/"))
     urls.extend(["http://sample-service:8000", "http://localhost:8001", "http://127.0.0.1:8001"])
     return list(dict.fromkeys(urls))
+
+
+def application_cpu_query(namespace: str, *, by_pod: bool = False) -> str:
+    grouping = " by (pod)" if by_pod else ""
+    return (
+        f'sum{grouping}(rate(container_cpu_usage_seconds_total'
+        f'{{namespace="{namespace}",container!="",image!=""}}[1m]))'
+    )
 
 
 def _configured_prometheus_factory():
@@ -116,6 +125,8 @@ async def fetch_prometheus_targets(
             {
                 "instance": target.get("labels", {}).get("instance", "unknown"),
                 "job": target.get("labels", {}).get("job", "unknown"),
+                "namespace": target.get("discoveredLabels", {}).get("__meta_kubernetes_namespace"),
+                "pod": target.get("discoveredLabels", {}).get("__meta_kubernetes_pod_name"),
                 "health": target.get("health", "unknown"),
                 "scrape_url": target.get("scrapeUrl", ""),
                 "last_scrape": target.get("lastScrape", ""),
@@ -135,6 +146,8 @@ async def fetch_prometheus_targets(
                         {
                             "instance": t.get("labels", {}).get("instance", "unknown"),
                             "job": t.get("labels", {}).get("job", "unknown"),
+                            "namespace": t.get("discoveredLabels", {}).get("__meta_kubernetes_namespace"),
+                            "pod": t.get("discoveredLabels", {}).get("__meta_kubernetes_pod_name"),
                             "health": t.get("health", "unknown"),
                             "scrape_url": t.get("scrapeUrl", ""),
                             "last_scrape": t.get("lastScrape", ""),
@@ -218,6 +231,14 @@ def safe_float(val: Any, default: float = 0.0) -> float:
         return default
 
 
+def optional_float(val: Any) -> float | None:
+    try:
+        result = float(val)
+    except (ValueError, TypeError):
+        return None
+    return result if math.isfinite(result) else None
+
+
 def sanitize_prometheus_matrix(results: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     clean = []
     for item in results:
@@ -248,6 +269,7 @@ async def get_system_telemetry_snapshot(
     application_id: str | None = None,
 ) -> Dict[str, Any]:
     """Consolidated telemetry snapshot for SRE Expert Dashboard."""
+    application = None
     if application_id is not None:
         catalogue = __import__(
             "aiops_its.lab.application_catalog", fromlist=["load_configured_application_catalog"]
@@ -258,8 +280,8 @@ async def get_system_telemetry_snapshot(
         signal_queries = [
             f"sum({application.signals.traffic}{selector})",
             f"avg({application.signals.errors}{selector})",
-            f"avg({application.signals.latency_p95}{selector})",
-            f"avg({application.signals.saturation}{selector})",
+            f"avg({application.signals.latency_p95}{selector} == {application.signals.latency_p95}{selector})",
+            application_cpu_query(application.namespace),
         ]
     else:
         signal_queries = [
@@ -274,6 +296,10 @@ async def get_system_telemetry_snapshot(
         fetch_loki_services(),
         *(query_prometheus_instant(query, source_id=source_id) for query in signal_queries),
     ]
+    if application is not None:
+        tasks.append(query_prometheus_instant(
+            application_cpu_query(application.namespace, by_pod=True), source_id=source_id
+        ))
 
     results = await asyncio.gather(*tasks, return_exceptions=True)
 
@@ -284,19 +310,38 @@ async def get_system_telemetry_snapshot(
     err_data = results[3] if isinstance(results[3], list) and results[3] else []
     lat_data = results[4] if isinstance(results[4], list) and results[4] else []
     mem_data = results[5] if isinstance(results[5], list) and results[5] else []
+    cpu_data = results[6] if application is not None and isinstance(results[6], list) else []
+    cpu_by_service: dict[str, float] = {}
+    for sample in cpu_data:
+        pod = sample.get("metric", {}).get("pod", "")
+        service_name = re.sub(r"-[a-z0-9]{8,10}-[a-z0-9]{5}$", "", pod)
+        if "value" in sample:
+            cpu_by_service[service_name] = cpu_by_service.get(service_name, 0.0) + safe_float(sample["value"][1])
 
-    total_rps = safe_float(rps_data[0]["value"][1]) if rps_data and "value" in rps_data[0] else 0.0
-    err_rps = safe_float(err_data[0]["value"][1]) if err_data and "value" in err_data[0] else 0.0
-    error_percent = round(err_rps * 100, 2) if application_id else (
-        round((err_rps / total_rps * 100), 2) if total_rps > 0 else 0.0
+    total_rps = optional_float(rps_data[0]["value"][1]) if rps_data and "value" in rps_data[0] else None
+    error_value = optional_float(err_data[0]["value"][1]) if err_data and "value" in err_data[0] else None
+    error_percent = (
+        round(error_value * 100, 2) if application_id and error_value is not None
+        else round(error_value / total_rps * 100, 2) if error_value is not None and total_rps
+        else None
     )
-    lat_sec = safe_float(lat_data[0]["value"][1]) if lat_data and "value" in lat_data[0] else 0.0
-    p95_latency_ms = round(lat_sec * 1000, 2)
-    memory_mb = round(safe_float(mem_data[0]["value"][1]), 1) if mem_data and "value" in mem_data[0] else 0.0
+    latency_value = optional_float(lat_data[0]["value"][1]) if lat_data and "value" in lat_data[0] else None
+    p95_latency_ms = round(latency_value * 1000, 2) if latency_value is not None else None
+    saturation_value = optional_float(mem_data[0]["value"][1]) if mem_data and "value" in mem_data[0] else None
+    memory_mb = round(saturation_value, 1) if saturation_value is not None and application is None else None
+    cpu_cores_total = round(saturation_value, 4) if saturation_value is not None and application is not None else None
 
     # Service matrix
     up_targets = sum(1 for t in targets if t.get("health") == "up")
     total_targets = len(targets)
+    target_by_service: dict[str, dict[str, Any]] = {}
+    if application is not None:
+        for target in targets:
+            if target.get("job") != "istio-mesh" or target.get("namespace") != application.namespace:
+                continue
+            pod = target.get("pod") or ""
+            service_name = re.sub(r"-[a-z0-9]{8,10}-[a-z0-9]{5}$", "", pod)
+            target_by_service[service_name] = target
 
     # Monitored service catalog summary
     services_matrix = [
@@ -346,6 +391,19 @@ async def get_system_telemetry_snapshot(
             "status": "UP",
             "endpoint": "postgresql://localhost:5432",
         },
+    ] if application is None else [
+        {
+            "name": service.service_id,
+            "type": "Application service",
+            "namespace": application.namespace,
+            "port": application.frontend.port if service.service_id == application.frontend.service else None,
+            "status": "UP" if target_by_service.get(service.service_id, {}).get("health") == "up" else "DOWN" if target_by_service.get(service.service_id, {}).get("health") == "down" else "UNKNOWN",
+            "scrape_job": None,
+            "endpoint": "",
+            "cpu_cores": round(cpu_by_service[service.service_id], 4)
+            if service.service_id in cpu_by_service else None,
+        }
+        for service in application.services
     ]
 
     return {
@@ -353,10 +411,11 @@ async def get_system_telemetry_snapshot(
         "telemetry_source": source_id or "vietops-local",
         "application_id": application_id,
         "golden_signals": {
-            "request_rate_rps": round(total_rps, 3),
+            "request_rate_rps": round(total_rps, 3) if total_rps is not None else None,
             "error_rate_percent": error_percent,
             "p95_latency_ms": p95_latency_ms,
             "resident_memory_mb": memory_mb,
+            "cpu_cores_total": cpu_cores_total,
         },
         "targets": {
             "up_count": up_targets,
