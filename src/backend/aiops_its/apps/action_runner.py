@@ -49,6 +49,7 @@ def create_action_runner_app(
     token: str | None = None,
     kubernetes_executor: Any | None = None,
     aiopslab_executor: Any | None = None,
+    its_executor: Any | None = None,
     registry: ActionRegistry | None = None,
     load_kube: bool = False,
 ) -> FastAPI:
@@ -74,9 +75,23 @@ def create_action_runner_app(
             )
         except Exception:
             aiopslab_executor = None
+    if its_executor is None:
+        try:
+            from aiops_its.platform_kernel.config import settings
+
+            if settings.ITS_MODULE_ENABLED:
+                from aiops_its.actions.executors.its import ItsFieldActionExecutor
+                from aiops_its.its.field_client import ItsFieldClient
+
+                its_executor = ItsFieldActionExecutor(
+                    ItsFieldClient(settings.ITS_SIMULATOR_URL, token=os.getenv("ITS_SIMULATOR_TOKEN") or None)
+                )
+        except Exception:
+            its_executor = None
     executors = {
         "kubernetes": kubernetes_executor,
         "aiopslab": aiopslab_executor,
+        "its": its_executor,
     }
 
     def _authorize(provided: str | None) -> None:

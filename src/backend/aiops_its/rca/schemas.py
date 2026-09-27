@@ -6,12 +6,27 @@ from aiops_its.rca.domain import RcaState
 from aiops_its.rca.trace import TraceEventKind, TraceEventStatus
 
 
+class CausalLink(BaseModel):
+    from_node: str = Field(..., max_length=128, description="Upstream component (cause side)")
+    to_node: str = Field(..., max_length=128, description="Downstream component (effect side)")
+    mechanism: str = Field(..., max_length=300, description="How the failure propagated")
+    evidence_ids: List[str] = Field(default_factory=list, description="Evidence supporting this link")
+
+
 class RootCause(BaseModel):
     rank: int = Field(..., ge=1, description="Rank position starting at 1")
     title: str = Field(..., max_length=200, description="Concise root cause hypothesis title")
     explanation: str = Field(..., description="Evidence-backed reasoning")
     confidence: float = Field(..., ge=0.0, le=1.0, description="Confidence score between 0.0 and 1.0")
     evidence_ids: List[str] = Field(..., min_length=1, description="List of citing evidence IDs")
+    causal_chain: List[CausalLink] = Field(
+        default_factory=list,
+        max_length=10,
+        description="Optional ordered propagation path from Patient 0 to the observed symptom",
+    )
+
+    def cited_evidence_ids(self) -> List[str]:
+        return [*self.evidence_ids, *(eid for link in self.causal_chain for eid in link.evidence_ids)]
 
 
 class SuggestedAction(BaseModel):

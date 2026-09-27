@@ -7,6 +7,24 @@ route:
   group_interval: 10s
   repeat_interval: 1h
   receiver: "aiops-its-webhook"
+  routes:
+    # ITS: batch a site's cause and symptoms together; a short repeat interval
+    # re-delivers still-firing symptoms so the backend can promote a device
+    # that stays down after its upstream cause recovered.
+    - matchers: ['domain="its"']
+      receiver: "aiops-its-webhook"
+      group_by: ["site", "application_id"]
+      group_wait: 10s
+      group_interval: 30s
+      repeat_interval: 2m
+
+# Only same-node deduplication here. Topology-aware (parent -> child)
+# inhibition runs in the backend: Alertmanager would drop inhibited child
+# alerts before the webhook, losing symptoms needed for blast radius and RCA.
+inhibit_rules:
+  - source_matchers: ['alertname="ITSCabinetOverheatingCritical"']
+    target_matchers: ['alertname="ITSCabinetOverheating"']
+    equal: ["cabinet_id"]
 
 receivers:
   - name: "aiops-its-webhook"

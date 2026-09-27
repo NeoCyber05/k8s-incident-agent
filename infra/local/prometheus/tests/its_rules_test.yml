@@ -1,0 +1,237 @@
+# promtool unit tests for its_rules.yml. Run (from repo root):
+#   docker run --rm -v "$PWD/infra/local/prometheus:/p" --entrypoint promtool \
+#     prom/prometheus:v2.50.1 test rules /p/tests/its_rules_test.yml
+rule_files:
+  - ../its_rules.yml
+
+evaluation_interval: 5s
+
+tests:
+  - name: cabinet power failure fires after 15s
+    interval: 5s
+    input_series:
+      - series: 'its_cabinet_power_supply_ok{cabinet_id="CB-01",site="nga-tu-so",job="its-devices",instance="its-simulator:9105"}'
+        values: '1 1 0x20'
+    alert_rule_test:
+      - eval_time: 20s
+        alertname: ITSCabinetPowerFailure
+        exp_alerts: []
+      - eval_time: 30s
+        alertname: ITSCabinetPowerFailure
+        exp_alerts:
+          - exp_labels:
+              alertname: ITSCabinetPowerFailure
+              severity: critical
+              domain: its
+              application_id: its-traffic-network
+              service: CB-01
+              environment: development
+              scope_type: cabinet
+              signal_family: its_power
+              log_type: its_device_json
+              cabinet_id: CB-01
+              site: nga-tu-so
+              job: its-devices
+              instance: its-simulator:9105
+            exp_annotations:
+              summary: "Tủ kỹ thuật CB-01 (nga-tu-so) mất nguồn lưới"
+              description: "Mains supply lost; cabinet is on UPS until the battery is exhausted."
+              runbook_hint: check_cabinet_circuit_breaker
+
+  - name: camera offline waits longer than the cabinet rule
+    interval: 5s
+    input_series:
+      - series: 'its_device_up{device_id="CAM-01",device_type="camera",cabinet_id="CB-01",switch_id="SW-01",site="nga-tu-so",job="its-devices",instance="its-simulator:9105"}'
+        values: '1 0x20'
+      - series: 'its_device_up{device_id="IOT-01",device_type="sensor",cabinet_id="CB-01",switch_id="SW-01",site="nga-tu-so",job="its-devices",instance="its-simulator:9105"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: ITSCameraOffline
+        exp_alerts: []
+      - eval_time: 40s
+        alertname: ITSCameraOffline
+        exp_alerts:
+          - exp_labels:
+              alertname: ITSCameraOffline
+              severity: critical
+              domain: its
+              application_id: its-traffic-network
+              service: CAM-01
+              environment: development
+              scope_type: camera
+              signal_family: its_camera_availability
+              log_type: its_device_json
+              device_id: CAM-01
+              device_type: camera
+              cabinet_id: CB-01
+              switch_id: SW-01
+              site: nga-tu-so
+              job: its-devices
+              instance: its-simulator:9105
+            exp_annotations:
+              summary: "Camera CAM-01 mất tín hiệu RTSP/Ping"
+              runbook_hint: check_camera_poe_and_cable
+      - eval_time: 40s
+        alertname: ITSSensorOffline
+        exp_alerts: []
+
+  - name: overheating warning then critical
+    interval: 5s
+    input_series:
+      - series: 'its_cabinet_temperature_celsius{cabinet_id="CB-01",site="nga-tu-so",job="its-devices",instance="its-simulator:9105"}'
+        values: '50+1x40'
+    alert_rule_test:
+      - eval_time: 60s
+        alertname: ITSCabinetOverheating
+        exp_alerts:
+          - exp_labels:
+              alertname: ITSCabinetOverheating
+              severity: warning
+              domain: its
+              application_id: its-traffic-network
+              service: CB-01
+              environment: development
+              scope_type: cabinet
+              signal_family: its_thermal
+              log_type: its_device_json
+              cabinet_id: CB-01
+              site: nga-tu-so
+              job: its-devices
+              instance: its-simulator:9105
+            exp_annotations:
+              summary: "Tủ CB-01 quá nhiệt (62.0°C)"
+              runbook_hint: check_cabinet_fan
+      - eval_time: 60s
+        alertname: ITSCabinetOverheatingCritical
+        exp_alerts: []
+      - eval_time: 120s
+        alertname: ITSCabinetOverheatingCritical
+        exp_alerts:
+          - exp_labels:
+              alertname: ITSCabinetOverheatingCritical
+              severity: critical
+              domain: its
+              application_id: its-traffic-network
+              service: CB-01
+              environment: development
+              scope_type: cabinet
+              signal_family: its_thermal
+              log_type: its_device_json
+              cabinet_id: CB-01
+              site: nga-tu-so
+              job: its-devices
+              instance: its-simulator:9105
+            exp_annotations:
+              summary: "Tủ CB-01 nhiệt độ nguy hiểm (74.0°C)"
+              runbook_hint: check_cabinet_fan
+
+  - name: lens degradation is predicted only for the degrading camera
+    interval: 5s
+    input_series:
+      - series: 'its_camera_bitrate_kbps{device_id="CAM-01",cabinet_id="CB-01",site="nga-tu-so",job="its-devices",instance="its-simulator:9105"}'
+        values: '4096-20x200'
+      - series: 'its_camera_bitrate_baseline_kbps{device_id="CAM-01",cabinet_id="CB-01",site="nga-tu-so",job="its-devices",instance="its-simulator:9105"}'
+        values: '4096x240'
+      - series: 'its_camera_bitrate_kbps{device_id="CAM-02",cabinet_id="CB-01",site="nga-tu-so",job="its-devices",instance="its-simulator:9105"}'
+        values: '4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900 4250 3900'
+      - series: 'its_camera_bitrate_baseline_kbps{device_id="CAM-02",cabinet_id="CB-01",site="nga-tu-so",job="its-devices",instance="its-simulator:9105"}'
+        values: '4096x240'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: ITSCameraLensDegradationPredicted
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: ITSCameraLensDegradationPredicted
+        exp_alerts:
+          - exp_labels:
+              alertname: ITSCameraLensDegradationPredicted
+              severity: info
+              domain: its
+              application_id: its-traffic-network
+              service: CAM-01
+              environment: development
+              scope_type: camera
+              signal_family: its_video_quality
+              log_type: its_device_json
+              predictive: "true"
+              device_id: CAM-01
+              cabinet_id: CB-01
+              site: nga-tu-so
+              job: its-devices
+              instance: its-simulator:9105
+            exp_annotations:
+              summary: "Camera CAM-01 dự báo suy giảm chất lượng hình ảnh (bẩn/mờ ống kính)"
+              runbook_hint: schedule_lens_cleaning
+
+  - name: a fresh camera series with a steep noisy start does not predict degradation
+    interval: 5s
+    input_series:
+      - series: 'its_camera_bitrate_kbps{device_id="CAM-03",cabinet_id="CB-02",site="nga-tu-vong",job="its-devices",instance="its-simulator:9105"}'
+        values: '4200 3950 3100 3000 2900 2950 3000 2980'
+      - series: 'its_camera_bitrate_baseline_kbps{device_id="CAM-03",cabinet_id="CB-02",site="nga-tu-vong",job="its-devices",instance="its-simulator:9105"}'
+        values: '3072x8'
+    alert_rule_test:
+      - eval_time: 35s
+        alertname: ITSCameraLensDegradationPredicted
+        exp_alerts: []
+
+  - name: collector down only when every target of the job is down
+    interval: 5s
+    input_series:
+      - series: 'up{job="its-devices",instance="its-simulator:9105"}'
+        values: '1 1 0x20'
+      - series: 'up{job="its-devices",instance="host.docker.internal:9105"}'
+        values: '0x22'
+      - series: 'its_collector_last_poll_timestamp_seconds{source="simulator",job="its-devices",instance="its-simulator:9105"}'
+        values: '0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90 95 100 105 110'
+    alert_rule_test:
+      - eval_time: 5s
+        alertname: ITSCollectorDown
+        exp_alerts: []
+      - eval_time: 60s
+        alertname: ITSCollectorDown
+        exp_alerts:
+          - exp_labels:
+              alertname: ITSCollectorDown
+              severity: critical
+              domain: its
+              application_id: its-traffic-network
+              service: its-collector
+              environment: development
+              scope_type: collector
+              signal_family: its_collector
+              log_type: its_device_json
+              job: its-devices
+            exp_annotations:
+              summary: "ITS collector không thu được telemetry — mọi cảnh báo thiết bị ITS có thể bị mù"
+              runbook_hint: check_its_collector
+
+  - name: collector stall is detected from a stale poll timestamp
+    interval: 5s
+    input_series:
+      - series: 'up{job="its-devices",instance="its-simulator:9105"}'
+        values: '1x40'
+      - series: 'its_collector_last_poll_timestamp_seconds{source="simulator",job="its-devices",instance="its-simulator:9105"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 60s
+        alertname: ITSCollectorDown
+        exp_alerts: []
+      - eval_time: 100s
+        alertname: ITSCollectorDown
+        exp_alerts:
+          - exp_labels:
+              alertname: ITSCollectorDown
+              severity: critical
+              domain: its
+              application_id: its-traffic-network
+              service: its-collector
+              environment: development
+              scope_type: collector
+              signal_family: its_collector
+              log_type: its_device_json
+              job: its-devices
+            exp_annotations:
+              summary: "ITS collector không thu được telemetry — mọi cảnh báo thiết bị ITS có thể bị mù"
+              runbook_hint: check_its_collector

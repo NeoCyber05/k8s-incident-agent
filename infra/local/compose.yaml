@@ -29,6 +29,7 @@ services:
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./prometheus/rules.yml:/etc/prometheus/rules.yml:ro
+      - ./prometheus/its_rules.yml:/etc/prometheus/its_rules.yml:ro
 
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
@@ -72,6 +73,34 @@ services:
       - "/etc/alloy/config.alloy"
     depends_on:
       - loki
+
+  # ITS field-device simulator + embedded collector (Prometheus :9105,
+  # control API :9106). Start with: docker compose --profile its up -d
+  its-simulator:
+    profiles: ["its"]
+    build:
+      context: ../..
+      dockerfile: infra/local/Dockerfile.backend
+    container_name: aiops-its-simulator
+    command: ["python", "-m", "aiops_its.its.simulator", "--port", "9106", "--metrics-port", "9105"]
+    restart: unless-stopped
+    ports:
+      - "9105:9105"
+      - "9106:9106"
+    environment:
+      - ITS_SIMULATOR_TOKEN=${ITS_SIMULATOR_TOKEN:-}
+    labels:
+      aiops_its_service: its-collector
+      aiops_its_environment: development
+      aiops_its_log_type: its_device_json
+    volumes:
+      - ../../src/backend:/app/src/backend
+      - ../../config:/app/config:ro
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:9106/healthz')\""]
+      interval: 5s
+      timeout: 3s
+      retries: 5
 
   postgres:
     image: postgres:16-alpine
@@ -122,6 +151,9 @@ services:
       - PROVIDER_GATEWAY_ENABLED=${PROVIDER_GATEWAY_ENABLED:-false}
       - PROVIDER_RUNNER_TOKEN=${PROVIDER_RUNNER_TOKEN:-local-provider-runner-token}
       - ACTIONS_OPERATOR_TOKEN=${ACTIONS_OPERATOR_TOKEN:-aiops-its-actions-operator-local}
+      - ITS_MODULE_ENABLED=${ITS_MODULE_ENABLED:-false}
+      - ITS_SYMPTOM_PROMOTION_GRACE_SECONDS=${ITS_SYMPTOM_PROMOTION_GRACE_SECONDS:-60}
+      - INCIDENT_CLOSE_GRACE_SECONDS=${INCIDENT_CLOSE_GRACE_SECONDS:-600}
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health/live')\""]
       interval: 5s
@@ -144,6 +176,9 @@ services:
       - ACTION_RUNNER_TOKEN=${ACTION_RUNNER_TOKEN:-aiops-its-action-runner-local}
       - ACTION_TARGETS_PATH=/app/config/actions/targets.yaml
       - KUBECONFIG=/kube/config
+      - ITS_MODULE_ENABLED=${ITS_MODULE_ENABLED:-false}
+      - ITS_SIMULATOR_URL=${ITS_SIMULATOR_URL:-http://its-simulator:9106}
+      - ITS_SIMULATOR_TOKEN=${ITS_SIMULATOR_TOKEN:-}
     volumes:
       - ../../src/backend:/app/src/backend
       - ../../config:/app/config:ro
@@ -251,6 +286,7 @@ services:
       - RCA_WORKER_CONCURRENCY=${RCA_WORKER_CONCURRENCY:-2}
       - RCA_LEASE_SECONDS=${RCA_LEASE_SECONDS:-300}
       - RCA_METRICS_PORT=${RCA_METRICS_PORT:-9101}
+      - ITS_MODULE_ENABLED=${ITS_MODULE_ENABLED:-false}
     volumes:
       - ../../src/backend:/app/src/backend
       - ../../config:/app/config
@@ -328,8 +364,10 @@ services:
       - NOTIFICATION_WORKER_CONCURRENCY=${NOTIFICATION_WORKER_CONCURRENCY:-8}
       - NOTIFICATION_LEASE_SECONDS=${NOTIFICATION_LEASE_SECONDS:-60}
       - NOTIFICATION_METRICS_PORT=${NOTIFICATION_METRICS_PORT:-9102}
+      - ITS_MODULE_ENABLED=${ITS_MODULE_ENABLED:-false}
     volumes:
       - ../../src/backend:/app/src/backend
+      - ../../config:/app/config:ro
     depends_on:
       postgres:
         condition: service_healthy

@@ -86,3 +86,21 @@ def test_blank_fingerprint_raises_value_error():
 
     with pytest.raises(ValueError, match="fingerprint"):
         policy.key_for(CorrelationInput("", "hotel-reservation"))
+
+
+def test_topology_scope_ranks_after_explicit_and_benchmark_before_group_key():
+    policy = IncidentCorrelationPolicy(use_alertmanager_group_key=True)
+    scoped = CorrelationInput(
+        fingerprint="fp-1",
+        target_id="its-traffic-network",
+        labels={},
+        alertmanager_group_key="{site=nga-tu-so}",
+        topology_scope="nga-tu-so",
+    )
+    assert policy.key_for(scoped) == "topology:its-traffic-network:nga-tu-so"
+    explicit = CorrelationInput(
+        "fp-1", "its-traffic-network", {"incident_id": "INC-1"}, None, topology_scope="nga-tu-so"
+    )
+    assert policy.key_for(explicit) == "external:its-traffic-network:INC-1"
+    blank = CorrelationInput("fp-1", "its-traffic-network", {}, None, topology_scope="  ")
+    assert policy.key_for(blank) == "fingerprint:its-traffic-network:fp-1"

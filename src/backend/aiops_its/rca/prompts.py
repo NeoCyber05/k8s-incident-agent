@@ -17,10 +17,34 @@ CRITICAL INSTRUCTIONS AND SAFETY RULES:
 """
 
 
+# Appended to the user prompt for ITS field-device alerts only; the generic
+# system prompt and its safety rules stay unchanged for every domain.
+ITS_DOMAIN_BLOCK = """ITS FIELD-INFRASTRUCTURE ANALYSIS RULES (Patient 0 method):
+- Dependency hierarchy: Tuyến đường -> Ngã tư (site) -> Tủ kỹ thuật (cabinet: mains power, UPS, fan) -> Switch PoE -> Camera RTSP / Sensor; the switch also depends on the site uplink (fiber backhaul).
+- Identify Patient 0: the earliest and MOST UPSTREAM component whose failure is proven by evidence. Several devices behind the same cabinet/switch/uplink failing together points to that shared dependency, not to each device.
+- A single device failing while its siblings and upstream dependencies are healthy is a LOCAL fault (camera hardware, cable, RJ45 jack, PoE port) — say so explicitly.
+- Use the TOPOLOGY evidence item (ev-topology-...) for dependencies, live state and the deterministic blast radius. Do not invent devices, cabinets or sites that are not listed there.
+- Separate facts (cited evidence) from inference; for the rank-1 root cause fill `causal_chain` with ordered links from Patient 0 to the alerting component, each citing evidence_ids where possible.
+- Prefer field actions: kiểm tra aptomat/nguồn lưới tủ, thời lượng UPS, quạt tản nhiệt, reset cổng PoE, kiểm tra cáp quang uplink, cử đội hiện trường. Device-affecting actions are HUMAN-APPROVED recommendations only.
+"""
+
+ITS_CAUSAL_CHAIN_EXAMPLE = """,
+      "causal_chain": [
+        {"from_node": "CB-01", "to_node": "SW-01", "mechanism": "Mất nguồn lưới, UPS cạn nên switch PoE mất điện", "evidence_ids": ["ev-topology-..."]}
+      ]"""
+
+
+def is_its_alert(alert: AlertRecord) -> bool:
+    return str((alert.labels or {}).get("domain", "")).lower() == "its"
+
+
 def build_user_prompt(alert: AlertRecord, bundle: EvidenceBundle) -> str:
+    its = is_its_alert(alert)
+    domain_block = f"\n{ITS_DOMAIN_BLOCK}" if its else ""
+    causal_chain_example = ITS_CAUSAL_CHAIN_EXAMPLE if its else ""
     return f"""Please perform Root Cause Analysis for the following firing alert.
 QUAN TRỌNG: Hãy phân tích và trả lời tất cả các trường giải thích, tóm tắt và hành động khuyến nghị hoàn toàn bằng Tiếng Việt.
-
+{domain_block}
 ALERT METADATA:
 - Alert Name: {alert.alert_name}
 - Service: {alert.service}
@@ -46,7 +70,7 @@ Generate a JSON object matching this schema:
       "title": "Tiêu đề ngắn gọn về nguyên nhân bằng tiếng Việt",
       "explanation": "Giải thích chi tiết nguyên nhân sự cố dựa trên bằng chứng bằng tiếng Việt",
       "confidence": 0.85,
-      "evidence_ids": ["ev-metric-...", "ev-log-..."]
+      "evidence_ids": ["ev-metric-...", "ev-log-..."]{causal_chain_example}
     }}
   ],
   "suggested_actions": [

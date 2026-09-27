@@ -25,7 +25,7 @@ export function queryKeysForSseEvent(
 ): SseQueryTarget[] {
   if (!INVALIDATING_EVENTS.has(eventType)) return [];
 
-  if (eventType === 'incident.updated') return [{ queryKey: ['incidents'] }];
+  if (eventType === 'incident.updated') return [{ queryKey: ['incidents'] }, { queryKey: ['its', 'incidents'] }];
 
   const targets: SseQueryTarget[] = [
     { queryKey: ['alerts'] },

@@ -218,6 +218,14 @@ class Settings(BaseSettings):
     ONCALL_WEBHOOK_URL: str | None = None
     ONCALL_TIMEOUT_SECONDS: float = 5.0
 
+    # ITS / IoT field-device module. Opt-in so the generic alert-to-RCA flow is
+    # unchanged unless the topology-aware correlation is explicitly enabled.
+    ITS_MODULE_ENABLED: bool = False
+    ITS_TOPOLOGY_PATH: str | None = None
+    ITS_INHIBITION_RULES_PATH: str | None = None
+    ITS_SYMPTOM_PROMOTION_GRACE_SECONDS: int = Field(default=60, ge=0, le=86400)
+    ITS_SIMULATOR_URL: str = "http://its-simulator:9106"
+
     # UI Settings
     UI_BASE_URL: str = "http://localhost:3000"
 

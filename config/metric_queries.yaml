@@ -13,3 +13,28 @@ metric_queries:
     query: 'app:http_errors:ratio1m{service="{service}",environment="{environment}"}'
   aiopslab_request_rate:
     query: 'app:http_requests:rate1m{service="{service}",environment="{environment}"}'
+
+  # ITS field devices. {service} carries the topology node id of the alert
+  # (device, cabinet, switch or uplink) and is sanitized before interpolation.
+  its_cabinet_power:
+    query: 'its_cabinet_power_supply_ok{cabinet_id="{service}"}'
+  its_cabinet_ups:
+    query: 'its_cabinet_ups_battery_ratio{cabinet_id="{service}"}'
+  its_cabinet_temperature:
+    query: 'its_cabinet_temperature_celsius{cabinet_id="{service}"}'
+  its_cabinet_fan:
+    query: 'its_cabinet_fan_rpm{cabinet_id="{service}"}'
+  its_device_availability:
+    query: 'its_device_up{device_id="{service}"}'
+  its_device_poe:
+    query: 'its_switch_port_poe_watts{device_id="{service}"}'
+  its_camera_bitrate:
+    query: 'its_camera_bitrate_kbps{device_id="{service}"}'
+  its_camera_frame_drop:
+    query: 'its_camera_frame_drop_ratio{device_id="{service}"}'
+  its_switch_availability:
+    query: 'its_switch_up{switch_id="{service}"}'
+  its_uplink_availability:
+    query: 'its_uplink_up{uplink_id="{service}"}'
+  its_collector_freshness:
+    query: 'time() - its_collector_last_poll_timestamp_seconds'

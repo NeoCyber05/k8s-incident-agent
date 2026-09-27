@@ -1,0 +1,55 @@
+"""Run the ITS simulator: ``python -m aiops_its.its.simulator``."""
+
+from __future__ import annotations
+
+import argparse
+
+from prometheus_client import start_http_server
+import uvicorn
+
+from aiops_its.its.collector.exporter import FieldMetricsCollector, build_registry
+from aiops_its.its.collector.sources import SimulatorSource
+from aiops_its.its.simulator.app import SimulatorRuntime, create_simulator_app
+from aiops_its.its.simulator.engine import FieldSimulator
+from aiops_its.its.simulator.scenarios import (
+    ScenarioRunner,
+    default_scenarios_path,
+    load_scenarios,
+    validate_against_topology,
+)
+from aiops_its.its.topology import default_topology_path, load_topology
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="aiops-its ITS field-device simulator")
+    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--port", type=int, default=9106, help="control API port")
+    parser.add_argument("--metrics-port", type=int, default=9105, help="Prometheus exporter port")
+    parser.add_argument("--topology", default=None, help="topology YAML (default: config/its_topology.yaml)")
+    parser.add_argument("--scenarios", default=None, help="scenario catalog (default: config/its_scenarios.yaml)")
+    parser.add_argument("--seed", type=int, default=7)
+    parser.add_argument("--time-scale", type=float, default=1.0, help="simulated seconds per real second")
+    parser.add_argument("--tick-seconds", type=float, default=1.0)
+    args = parser.parse_args(argv)
+
+    topology = load_topology(args.topology or default_topology_path())
+    simulator = FieldSimulator(topology, seed=args.seed, time_scale=args.time_scale)
+    catalog = load_scenarios(args.scenarios or default_scenarios_path())
+    validate_against_topology(catalog, simulator)
+
+    source = SimulatorSource(simulator)
+    metrics = FieldMetricsCollector(topology, source_name=source.name)
+    start_http_server(args.metrics_port, addr=args.host, registry=build_registry(metrics))
+
+    runtime = SimulatorRuntime(
+        simulator,
+        ScenarioRunner(simulator, catalog),
+        metrics,
+        source=source,
+        tick_seconds=args.tick_seconds,
+    )
+    uvicorn.run(create_simulator_app(runtime), host=args.host, port=args.port, log_level="warning")
+
+
+if __name__ == "__main__":
+    main()

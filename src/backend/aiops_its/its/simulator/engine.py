@@ -1,0 +1,329 @@
+"""Deterministic ITS field-device simulator (test double for real devices).
+
+Ground truth lives here; observable state is *derived* from the topology, so
+a cabinet power loss propagates to its switch and every device behind it
+without any scenario listing those devices explicitly.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import math
+import random
+import time
+from typing import Any, Literal
+
+from aiops_its.its.readings import (
+    CabinetReading,
+    DeviceReading,
+    FieldSnapshot,
+    SwitchReading,
+    UplinkReading,
+)
+from aiops_its.its.topology import Topology
+
+DeviceFault = Literal["none", "poe_hang", "hardware"]
+
+AMBIENT_CELSIUS = 34.0
+FAN_COOLING_CELSIUS = 0.0
+FAN_FAILED_HEATING_CELSIUS = 36.0
+THERMAL_TIME_CONSTANT_S = 120.0
+NOMINAL_FAN_RPM = 2400.0
+CAMERA_FPS = 25.0
+DEFAULT_BITRATE_KBPS = 4096.0
+SENSOR_POE_WATTS = 3.5
+CAMERA_POE_WATTS = 9.5
+
+
+class SimulatorError(ValueError):
+    """Raised for invalid fault injection or device actions."""
+
+
+@dataclass
+class CabinetTruth:
+    grid_ok: bool = True
+    ups_capacity_s: float = 1200.0
+    ups_remaining_s: float = 1200.0
+    temperature: float = AMBIENT_CELSIUS
+    fan_ok: bool = True
+
+
+@dataclass
+class DeviceTruth:
+    fault: DeviceFault = "none"
+    lens_factor: float = 1.0
+    lens_drop_per_minute: float = 0.0
+    flap_period_s: float = 0.0
+    frame_drop_base: float = 0.002
+
+
+@dataclass
+class SimulatorState:
+    cabinets: dict[str, CabinetTruth] = field(default_factory=dict)
+    devices: dict[str, DeviceTruth] = field(default_factory=dict)
+    uplinks_ok: dict[str, bool] = field(default_factory=dict)
+    switches_ok: dict[str, bool] = field(default_factory=dict)
+    collector_stalled: bool = False
+
+
+class FieldSimulator:
+    def __init__(self, topology: Topology, *, seed: int = 7, time_scale: float = 1.0) -> None:
+        if time_scale <= 0:
+            raise SimulatorError("time_scale must be positive")
+        self.topology = topology
+        self.seed = seed
+        self.time_scale = time_scale
+        self.sim_seconds = 0.0
+        self._rng = random.Random(seed)
+        self.state = self._initial_state()
+
+    def _initial_state(self) -> SimulatorState:
+        state = SimulatorState()
+        for cabinet in self.topology.nodes("cabinet"):
+            capacity = float(cabinet.attributes.get("ups_capacity_min", 20)) * 60.0
+            state.cabinets[cabinet.id] = CabinetTruth(ups_capacity_s=capacity, ups_remaining_s=capacity)
+        for device in self.topology.devices():
+            state.devices[device.id] = DeviceTruth()
+        for uplink in self.topology.nodes("uplink"):
+            state.uplinks_ok[uplink.id] = True
+        for switch in self.topology.nodes("switch"):
+            state.switches_ok[switch.id] = True
+        return state
+
+    def reseed(self, seed: int) -> None:
+        self.seed = seed
+        self._rng = random.Random(seed)
+
+    # -- time -------------------------------------------------------------
+
+    def advance(self, real_seconds: float) -> None:
+        dt = max(0.0, real_seconds) * self.time_scale
+        if dt == 0:
+            return
+        self.sim_seconds += dt
+        for cabinet in self.state.cabinets.values():
+            if cabinet.grid_ok:
+                cabinet.ups_remaining_s = min(cabinet.ups_capacity_s, cabinet.ups_remaining_s + dt * 0.2)
+            else:
+                cabinet.ups_remaining_s = max(0.0, cabinet.ups_remaining_s - dt)
+            powered = cabinet.grid_ok or cabinet.ups_remaining_s > 0
+            target = AMBIENT_CELSIUS + (
+                FAN_COOLING_CELSIUS if cabinet.fan_ok or not powered else FAN_FAILED_HEATING_CELSIUS
+            )
+            alpha = 1.0 - math.exp(-dt / THERMAL_TIME_CONSTANT_S)
+            cabinet.temperature += (target - cabinet.temperature) * alpha
+        for device in self.state.devices.values():
+            if device.lens_drop_per_minute > 0:
+                device.lens_factor = max(0.05, device.lens_factor - device.lens_drop_per_minute * dt / 60.0)
+
+    # -- derived observable state ----------------------------------------
+
+    def cabinet_powered(self, cabinet_id: str) -> bool:
+        cabinet = self.state.cabinets[cabinet_id]
+        return cabinet.grid_ok or cabinet.ups_remaining_s > 0
+
+    def switch_up(self, switch_id: str) -> bool:
+        node = self.topology.node(switch_id)
+        cabinet_id = self.topology.cabinet_of(switch_id)
+        uplinks = [parent for parent in node.parents if self.topology.node(parent).kind == "uplink"]
+        return (
+            self.state.switches_ok[switch_id]
+            and cabinet_id is not None
+            and self.cabinet_powered(cabinet_id)
+            and all(self.state.uplinks_ok[uplink] for uplink in uplinks)
+        )
+
+    def device_up(self, device_id: str) -> bool:
+        node = self.topology.node(device_id)
+        truth = self.state.devices[device_id]
+        if truth.fault != "none" or not self.switch_up(node.parents[0]):
+            return False
+        if truth.flap_period_s > 0:
+            return int(self.sim_seconds // truth.flap_period_s) % 2 == 0
+        return True
+
+    def snapshot(self, now: float | None = None) -> FieldSnapshot:
+        taken_at = time.time() if now is None else now
+        devices: list[DeviceReading] = []
+        for node in self.topology.devices():
+            truth = self.state.devices[node.id]
+            switch_id = node.parents[0]
+            cabinet_id = self.topology.cabinet_of(node.id) or ""
+            up = self.device_up(node.id)
+            powered_port = self.cabinet_powered(cabinet_id) and self.state.switches_ok[switch_id]
+            base_watts = CAMERA_POE_WATTS if node.device_type == "camera" else SENSOR_POE_WATTS
+            poe_watts = 0.0
+            if powered_port and truth.fault != "poe_hang":
+                poe_watts = round(base_watts * (1 + self._rng.gauss(0, 0.02)), 2)
+            reading: dict[str, Any] = {
+                "device_id": node.id,
+                "device_type": node.device_type or "unknown",
+                "site": node.site_id,
+                "cabinet_id": cabinet_id,
+                "switch_id": switch_id,
+                "port": str(node.attributes.get("switch_port", "")),
+                "up": up,
+                "poe_watts": poe_watts,
+            }
+            if node.device_type == "camera":
+                baseline = float(node.attributes.get("baseline_bitrate_kbps", DEFAULT_BITRATE_KBPS))
+                reading["baseline_bitrate_kbps"] = baseline
+                if up:
+                    noise = 1 + self._rng.gauss(0, 0.03)
+                    reading["bitrate_kbps"] = round(max(0.0, baseline * truth.lens_factor * noise), 1)
+                    drop = truth.frame_drop_base + (1 - truth.lens_factor) * 0.05
+                    drop = min(1.0, max(0.0, drop + self._rng.gauss(0, 0.001)))
+                    reading["frame_drop_ratio"] = round(drop, 4)
+                    reading["fps"] = round(CAMERA_FPS * (1 - drop), 2)
+            devices.append(DeviceReading(**reading))
+
+        cabinets = []
+        for node in self.topology.nodes("cabinet"):
+            truth = self.state.cabinets[node.id]
+            powered = self.cabinet_powered(node.id)
+            fan_rpm = 0.0
+            if powered and truth.fan_ok:
+                fan_rpm = round(NOMINAL_FAN_RPM * (1 + self._rng.gauss(0, 0.02)), 0)
+            cabinets.append(
+                CabinetReading(
+                    cabinet_id=node.id,
+                    site=node.site_id,
+                    power_supply_ok=truth.grid_ok,
+                    ups_battery_ratio=round(truth.ups_remaining_s / truth.ups_capacity_s, 4),
+                    temperature_celsius=round(truth.temperature + self._rng.gauss(0, 0.2), 2),
+                    fan_rpm=fan_rpm,
+                )
+            )
+
+        switches = [
+            SwitchReading(
+                switch_id=node.id,
+                site=node.site_id,
+                cabinet_id=self.topology.cabinet_of(node.id) or "",
+                up=self.switch_up(node.id),
+            )
+            for node in self.topology.nodes("switch")
+        ]
+        uplinks = [
+            UplinkReading(uplink_id=node.id, site=node.site_id, up=self.state.uplinks_ok[node.id])
+            for node in self.topology.nodes("uplink")
+        ]
+        return FieldSnapshot(
+            taken_at=taken_at,
+            devices=tuple(devices),
+            cabinets=tuple(cabinets),
+            switches=tuple(switches),
+            uplinks=tuple(uplinks),
+            metadata={"sim_seconds": round(self.sim_seconds, 3), "seed": self.seed},
+        )
+
+    # -- fault injection --------------------------------------------------
+
+    def _require(self, node_id: str, kind: str):
+        node = self.topology.get(node_id)
+        if node is None or node.kind != kind:
+            raise SimulatorError(f"{node_id!r} is not a known {kind}")
+        return node
+
+    def grid_off(self, cabinet_id: str, ups_remaining_ratio: float | None = None) -> None:
+        self._require(cabinet_id, "cabinet")
+        cabinet = self.state.cabinets[cabinet_id]
+        cabinet.grid_ok = False
+        if ups_remaining_ratio is not None:
+            ratio = min(1.0, max(0.0, float(ups_remaining_ratio)))
+            cabinet.ups_remaining_s = cabinet.ups_capacity_s * ratio
+
+    def grid_on(self, cabinet_id: str) -> None:
+        self._require(cabinet_id, "cabinet")
+        self.state.cabinets[cabinet_id].grid_ok = True
+
+    def fan_fail(self, cabinet_id: str) -> None:
+        self._require(cabinet_id, "cabinet")
+        self.state.cabinets[cabinet_id].fan_ok = False
+
+    def uplink_down(self, uplink_id: str) -> None:
+        self._require(uplink_id, "uplink")
+        self.state.uplinks_ok[uplink_id] = False
+
+    def switch_fail(self, switch_id: str) -> None:
+        self._require(switch_id, "switch")
+        self.state.switches_ok[switch_id] = False
+
+    def device_fail(self, device_id: str, mode: DeviceFault = "poe_hang") -> None:
+        self._require(device_id, "device")
+        if mode not in ("poe_hang", "hardware"):
+            raise SimulatorError(f"unsupported device fault {mode!r}")
+        self.state.devices[device_id].fault = mode
+
+    def lens_degrade(self, device_id: str, drop_per_minute: float = 0.01) -> None:
+        node = self._require(device_id, "device")
+        if node.device_type != "camera":
+            raise SimulatorError(f"{device_id} is not a camera")
+        self.state.devices[device_id].lens_drop_per_minute = max(0.0, float(drop_per_minute))
+
+    def flap(self, device_id: str, period_s: float = 10.0) -> None:
+        self._require(device_id, "device")
+        self.state.devices[device_id].flap_period_s = max(1.0, float(period_s))
+
+    def collector_stall(self, stalled: bool = True) -> None:
+        self.state.collector_stalled = bool(stalled)
+
+    def recover(self) -> None:
+        """Clear every injected fault; physical state (heat, battery) relaxes over time."""
+        for cabinet in self.state.cabinets.values():
+            cabinet.grid_ok = True
+            cabinet.fan_ok = True
+        for device in self.state.devices.values():
+            device.fault = "none"
+            device.lens_factor = 1.0
+            device.lens_drop_per_minute = 0.0
+            device.flap_period_s = 0.0
+        for key in self.state.uplinks_ok:
+            self.state.uplinks_ok[key] = True
+        for key in self.state.switches_ok:
+            self.state.switches_ok[key] = True
+        self.state.collector_stalled = False
+
+    # -- remediation actions (targets of the Action Control Plane) --------
+
+    def reset_poe_port(self, device_id: str) -> dict[str, Any]:
+        self._require(device_id, "device")
+        truth = self.state.devices[device_id]
+        recovered = truth.fault == "poe_hang"
+        if recovered:
+            truth.fault = "none"
+        return {"device_id": device_id, "action": "reset_poe_port", "recovered": recovered, "up": self.device_up(device_id)}
+
+    def reboot_device(self, device_id: str) -> dict[str, Any]:
+        self._require(device_id, "device")
+        truth = self.state.devices[device_id]
+        recovered = truth.fault == "poe_hang" or truth.flap_period_s > 0
+        truth.flap_period_s = 0.0
+        if truth.fault == "poe_hang":
+            truth.fault = "none"
+        return {"device_id": device_id, "action": "reboot_device", "recovered": recovered, "up": self.device_up(device_id)}
+
+    def fault_summary(self) -> dict[str, Any]:
+        return {
+            "cabinets": {
+                key: {
+                    "grid_ok": value.grid_ok,
+                    "fan_ok": value.fan_ok,
+                    "ups_remaining_s": round(value.ups_remaining_s, 1),
+                    "temperature": round(value.temperature, 2),
+                }
+                for key, value in self.state.cabinets.items()
+            },
+            "devices": {
+                key: {
+                    "fault": value.fault,
+                    "lens_factor": round(value.lens_factor, 4),
+                    "flap_period_s": value.flap_period_s,
+                }
+                for key, value in self.state.devices.items()
+                if value.fault != "none" or value.lens_factor < 1 or value.flap_period_s
+            },
+            "uplinks_ok": dict(self.state.uplinks_ok),
+            "switches_ok": dict(self.state.switches_ok),
+            "collector_stalled": self.state.collector_stalled,
+        }

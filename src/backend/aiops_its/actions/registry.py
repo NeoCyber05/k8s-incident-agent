@@ -92,6 +92,10 @@ class SubmitMitigationArgs(_StrictArgs):
     pass
 
 
+class ItsDeviceActionArgs(_StrictArgs):
+    device_id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+
+
 class ActionNotRegistered(KeyError):
     """Raised when an action name or version is not registered."""
 
@@ -161,6 +165,7 @@ def _write(
 
 
 _WORKLOAD_KINDS = {"resource_kinds": ["Deployment", "StatefulSet"]}
+_ITS_DEVICE_KINDS = {"resource_kinds": ["Camera", "Sensor", "Controller"]}
 
 
 def build_default_action_registry() -> ActionRegistry:
@@ -318,6 +323,26 @@ def build_default_action_registry() -> ActionRegistry:
             executor_kind="aiopslab",
             required_capability="aiopslab.runtime.submit",
             verification_kind="benchmark_submission",
+        ),
+        _write(
+            name="its_reset_poe_port",
+            arguments_schema=ItsDeviceActionArgs,
+            risk=ActionRisk.LOW,
+            risk_explanation="Power-cycles one switch PoE port; the attached field device reboots (about 1 minute outage).",
+            executor_kind="its",
+            required_capability="its.field.poe_reset",
+            verification_kind="its_device_up",
+            target_constraints=_ITS_DEVICE_KINDS,
+        ),
+        _write(
+            name="its_reboot_device",
+            arguments_schema=ItsDeviceActionArgs,
+            risk=ActionRisk.MEDIUM,
+            risk_explanation="Reboots a field camera or sensor; its video or counting data is lost while it restarts.",
+            executor_kind="its",
+            required_capability="its.field.reboot",
+            verification_kind="its_device_up",
+            target_constraints=_ITS_DEVICE_KINDS,
         ),
     ):
         registry.register(definition)

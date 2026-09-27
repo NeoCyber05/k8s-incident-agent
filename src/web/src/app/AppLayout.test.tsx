@@ -65,6 +65,7 @@ describe('AppLayout', () => {
     expect(opLinks.map((l) => l.textContent?.trim())).toEqual([
       'Sự cố',
       'Tổng quan',
+      'Bản đồ ITS',
       'Mục tiêu vận hành',
       'Trợ lý AI',
     ]);

@@ -17,3 +17,36 @@ signal_families:
     metric_templates: [http_requests_5xx_rate]
     log_templates: [error_logs]
     dependency_depth: 0
+
+  # ITS field-device families. Alert rules set signal_family explicitly; the
+  # alert-name aliases below only cover payloads that omit it.
+  its_power:
+    alerts: [ITSCabinetPowerFailure]
+    metric_templates: [its_cabinet_power, its_cabinet_ups, its_cabinet_temperature]
+    log_templates: [its_device_events]
+    dependency_depth: 1
+  its_network:
+    alerts: [ITSSwitchDown, ITSUplinkDown]
+    metric_templates: [its_switch_availability, its_uplink_availability]
+    log_templates: [its_device_events]
+    dependency_depth: 1
+  its_camera_availability:
+    alerts: [ITSCameraOffline, ITSSensorOffline]
+    metric_templates: [its_device_availability, its_device_poe, its_camera_bitrate]
+    log_templates: [its_device_events]
+    dependency_depth: 1
+  its_video_quality:
+    alerts: [ITSCameraLensDegradationPredicted, ITSCameraFrameDrop]
+    metric_templates: [its_camera_bitrate, its_camera_frame_drop]
+    log_templates: [its_device_events]
+    dependency_depth: 0
+  its_thermal:
+    alerts: [ITSCabinetOverheating, ITSCabinetOverheatingCritical]
+    metric_templates: [its_cabinet_temperature, its_cabinet_fan]
+    log_templates: [its_device_events]
+    dependency_depth: 1
+  its_collector:
+    alerts: [ITSCollectorDown]
+    metric_templates: [its_collector_freshness]
+    log_templates: [its_device_events]
+    dependency_depth: 0

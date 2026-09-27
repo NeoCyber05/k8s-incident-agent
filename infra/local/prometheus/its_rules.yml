@@ -1,0 +1,195 @@
+# ITS field-infrastructure alerts (demo timing profile).
+#
+# Every rule sets service/environment/application_id so ingestion does not fall
+# back to "unknown-service", signal_family so evidence planning uses ITS
+# metric/log intents, and log_type so Loki evidence uses the ITS event profile.
+# Upstream causes use a shorter `for` than their downstream symptoms so the
+# cause usually reaches aiops-its first; the backend still handles the reverse.
+#
+# Prod-like profile: scrape 15-30s; for 1-2m on availability rules; lens
+# prediction over avg_over_time(...[1h])[6h] with a 7-day horizon.
+groups:
+  - name: its-infrastructure
+    rules:
+      - alert: ITSCabinetPowerFailure
+        expr: its_cabinet_power_supply_ok == 0
+        for: 15s
+        labels:
+          severity: critical
+          domain: its
+          application_id: its-traffic-network
+          service: "{{ $labels.cabinet_id }}"
+          environment: development
+          scope_type: cabinet
+          signal_family: its_power
+          log_type: its_device_json
+        annotations:
+          summary: "Tủ kỹ thuật {{ $labels.cabinet_id }} ({{ $labels.site }}) mất nguồn lưới"
+          description: "Mains supply lost; cabinet is on UPS until the battery is exhausted."
+          runbook_hint: check_cabinet_circuit_breaker
+
+      - alert: ITSUplinkDown
+        expr: its_uplink_up == 0
+        for: 15s
+        labels:
+          severity: critical
+          domain: its
+          application_id: its-traffic-network
+          service: "{{ $labels.uplink_id }}"
+          environment: development
+          scope_type: uplink
+          signal_family: its_network
+          log_type: its_device_json
+        annotations:
+          summary: "Uplink {{ $labels.uplink_id }} ({{ $labels.site }}) mất kết nối"
+          runbook_hint: check_fiber_uplink
+
+      - alert: ITSSwitchDown
+        expr: its_switch_up == 0
+        for: 20s
+        labels:
+          severity: critical
+          domain: its
+          application_id: its-traffic-network
+          service: "{{ $labels.switch_id }}"
+          environment: development
+          scope_type: switch
+          signal_family: its_network
+          log_type: its_device_json
+        annotations:
+          summary: "Switch PoE {{ $labels.switch_id }} (tủ {{ $labels.cabinet_id }}) không phản hồi"
+          runbook_hint: check_switch_power_and_uplink
+
+      - alert: ITSCameraOffline
+        expr: its_device_up{device_type="camera"} == 0
+        for: 30s
+        labels:
+          severity: critical
+          domain: its
+          application_id: its-traffic-network
+          service: "{{ $labels.device_id }}"
+          environment: development
+          scope_type: camera
+          signal_family: its_camera_availability
+          log_type: its_device_json
+        annotations:
+          summary: "Camera {{ $labels.device_id }} mất tín hiệu RTSP/Ping"
+          runbook_hint: check_camera_poe_and_cable
+
+      - alert: ITSSensorOffline
+        expr: its_device_up{device_type="sensor"} == 0
+        for: 30s
+        labels:
+          severity: warning
+          domain: its
+          application_id: its-traffic-network
+          service: "{{ $labels.device_id }}"
+          environment: development
+          scope_type: sensor
+          signal_family: its_camera_availability
+          log_type: its_device_json
+        annotations:
+          summary: "Cảm biến {{ $labels.device_id }} không phản hồi"
+          runbook_hint: check_sensor_poe_and_cable
+
+      - alert: ITSCameraFrameDrop
+        expr: its_camera_frame_drop_ratio > 0.1
+        for: 2m
+        labels:
+          severity: warning
+          domain: its
+          application_id: its-traffic-network
+          service: "{{ $labels.device_id }}"
+          environment: development
+          scope_type: camera
+          signal_family: its_video_quality
+          log_type: its_device_json
+        annotations:
+          summary: "Camera {{ $labels.device_id }} rớt khung hình {{ $value | humanizePercentage }}"
+          runbook_hint: check_camera_stream_quality
+
+      - alert: ITSCabinetOverheating
+        expr: its_cabinet_temperature_celsius > 55
+        for: 30s
+        labels:
+          severity: warning
+          domain: its
+          application_id: its-traffic-network
+          service: "{{ $labels.cabinet_id }}"
+          environment: development
+          scope_type: cabinet
+          signal_family: its_thermal
+          log_type: its_device_json
+        annotations:
+          summary: "Tủ {{ $labels.cabinet_id }} quá nhiệt ({{ $value | printf \"%.1f\" }}°C)"
+          runbook_hint: check_cabinet_fan
+
+      - alert: ITSCabinetOverheatingCritical
+        expr: its_cabinet_temperature_celsius > 65
+        for: 30s
+        labels:
+          severity: critical
+          domain: its
+          application_id: its-traffic-network
+          service: "{{ $labels.cabinet_id }}"
+          environment: development
+          scope_type: cabinet
+          signal_family: its_thermal
+          log_type: its_device_json
+        annotations:
+          summary: "Tủ {{ $labels.cabinet_id }} nhiệt độ nguy hiểm ({{ $value | printf \"%.1f\" }}°C)"
+          runbook_hint: check_cabinet_fan
+
+      - alert: ITSCameraLensDegradationPredicted
+        # Demo profile: 15m trend extrapolated 1h ahead against 60% of the
+        # commissioned bitrate. Guards against false positives from noise:
+        #  - the 15m window must be mostly populated (a fresh series with a
+        #    handful of +/-3% samples extrapolates to wild slopes), and
+        #  - the 5m average must already be below 90% of the baseline.
+        # Unreachable cameras have no bitrate series and never trigger this rule.
+        expr: >
+          (
+            predict_linear(its_camera_bitrate_kbps[15m], 3600)
+              < on(device_id) group_left() (0.6 * its_camera_bitrate_baseline_kbps)
+          )
+          and on(device_id)
+          (
+            avg_over_time(its_camera_bitrate_kbps[5m])
+              < on(device_id) group_left() (0.9 * its_camera_bitrate_baseline_kbps)
+          )
+          and on(device_id)
+          (count_over_time(its_camera_bitrate_kbps[15m]) >= 120)
+        for: 2m
+        labels:
+          severity: info
+          domain: its
+          application_id: its-traffic-network
+          service: "{{ $labels.device_id }}"
+          environment: development
+          scope_type: camera
+          signal_family: its_video_quality
+          log_type: its_device_json
+          predictive: "true"
+        annotations:
+          summary: "Camera {{ $labels.device_id }} dự báo suy giảm chất lượng hình ảnh (bẩn/mờ ống kính)"
+          runbook_hint: schedule_lens_cleaning
+
+      - alert: ITSCollectorDown
+        # Aggregate per job so swapping/adding collector targets never pages for
+        # a single idle target; down only when no target of the job is up.
+        expr: >
+          max by (job) (up{job="its-devices"}) == 0
+          or (time() - max by (job) (its_collector_last_poll_timestamp_seconds)) > 60
+        for: 30s
+        labels:
+          severity: critical
+          domain: its
+          application_id: its-traffic-network
+          service: its-collector
+          environment: development
+          scope_type: collector
+          signal_family: its_collector
+          log_type: its_device_json
+        annotations:
+          summary: "ITS collector không thu được telemetry — mọi cảnh báo thiết bị ITS có thể bị mù"
+          runbook_hint: check_its_collector

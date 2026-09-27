@@ -468,7 +468,7 @@ class RcaService:
 
                     invalid_cites = []
                     for cause in analysis_result.root_causes:
-                        for cite_id in cause.evidence_ids:
+                        for cite_id in cause.cited_evidence_ids():
                             if cite_id not in available_evidence_ids:
                                 invalid_cites.append(cite_id)
 
@@ -592,6 +592,16 @@ class RcaService:
                                 evidence_id_mapping.get(evidence_id, evidence_id)
                                 for evidence_id in rc.evidence_ids
                             ],
+                            "causal_chain": [
+                                {
+                                    **link.model_dump(),
+                                    "evidence_ids": [
+                                        evidence_id_mapping.get(evidence_id, evidence_id)
+                                        for evidence_id in link.evidence_ids
+                                    ],
+                                }
+                                for link in rc.causal_chain
+                            ],
                         }
                         for rc in analysis_result.root_causes
                     ],
@@ -639,30 +649,40 @@ class RcaService:
                 persisted_run.provider = provider_name
                 persisted_run.model = model_name
 
-                enrich_attempt = NotificationAttempt.create(
-                    channel=NotificationChannel.TELEGRAM,
-                    alert_id=alert.id,
-                    run_id=run_id,
-                    phase=NotificationPhase.ENRICHMENT,
-                    source_revision=persisted_run.analysis_version,
-                    template_version="v1",
-                )
-                existing_enrich = await notif_repo.get_by_dedup_key(enrich_attempt.dedup_key)
-                if existing_enrich is None:
-                    await notif_repo.save(enrich_attempt)
+                # An ITS alert demoted to a downstream symptom while its analysis
+                # was running keeps the report but must not page on its own.
+                suppress_enrichment = False
+                if settings.ITS_MODULE_ENABLED and str(
+                    (getattr(alert, "labels", None) or {}).get("domain", "")
+                ).lower() == "its":
+                    from aiops_its.its.incidents import notifications_suppressed
 
-                if settings.ONCALL_ENABLED:
-                    oncall_enrich = NotificationAttempt.create(
-                        channel=NotificationChannel.ONCALL,
+                    suppress_enrichment = await notifications_suppressed(session, alert.id)
+                if not suppress_enrichment:
+                    enrich_attempt = NotificationAttempt.create(
+                        channel=NotificationChannel.TELEGRAM,
                         alert_id=alert.id,
                         run_id=run_id,
                         phase=NotificationPhase.ENRICHMENT,
                         source_revision=persisted_run.analysis_version,
                         template_version="v1",
                     )
-                    existing_oncall = await notif_repo.get_by_dedup_key(oncall_enrich.dedup_key)
-                    if existing_oncall is None:
-                        await notif_repo.save(oncall_enrich)
+                    existing_enrich = await notif_repo.get_by_dedup_key(enrich_attempt.dedup_key)
+                    if existing_enrich is None:
+                        await notif_repo.save(enrich_attempt)
+
+                    if settings.ONCALL_ENABLED:
+                        oncall_enrich = NotificationAttempt.create(
+                            channel=NotificationChannel.ONCALL,
+                            alert_id=alert.id,
+                            run_id=run_id,
+                            phase=NotificationPhase.ENRICHMENT,
+                            source_revision=persisted_run.analysis_version,
+                            template_version="v1",
+                        )
+                        existing_oncall = await notif_repo.get_by_dedup_key(oncall_enrich.dedup_key)
+                        if existing_oncall is None:
+                            await notif_repo.save(oncall_enrich)
 
                 await publish_work_wakeup(session, WorkKind.NOTIFICATION)
 

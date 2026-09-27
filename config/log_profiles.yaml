@@ -69,3 +69,17 @@ profiles:
     query_templates:
       error_logs: '{service="{service}", environment="{environment}", log_type="{log_type}"} | regexp `^<(?P<severity>\d+)>1 (?P<timestamp>\S+) (?P<host>\S+) (?P<service>\S+) - - - (?P<message>.*)$` |~ "(?i)error|exception"'
       timeout_logs: '{service="{service}", environment="{environment}", log_type="{log_type}"} | regexp `^<(?P<severity>\d+)>1 (?P<timestamp>\S+) (?P<host>\S+) (?P<service>\S+) - - - (?P<message>.*)$` |~ "(?i)timeout|latency"'
+
+  # JSON state-transition events from the ITS collector (one container stream).
+  # The alert's topology node id arrives as {service}; cabinet alerts also match
+  # events of every device behind that cabinet.
+  - log_type: its_device_json
+    parser: json
+    field_mapping:
+      timestamp: timestamp
+      severity: level
+      message: message
+      event_type: event
+    query_templates:
+      its_device_events: '{service="its-collector", log_type="{log_type}"} | json | device_id="{service}" or cabinet_id="{service}"'
+      error_logs: '{service="its-collector", log_type="{log_type}"} | json | level=~"ERROR|WARN"'

@@ -19,6 +19,8 @@ class CorrelationInput:
     target_id: str | None = None
     labels: Mapping[str, Any] = field(default_factory=dict)
     alertmanager_group_key: str | None = None
+    # Physical scope (e.g. ITS site) resolved from field topology by the caller.
+    topology_scope: str | None = None
 
     def __post_init__(self) -> None:
         if not self.fingerprint or not self.fingerprint.strip():
@@ -39,8 +41,9 @@ class IncidentCorrelationPolicy:
 
     1. explicit upstream incident_id label -> external:{target}:{incident_id}
     2. AIOpsLab benchmark_run_id -> lab:{target}:{benchmark_run_id}
-    3. Alertmanager groupKey (if operator-enabled) -> alertmanager:{target}:{groupKey}
-    4. Alert fingerprint -> fingerprint:{target}:{fingerprint}
+    3. Field topology scope (ITS module) -> topology:{target}:{scope}
+    4. Alertmanager groupKey (if operator-enabled) -> alertmanager:{target}:{groupKey}
+    5. Alert fingerprint -> fingerprint:{target}:{fingerprint}
     """
 
     def __init__(self, use_alertmanager_group_key: bool = False) -> None:
@@ -68,13 +71,19 @@ class IncidentCorrelationPolicy:
             val = _escape_correlation_part(str(benchmark_run_id).strip())
             return f"lab:{target_segment}:{val}"
 
-        # 3. Alertmanager groupKey (only if enabled)
+        # 3. Field topology scope: alerts behind the same physical site share
+        #    one incident so upstream causes and downstream symptoms converge.
+        if input_data.topology_scope is not None and str(input_data.topology_scope).strip():
+            val = _escape_correlation_part(str(input_data.topology_scope).strip())
+            return f"topology:{target_segment}:{val}"
+
+        # 4. Alertmanager groupKey (only if enabled)
         if self.use_alertmanager_group_key and input_data.alertmanager_group_key is not None:
             group_key = str(input_data.alertmanager_group_key).strip()
             if group_key:
                 val = _escape_correlation_part(group_key)
                 return f"alertmanager:{target_segment}:{val}"
 
-        # 4. Fallback to alert fingerprint
+        # 5. Fallback to alert fingerprint
         val = _escape_correlation_part(fp)
         return f"fingerprint:{target_segment}:{val}"

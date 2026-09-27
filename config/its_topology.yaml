@@ -1,0 +1,57 @@
+# ITS field topology: the single source of truth for simulator devices,
+# topology-aware incident correlation, blast radius and RCA context.
+#
+# Dependency model (child -> parent):
+#   device  -> switch   (PoE power + data)
+#   switch  -> cabinet  (power)
+#   switch  -> uplink   (backhaul network)
+#   cabinet -> site, uplink -> site
+# IDs are global across all node kinds.
+version: 1
+
+sites:
+  nga-tu-so:
+    display_name: "Ngã Tư Sở"
+    route: "Trường Chinh – Tây Sơn – Nguyễn Trãi"
+    geo: {lat: 21.0030, lon: 105.8200}
+    uplinks:
+      FIBER-NTS-01: {kind: fiber, provider: viettel}
+    cabinets:
+      CB-01:
+        power_feed: EVN-HN-DD-0412
+        ups_capacity_min: 20
+        geo: {lat: 21.00318, lon: 105.81990}
+        switches:
+          SW-01:
+            uplink: FIBER-NTS-01
+            ports:
+              1: CAM-01
+              2: CAM-02
+              3: IOT-01
+
+  nga-tu-vong:
+    display_name: "Ngã Tư Vọng"
+    route: "Giải Phóng – Trường Chinh"
+    geo: {lat: 20.9965, lon: 105.8410}
+    uplinks:
+      FIBER-NTV-01: {kind: fiber, provider: viettel}
+    cabinets:
+      CB-02:
+        power_feed: EVN-HN-HM-0187
+        ups_capacity_min: 15
+        geo: {lat: 20.99672, lon: 105.84082}
+        switches:
+          SW-02:
+            uplink: FIBER-NTV-01
+            ports:
+              1: CAM-03
+              2: CAM-04
+              3: IOT-02
+
+devices:
+  CAM-01: {type: camera, model: "Hikvision DS-2CD2T47G2", heading: "Trường Chinh", geo: {lat: 21.00262, lon: 105.82088}, installed_at: "2026-03-01", baseline_bitrate_kbps: 4096}
+  CAM-02: {type: camera, model: "Hikvision DS-2CD2T47G2", heading: "Tây Sơn", geo: {lat: 21.00368, lon: 105.82066}, installed_at: "2026-03-01", baseline_bitrate_kbps: 4096}
+  IOT-01: {type: sensor, model: "Traffic counter TC-200", heading: "Nguyễn Trãi", geo: {lat: 21.00226, lon: 105.81958}, installed_at: "2026-03-15"}
+  CAM-03: {type: camera, model: "Dahua IPC-HFW5442", heading: "Giải Phóng", geo: {lat: 20.99738, lon: 105.84122}, installed_at: "2025-11-20", baseline_bitrate_kbps: 3072}
+  CAM-04: {type: camera, model: "Dahua IPC-HFW5442", heading: "Trường Chinh", geo: {lat: 20.99641, lon: 105.84004}, installed_at: "2025-11-20", baseline_bitrate_kbps: 3072}
+  IOT-02: {type: sensor, model: "Traffic counter TC-200", heading: "Giải Phóng", geo: {lat: 20.99574, lon: 105.84116}, installed_at: "2025-12-01"}

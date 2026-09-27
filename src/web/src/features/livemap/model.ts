@@ -1,0 +1,339 @@
+import type {
+  GeoPoint,
+  ItsFieldStateResponse,
+  ItsHealth,
+  ItsIncident,
+  ItsNodeState,
+  ItsTopologyNode,
+} from './types';
+
+export type MapNodeKind = 'cabinet' | 'camera' | 'sensor' | 'controller';
+export type ZoneTone = 'danger' | 'warning';
+
+export interface NodeIncidentLink {
+  incidentId: string;
+  title: string;
+  role: 'root' | 'impacted';
+}
+
+export interface MapNode {
+  id: string;
+  kind: MapNodeKind;
+  site: string;
+  siteName: string;
+  geo: GeoPoint;
+  health: ItsHealth;
+  reasons: string[];
+  metrics: Record<string, number>;
+  attributes: Record<string, string>;
+  cabinetId: string | null;
+  switchId: string | null;
+  incident: NodeIncidentLink | null;
+}
+
+export interface MapEdge {
+  id: string;
+  from: GeoPoint;
+  to: GeoPoint;
+  health: ItsHealth;
+  impacted: boolean;
+}
+
+export interface BlastZone {
+  incidentId: string;
+  title: string;
+  rootIds: string[];
+  deviceIds: string[];
+  center: GeoPoint;
+  radiusMeters: number;
+  tone: ZoneTone;
+}
+
+export interface NetworkLink {
+  id: string;
+  site: string;
+  kind: 'uplink' | 'switch';
+  health: ItsHealth;
+  reasons: string[];
+}
+
+export interface SiteSummary {
+  id: string;
+  name: string;
+  geo: GeoPoint;
+  health: ItsHealth;
+  devicesOnline: number;
+  devicesTotal: number;
+  incidentId: string | null;
+  bounds: [[number, number], [number, number]];
+}
+
+export interface HealthCounts {
+  online: number;
+  degraded: number;
+  offline: number;
+  unknown: number;
+}
+
+export interface MapModel {
+  nodes: MapNode[];
+  edges: MapEdge[];
+  zones: BlastZone[];
+  links: NetworkLink[];
+  sites: SiteSummary[];
+  devices: HealthCounts & { total: number };
+  alertingCabinets: number;
+  bounds: [[number, number], [number, number]] | null;
+}
+
+const EARTH_RADIUS_M = 6_371_000;
+const SINGLE_NODE_RADIUS_M = 60;
+const ZONE_PADDING_M = 35;
+const MIN_ZONE_RADIUS_M = 70;
+
+export function haversineMeters(a: GeoPoint, b: GeoPoint): number {
+  const toRad = (value: number) => (value * Math.PI) / 180;
+  const dLat = toRad(b.lat - a.lat);
+  const dLon = toRad(b.lon - a.lon);
+  const h =
+    Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLon / 2) ** 2;
+  return 2 * EARTH_RADIUS_M * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+export function zoneForPoints(points: GeoPoint[]): { center: GeoPoint; radiusMeters: number } | null {
+  if (points.length === 0) return null;
+  const center = {
+    lat: points.reduce((sum, point) => sum + point.lat, 0) / points.length,
+    lon: points.reduce((sum, point) => sum + point.lon, 0) / points.length,
+  };
+  if (points.length === 1) return { center, radiusMeters: SINGLE_NODE_RADIUS_M };
+  const farthest = Math.max(...points.map((point) => haversineMeters(center, point)));
+  return { center, radiusMeters: Math.max(MIN_ZONE_RADIUS_M, farthest + ZONE_PADDING_M) };
+}
+
+const SEVERITY: Record<ItsHealth, number> = { online: 0, unknown: 1, degraded: 2, critical: 3, offline: 4 };
+
+export function worstHealth(values: ItsHealth[]): ItsHealth {
+  return values.reduce<ItsHealth>((worst, value) => (SEVERITY[value] > SEVERITY[worst] ? value : worst), 'online');
+}
+
+function stateFor(state: ItsFieldStateResponse | undefined, id: string): ItsNodeState {
+  if (!state || !state.available) return { health: 'unknown', reasons: [], metrics: {} };
+  return state.nodes[id] ?? { health: 'unknown', reasons: [], metrics: {} };
+}
+
+export function buildMapModel(
+  topology: ItsTopologyNode[],
+  state?: ItsFieldStateResponse,
+  incidents: ItsIncident[] = [],
+): MapModel {
+  const byId = new Map(topology.map((node) => [node.id, node]));
+  const siteName = (id: string) => byId.get(id)?.display_name ?? id;
+  const cabinetOf = (node: ItsTopologyNode): string | null => {
+    if (node.kind === 'cabinet') return node.id;
+    for (const parent of node.parents) {
+      const parentNode = byId.get(parent);
+      if (parentNode?.kind === 'cabinet') return parent;
+      if (parentNode) {
+        const upstream = cabinetOf(parentNode);
+        if (upstream) return upstream;
+      }
+    }
+    return null;
+  };
+
+  // Incident roles per node: roots win over impacted membership.
+  const links = new Map<string, NodeIncidentLink>();
+  for (const incident of incidents) {
+    for (const id of [
+      ...(incident.blast_radius?.devices ?? []),
+      ...(incident.blast_radius?.cabinets ?? []),
+    ]) {
+      if (!links.has(id)) links.set(id, { incidentId: incident.incident_id, title: incident.title, role: 'impacted' });
+    }
+  }
+  for (const incident of incidents) {
+    for (const id of incident.root_nodes) {
+      links.set(id, { incidentId: incident.incident_id, title: incident.title, role: 'root' });
+    }
+  }
+
+  const nodes: MapNode[] = [];
+  for (const node of topology) {
+    if (!node.geo || (node.kind !== 'cabinet' && node.kind !== 'device')) continue;
+    const live = stateFor(state, node.id);
+    nodes.push({
+      id: node.id,
+      kind: node.kind === 'cabinet' ? 'cabinet' : (node.device_type ?? 'camera'),
+      site: node.site,
+      siteName: siteName(node.site),
+      geo: node.geo,
+      health: live.health,
+      reasons: live.reasons,
+      metrics: live.metrics,
+      attributes: node.attributes,
+      cabinetId: cabinetOf(node),
+      switchId: node.kind === 'device' ? node.parents[0] ?? null : null,
+      incident: links.get(node.id) ?? null,
+    });
+  }
+
+  const nodeById = new Map(nodes.map((node) => [node.id, node]));
+  const edges: MapEdge[] = [];
+  for (const node of nodes) {
+    if (node.kind === 'cabinet' || !node.cabinetId) continue;
+    const cabinet = nodeById.get(node.cabinetId);
+    if (!cabinet) continue;
+    edges.push({
+      id: `${cabinet.id}->${node.id}`,
+      from: cabinet.geo,
+      to: node.geo,
+      health: worstHealth([node.health, cabinet.health]),
+      impacted: node.incident !== null,
+    });
+  }
+
+  const zones: BlastZone[] = [];
+  for (const incident of incidents) {
+    const radius = incident.blast_radius;
+    if (!radius) continue;
+    const memberIds = [...radius.cabinets, ...radius.devices];
+    const points = memberIds.map((id) => byId.get(id)?.geo).filter((geo): geo is GeoPoint => Boolean(geo));
+    const zone = zoneForPoints(points);
+    if (!zone) continue;
+    const rootHealth = worstHealth(incident.root_nodes.map((id) => stateFor(state, id).health));
+    zones.push({
+      incidentId: incident.incident_id,
+      title: incident.title,
+      rootIds: incident.root_nodes,
+      deviceIds: radius.devices,
+      center: zone.center,
+      radiusMeters: zone.radiusMeters,
+      tone: rootHealth === 'degraded' ? 'warning' : 'danger',
+    });
+  }
+
+  const networkLinks: NetworkLink[] = topology
+    .filter((node) => node.kind === 'uplink' || node.kind === 'switch')
+    .map((node) => {
+      const live = stateFor(state, node.id);
+      return { id: node.id, site: node.site, kind: node.kind as 'uplink' | 'switch', health: live.health, reasons: live.reasons };
+    });
+
+  const devices = nodes.filter((node) => node.kind !== 'cabinet');
+  const counts: HealthCounts = { online: 0, degraded: 0, offline: 0, unknown: 0 };
+  for (const device of devices) {
+    if (device.health === 'critical') counts.offline += 1;
+    else counts[device.health] += 1;
+  }
+
+  const bounds = boundsOf(nodes.map((node) => node.geo));
+
+  const sites: SiteSummary[] = [];
+  for (const site of topology.filter((node) => node.kind === 'site')) {
+    const members = nodes.filter((node) => node.site === site.id);
+    if (members.length === 0) continue;
+    const memberDevices = members.filter((node) => node.kind !== 'cabinet');
+    const known = members.map((node) => node.health).filter((health) => health !== 'unknown');
+    const incident = incidents.find((item) => item.sites.includes(site.id));
+    sites.push({
+      id: site.id,
+      name: site.display_name ?? site.id,
+      geo: site.geo ?? zoneForPoints(members.map((node) => node.geo))!.center,
+      health: known.length ? worstHealth(known) : 'unknown',
+      devicesOnline: memberDevices.filter((node) => node.health === 'online').length,
+      devicesTotal: memberDevices.length,
+      incidentId: incident?.incident_id ?? null,
+      bounds: boundsOf(members.map((node) => node.geo))!,
+    });
+  }
+
+  return {
+    nodes,
+    edges,
+    zones,
+    links: networkLinks,
+    sites,
+    devices: { ...counts, total: devices.length },
+    alertingCabinets: nodes.filter((node) => node.kind === 'cabinet' && node.health !== 'online' && node.health !== 'unknown').length,
+    bounds,
+  };
+}
+
+function boundsOf(points: GeoPoint[]): [[number, number], [number, number]] | null {
+  if (points.length === 0) return null;
+  return [
+    [Math.min(...points.map((p) => p.lat)), Math.min(...points.map((p) => p.lon))],
+    [Math.max(...points.map((p) => p.lat)), Math.max(...points.map((p) => p.lon))],
+  ];
+}
+
+export const HEALTH_LABEL: Record<ItsHealth, string> = {
+  online: 'Hoạt động',
+  degraded: 'Suy giảm',
+  critical: 'Nguy hiểm',
+  offline: 'Mất kết nối',
+  unknown: 'Chưa rõ',
+};
+
+export const KIND_LABEL: Record<MapNodeKind, string> = {
+  cabinet: 'Tủ kỹ thuật',
+  camera: 'Camera',
+  sensor: 'Cảm biến',
+  controller: 'Bộ điều khiển',
+};
+
+export interface MetricRow {
+  label: string;
+  value: string;
+  tone?: 'warning' | 'danger';
+}
+
+function fmt(value: number | undefined, digits = 0, unit = ''): string {
+  if (value === undefined || Number.isNaN(value)) return '—';
+  return `${value.toLocaleString('vi-VN', { maximumFractionDigits: digits, minimumFractionDigits: digits })}${unit}`;
+}
+
+export function metricRows(node: MapNode): MetricRow[] {
+  const m = node.metrics;
+  if (node.kind === 'cabinet') {
+    const mains = m.its_cabinet_power_supply_ok;
+    const ups = m.its_cabinet_ups_battery_ratio;
+    const temp = m.its_cabinet_temperature_celsius;
+    const fan = m.its_cabinet_fan_rpm;
+    return [
+      {
+        label: 'Nguồn lưới',
+        value: mains === undefined ? '—' : mains ? 'Bình thường' : 'Mất nguồn',
+        tone: mains === 0 ? 'danger' : undefined,
+      },
+      { label: 'UPS', value: ups === undefined ? '—' : fmt(ups * 100, 0, '%'), tone: ups !== undefined && ups < 0.2 ? 'danger' : undefined },
+      {
+        label: 'Nhiệt độ',
+        value: fmt(temp, 1, ' °C'),
+        tone: temp === undefined ? undefined : temp > 65 ? 'danger' : temp > 55 ? 'warning' : undefined,
+      },
+      { label: 'Quạt tản nhiệt', value: fmt(fan, 0, ' rpm'), tone: fan === 0 && mains === 1 ? 'warning' : undefined },
+    ];
+  }
+  const rows: MetricRow[] = [{ label: 'PoE', value: fmt(m.its_switch_port_poe_watts, 1, ' W') }];
+  if (node.kind === 'camera') {
+    const bitrate = m.its_camera_bitrate_kbps;
+    const baseline = m.its_camera_bitrate_baseline_kbps;
+    const ratio = bitrate !== undefined && baseline ? bitrate / baseline : undefined;
+    rows.unshift(
+      {
+        label: 'Bitrate',
+        value: bitrate === undefined ? '—' : `${fmt(bitrate, 0, ' kbps')}${ratio !== undefined ? ` · ${fmt(ratio * 100, 0, '%')}` : ''}`,
+        tone: ratio !== undefined && ratio < 0.6 ? 'warning' : undefined,
+      },
+      { label: 'FPS', value: fmt(m.its_camera_fps, 1) },
+      {
+        label: 'Rớt khung hình',
+        value: m.its_camera_frame_drop_ratio === undefined ? '—' : fmt(m.its_camera_frame_drop_ratio * 100, 1, '%'),
+        tone: (m.its_camera_frame_drop_ratio ?? 0) > 0.1 ? 'warning' : undefined,
+      },
+    );
+  }
+  return rows;
+}

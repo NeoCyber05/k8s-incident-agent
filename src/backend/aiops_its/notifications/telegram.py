@@ -32,6 +32,35 @@ Details: {base_url}/alerts/{alert.id}"""
     return msg.strip()
 
 
+def _its_context_lines(alert: AlertRecord, top_cause: Optional[dict[str, Any]]) -> list[str]:
+    """Causal chain and deterministic blast radius for ITS field alerts."""
+    if not settings.ITS_MODULE_ENABLED or str((alert.labels or {}).get("domain", "")).lower() != "its":
+        return []
+    lines: list[str] = []
+    chain = list((top_cause or {}).get("causal_chain") or [])
+    if chain:
+        lines.append("Causal chain:")
+        for link in chain[:5]:
+            lines.append(f"  {link.get('from_node')} → {link.get('to_node')}: {link.get('mechanism')}")
+    try:
+        from aiops_its.its.topology import load_configured_topology
+
+        topology = load_configured_topology()
+        root = topology.get(str(chain[0].get("from_node"))) if chain else None
+        node = root or topology.node_for_labels(alert.labels or {})
+        if node is not None:
+            radius = topology.blast_radius(node.id)
+            devices = ", ".join(radius.devices[:8]) or "—"
+            more = f" +{len(radius.devices) - 8}" if len(radius.devices) > 8 else ""
+            lines.append(
+                f"Blast radius ({node.id}): {len(radius.devices)} device(s) [{devices}{more}] · "
+                f"site {', '.join(radius.sites)}"
+            )
+    except Exception as exc:
+        logger.warning(f"ITS blast radius unavailable for notification: {exc}")
+    return lines
+
+
 def format_enrichment_message(alert: AlertRecord, report: RcaReport, ui_base_url: Optional[str] = None) -> str:
     base_url = (ui_base_url or settings.UI_BASE_URL).rstrip("/")
     status_icon = "🔴" if alert.status.value == "FIRING" else "🟢"
@@ -44,6 +73,8 @@ def format_enrichment_message(alert: AlertRecord, report: RcaReport, ui_base_url
         actions_lines.append(f"{i}. {action['action']}")
 
     actions_text = "\n".join(actions_lines) if actions_lines else "No specific actions recommended"
+    its_lines = _its_context_lines(alert, top_cause)
+    its_text = ("\n".join(its_lines) + "\n\n") if its_lines else ""
 
     msg = f"""{status_icon} {alert.status.value} — {alert.alert_name}
 Service: {alert.service} / {alert.environment}
@@ -52,7 +83,7 @@ Severity: {alert.severity}
 RCA: {cause_text}
 Summary: {report.summary}
 
-Suggested next action:
+{its_text}Suggested next action:
 {actions_text}
 
 Details: {base_url}/alerts/{alert.id}"""

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { RealtimeQueryInvalidation } from '../api/sse';
 import { AppLayout } from './AppLayout';
@@ -11,6 +11,12 @@ import { DashboardPage } from '../features/dashboard/DashboardPage';
 import { MarketplacePage } from '../features/integrations/MarketplacePage';
 import { AssistantPage } from '../features/assistant/AssistantPage';
 import { TargetListPage } from '../features/targets/TargetListPage';
+import { StatePanel } from '../components/StatePanel';
+
+// Leaflet is only needed on the map; keep it out of the main bundle.
+const LiveMapPage = lazy(() =>
+  import('../features/livemap/LiveMapPage').then((module) => ({ default: module.LiveMapPage })),
+);
 
 export const AppRouter: React.FC = () => {
   return (
@@ -22,6 +28,14 @@ export const AppRouter: React.FC = () => {
           <Route path="/incidents/:id" element={<IncidentDetailPage />} />
           <Route path="/alerts" element={<AlertListPage />} />
           <Route path="/dashboard" element={<DashboardPage />} />
+          <Route
+            path="/map"
+            element={
+              <Suspense fallback={<StatePanel state="loading" title="Đang tải bản đồ…" />}>
+                <LiveMapPage />
+              </Suspense>
+            }
+          />
           <Route path="/targets" element={<TargetListPage />} />
           <Route path="/lab" element={<LabPage />} />
           <Route path="/integrations" element={<MarketplacePage />} />
