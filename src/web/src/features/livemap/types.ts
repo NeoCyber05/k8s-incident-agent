@@ -71,6 +71,8 @@ export interface ItsIncident {
   title: string;
   status: 'OPEN' | 'RECOVERY_PENDING' | 'CLOSED';
   opened_at: string | null;
+  /** Set while RECOVERY_PENDING: every alert has resolved; closes automatically at this time. */
+  close_after?: string | null;
   sites: string[];
   root_nodes: string[];
   roots: string[];

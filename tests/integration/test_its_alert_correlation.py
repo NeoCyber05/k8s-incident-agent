@@ -319,6 +319,20 @@ async def test_active_incidents_include_root_analysis_state(its_app):
     assert root["analysis"]["summary"] is None
 
 
+async def test_recovered_incident_reports_recovery_pending_with_close_time(its_app):
+    client, _ = its_app
+    ended = (datetime.now(timezone.utc) - timedelta(seconds=5)).isoformat().replace("+00:00", "Z")
+    post(client, its_item("cb01_power"), its_item("cam01_off"))
+    post(
+        client,
+        its_item("cb01_power", status="resolved", ends_at=ended),
+        its_item("cam01_off", status="resolved", ends_at=ended),
+    )
+    (incident,) = client.get("/api/v1/its/incidents", params={"status": "ACTIVE"}).json()["incidents"]
+    assert incident["status"] == "RECOVERY_PENDING"
+    assert incident["close_after"] is not None
+
+
 async def test_incident_title_follows_the_root_cause_not_the_first_alert(its_app):
     client, session_factory = its_app
     post(client, its_item("cam01_off"))

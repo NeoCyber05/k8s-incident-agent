@@ -331,3 +331,8 @@
 @media (prefers-reduced-motion: reduce) {
   .livemap-site[data-incident="true"] .livemap-site-dot { animation: none; }
 }
+
+/* Healed incidents waiting for the close grace period. */
+.livemap-incident[data-status="RECOVERY_PENDING"] { border-color: color-mix(in srgb, var(--map-online) 30%, var(--token-line)); }
+.livemap-incident[data-status="RECOVERY_PENDING"] .livemap-incident-title { color: var(--token-muted); }
+.livemap-incident-recovered { margin: 0; color: var(--map-online); font-size: 12px; line-height: 1.45; }

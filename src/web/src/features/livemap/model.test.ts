@@ -91,6 +91,21 @@ describe('live map model', () => {
     expect(bySite['nga-tu-vong']).toMatchObject({ health: 'degraded', devicesTotal: 1, incidentId: null });
   });
 
+  it('ignores recovering incidents: no zone, no roles, site not flagged', () => {
+    const recovering = { ...powerOutageIncident, status: 'RECOVERY_PENDING' as const };
+    const healthy = {
+      ...powerOutageState,
+      nodes: Object.fromEntries(
+        Object.entries(powerOutageState.nodes).map(([id, node]) => [id, { ...node, health: 'online' as const, reasons: [] }]),
+      ),
+    };
+    const model = buildMapModel(topologyFixture, healthy, [recovering]);
+    expect(model.zones).toEqual([]);
+    expect(model.nodes.every((node) => node.incident === null)).toBe(true);
+    expect(model.edges.every((edge) => !edge.impacted)).toBe(true);
+    expect(model.sites.find((site) => site.id === 'nga-tu-so')!.incidentId).toBeNull();
+  });
+
   it('has sane geometry helpers', () => {
     expect(haversineMeters({ lat: 21, lon: 105.8 }, { lat: 21.001, lon: 105.8 })).toBeCloseTo(111.2, 0);
     expect(zoneForPoints([])).toBeNull();

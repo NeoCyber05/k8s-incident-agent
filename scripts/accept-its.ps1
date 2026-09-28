@@ -33,10 +33,20 @@ $OutputEncoding = [System.Text.Encoding]::UTF8
 $headers = @{}
 if ($env:ITS_SIMULATOR_TOKEN) { $headers["X-Simulator-Token"] = $env:ITS_SIMULATOR_TOKEN }
 
+function Invoke-RestJsonUtf8([string]$Uri, [string]$Method = "GET", [hashtable]$RequestHeaders = $headers) {
+    $resp = Invoke-WebRequest -Method $Method -Uri $Uri -Headers $RequestHeaders -TimeoutSec 10 -UseBasicParsing
+    $bytes = $resp.RawContentStream.ToArray()
+    $text = [System.Text.Encoding]::UTF8.GetString($bytes)
+    if ([string]::IsNullOrWhiteSpace($text)) { return $null }
+    return ($text | ConvertFrom-Json)
+}
+
 function Get-ActiveItsIncidents {
-    $open = (Invoke-RestMethod "$ApiUrl/api/v1/its/incidents?status=OPEN&limit=100").incidents
-    $recovering = (Invoke-RestMethod "$ApiUrl/api/v1/its/incidents?status=RECOVERY_PENDING&limit=100").incidents
-    return @($open) + @($recovering) | Where-Object { $_ }
+    $open = (Invoke-RestJsonUtf8 "$ApiUrl/api/v1/its/incidents?status=OPEN&limit=100").incidents
+    $recovering = (Invoke-RestJsonUtf8 "$ApiUrl/api/v1/its/incidents?status=RECOVERY_PENDING&limit=100").incidents
+    $items = @($open) + @($recovering) | Where-Object { $_ }
+    if ($null -eq $items) { return @() }
+    return @($items)
 }
 
 Write-Host "[Preflight] Checking endpoints..."
@@ -44,13 +54,13 @@ foreach ($url in @("$ApiUrl/health/live", "$SimulatorUrl/healthz", "http://local
     Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 5 | Out-Null
 }
 try {
-    Invoke-RestMethod "$ApiUrl/api/v1/its/topology" | Out-Null
+    Invoke-RestJsonUtf8 "$ApiUrl/api/v1/its/topology" | Out-Null
 } catch {
     throw "ITS module is disabled on the API. Set ITS_MODULE_ENABLED=true and recreate the stack."
 }
 
 $catalog = @{}
-foreach ($item in (Invoke-RestMethod "$SimulatorUrl/scenarios").scenarios) { $catalog[$item.name] = $item }
+foreach ($item in (Invoke-RestJsonUtf8 "$SimulatorUrl/scenarios").scenarios) { $catalog[$item.name] = $item }
 
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
 $results = @()
@@ -59,12 +69,12 @@ foreach ($name in $Scenarios) {
     if (-not $catalog.ContainsKey($name)) { throw "Unknown scenario '$name'" }
     $expect = $catalog[$name].expect
     Write-Host ""
-    Write-Host "=== Scenario $name — $($catalog[$name].title)" -ForegroundColor Cyan
+    Write-Host "=== Scenario $name - $($catalog[$name].title)" -ForegroundColor Cyan
 
     Invoke-RestMethod -Method POST "$SimulatorUrl/recover" -Headers $headers | Out-Null
     Write-Host "[Setup] Waiting for previous ITS incidents to close..."
     $deadline = (Get-Date).AddSeconds($CleanStateTimeoutSeconds)
-    while ((Get-ActiveItsIncidents).Count -gt 0) {
+    while (@(Get-ActiveItsIncidents).Count -gt 0) {
         if ((Get-Date) -gt $deadline) { throw "ITS incidents did not close within $CleanStateTimeoutSeconds s" }
         Start-Sleep -Seconds 10
     }
@@ -97,7 +107,7 @@ foreach ($name in $Scenarios) {
     }
     $elapsed = [int]((Get-Date) - $started).TotalSeconds
     $color = if ($status -eq "PASS") { "Green" } else { "Red" }
-    Write-Host "[$status] $name in ${elapsed}s — expected root $expectedRoot, symptoms >= $symptomsMin" -ForegroundColor $color
+    Write-Host "[$status] $name in ${elapsed}s - expected root $expectedRoot, symptoms >= $symptomsMin" -ForegroundColor $color
 
     $results += [pscustomobject]@{
         scenario = $name

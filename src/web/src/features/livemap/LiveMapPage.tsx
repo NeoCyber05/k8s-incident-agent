@@ -14,7 +14,7 @@ import {
   itsQueryKeys,
 } from './api';
 import { FieldMap, type MapFocus } from './FieldMap';
-import { buildMapModel, HEALTH_LABEL, type MapNodeKind } from './model';
+import { buildMapModel, HEALTH_LABEL, isImpacting, type MapNodeKind } from './model';
 import { AiSummary, analysisFor, healthTone } from './NodePopup';
 import type { ItsIncident } from './types';
 import './livemap.css';
@@ -27,7 +27,7 @@ const LAYERS: { kind: MapNodeKind; label: string; icon: LucideIcon }[] = [
 
 const INCIDENT_STATUS_LABEL: Record<ItsIncident['status'], string> = {
   OPEN: 'Đang mở',
-  RECOVERY_PENDING: 'Chờ phục hồi',
+  RECOVERY_PENDING: 'Đã phục hồi',
   CLOSED: 'Đã đóng',
 };
 
@@ -160,7 +160,9 @@ export const LiveMapPage: React.FC = () => {
     );
   }
 
-  const openIncidents = incidents.length;
+  const openIncidents = incidents.filter(isImpacting).length;
+  // Impacting incidents first, then those waiting to auto-close.
+  const listedIncidents = [...incidents].sort((a, b) => Number(isImpacting(b)) - Number(isImpacting(a)));
 
   return (
     <div className="livemap-page">
@@ -258,19 +260,30 @@ export const LiveMapPage: React.FC = () => {
             </h2>
             {incidentsQuery.isError ? (
               <p className="livemap-empty">Không tải được danh sách sự cố.</p>
-            ) : openIncidents === 0 ? (
+            ) : listedIncidents.length === 0 ? (
               <p className="livemap-empty">Không có sự cố ITS đang mở. Toàn bộ nút giao hoạt động bình thường.</p>
             ) : (
               <ul className="livemap-incidents">
-                {incidents.map((incident) => (
-                  <li key={incident.incident_id} className="livemap-incident" data-testid={`its-incident-${incident.incident_id}`}>
+                {listedIncidents.map((incident) => (
+                  <li
+                    key={incident.incident_id}
+                    className="livemap-incident"
+                    data-status={incident.status}
+                    data-testid={`its-incident-${incident.incident_id}`}
+                  >
                     <div className="livemap-incident-head">
-                      <StatusBadge tone={incident.status === 'OPEN' ? 'danger' : 'warning'}>
+                      <StatusBadge tone={isImpacting(incident) ? 'danger' : 'success'}>
                         {INCIDENT_STATUS_LABEL[incident.status]}
                       </StatusBadge>
                       <span className="livemap-incident-time mono">{formatClock(incident.opened_at ?? undefined)}</span>
                     </div>
                     <p className="livemap-incident-title">{incident.title}</p>
+                    {!isImpacting(incident) ? (
+                      <p className="livemap-incident-recovered">
+                        Mọi cảnh báo đã hết, thiết bị hoạt động trở lại. Sự cố tự đóng lúc{' '}
+                        <span className="mono">{formatClock(incident.close_after ?? undefined)}</span> nếu không tái phát.
+                      </p>
+                    ) : null}
                     <dl className="livemap-incident-facts">
                       <div>
                         <dt>Nguyên nhân gốc</dt>
@@ -287,10 +300,19 @@ export const LiveMapPage: React.FC = () => {
                       <AiSummary analysis={analysisFor(incident)} />
                     </div>
                     <div className="livemap-incident-actions">
-                      <button type="button" className="livemap-button" onClick={() => focusIncident(incident.incident_id)}>
-                        <Crosshair size={13} aria-hidden="true" />
-                        Định vị
-                      </button>
+                      {isImpacting(incident) ? (
+                        <button type="button" className="livemap-button" onClick={() => focusIncident(incident.incident_id)}>
+                          <Crosshair size={13} aria-hidden="true" />
+                          Định vị
+                        </button>
+                      ) : incident.sites[0] ? (
+                        <button type="button" className="livemap-button" onClick={() => focusSite(incident.sites[0])}>
+                          <Crosshair size={13} aria-hidden="true" />
+                          Xem nút giao
+                        </button>
+                      ) : (
+                        <span />
+                      )}
                       <Link className="livemap-link" to={`/incidents/${incident.incident_id}`}>
                         Chi tiết <ArrowUpRight size={13} aria-hidden="true" />
                       </Link>

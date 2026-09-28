@@ -122,11 +122,19 @@ function stateFor(state: ItsFieldStateResponse | undefined, id: string): ItsNode
   return state.nodes[id] ?? { health: 'unknown', reasons: [], metrics: {} };
 }
 
+/** Only OPEN incidents still have firing alerts; RECOVERY_PENDING ones are already healed. */
+export function isImpacting(incident: ItsIncident): boolean {
+  return incident.status === 'OPEN';
+}
+
 export function buildMapModel(
   topology: ItsTopologyNode[],
   state?: ItsFieldStateResponse,
-  incidents: ItsIncident[] = [],
+  allIncidents: ItsIncident[] = [],
 ): MapModel {
+  // Recovering incidents keep their last blast radius for history, but must not
+  // paint zones or incident roles on equipment that is working again.
+  const incidents = allIncidents.filter(isImpacting);
   const byId = new Map(topology.map((node) => [node.id, node]));
   const siteName = (id: string) => byId.get(id)?.display_name ?? id;
   const cabinetOf = (node: ItsTopologyNode): string | null => {

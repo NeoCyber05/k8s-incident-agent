@@ -43,7 +43,11 @@ $headers = @{}
 if ($Token) { $headers["X-Simulator-Token"] = $Token }
 
 function Invoke-Simulator([string]$Method, [string]$Path) {
-    Invoke-RestMethod -Method $Method -Uri "$SimulatorUrl$Path" -Headers $headers -TimeoutSec 10
+    $resp = Invoke-WebRequest -Method $Method -Uri "$SimulatorUrl$Path" -Headers $headers -TimeoutSec 10 -UseBasicParsing
+    $bytes = $resp.RawContentStream.ToArray()
+    $text = [System.Text.Encoding]::UTF8.GetString($bytes)
+    if ([string]::IsNullOrWhiteSpace($text)) { return $null }
+    return ($text | ConvertFrom-Json)
 }
 
 switch ($PSCmdlet.ParameterSetName) {

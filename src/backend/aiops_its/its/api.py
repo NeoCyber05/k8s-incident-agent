@@ -133,6 +133,7 @@ async def list_its_incidents(
                 "title": incident.title,
                 "status": incident.status,
                 "opened_at": incident.opened_at.isoformat() if incident.opened_at else None,
+                "close_after": incident.close_after.isoformat() if incident.close_after else None,
                 "sites": state.get("sites") or [],
                 "root_nodes": state.get("root_nodes") or [],
                 "roots": sorted(

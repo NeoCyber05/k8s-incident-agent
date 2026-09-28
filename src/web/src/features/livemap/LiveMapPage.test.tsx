@@ -84,6 +84,21 @@ describe('LiveMapPage', () => {
     expect(screen.getByRole('button', { name: 'Camera' })).toHaveAttribute('aria-pressed', 'false');
   });
 
+  it('shows a recovered incident as healed without counting it as open', async () => {
+    vi.mocked(fetchItsActiveIncidents).mockResolvedValue({
+      incidents: [{ ...powerOutageIncident, status: 'RECOVERY_PENDING', close_after: '2026-09-28T08:10:00Z' }],
+    });
+    renderPage();
+    const card = await screen.findByTestId('its-incident-inc-1');
+    expect(within(card).getByText('Đã phục hồi')).toBeInTheDocument();
+    expect(within(card).getByText(/Mọi cảnh báo đã hết/)).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: /Xem nút giao/ })).toBeInTheDocument();
+    expect(within(card).queryByRole('button', { name: /Định vị/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('zone-CB-01-3')).not.toBeInTheDocument();
+    const summary = screen.getByText('Sự cố đang mở').closest('div')!;
+    expect(within(summary).getByText('0')).toBeInTheDocument();
+  });
+
   it('shows a calm empty state when there are no incidents', async () => {
     vi.mocked(fetchItsActiveIncidents).mockResolvedValue({ incidents: [] });
     renderPage();
