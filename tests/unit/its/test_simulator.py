@@ -219,6 +219,21 @@ def test_control_api_drives_scenarios_and_actions(topology):
         assert client.post("/recover").status_code == 202
 
 
+def test_control_api_records_work_orders(topology):
+    app, _ = build_app(topology, token="s3cret")
+    order = {"node_id": "CB-01", "category": "power", "priority": "P1", "summary": "Mains lost"}
+    headers = {"X-Simulator-Token": "s3cret"}
+    with TestClient(app) as client:
+        assert client.post("/work-orders", json=order).status_code == 401
+        created = client.post("/work-orders", json=order, headers=headers)
+        assert created.status_code == 201
+        assert created.json()["work_order_id"] == "WO-00001"
+        assert created.json()["site"] == "nga-tu-so"
+        missing = client.post("/work-orders", json={**order, "node_id": "CB-99"}, headers=headers)
+        assert missing.status_code == 404
+        assert [item["node_id"] for item in client.get("/work-orders").json()["work_orders"]] == ["CB-01"]
+
+
 def test_control_api_requires_token_when_configured(topology):
     app, _ = build_app(topology, token="s3cret")
     with TestClient(app) as client:

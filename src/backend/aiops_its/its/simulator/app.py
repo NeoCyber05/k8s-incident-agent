@@ -1,8 +1,9 @@
 """REST control plane for the ITS simulator plus the embedded collector loop.
 
-Control API (default :9106) drives scenarios and remediation actions; the
-collector exposes Prometheus metrics (default :9105) from the simulator via
-the same ``DeviceSource`` contract a real field adapter would implement.
+Control API (default :9106) drives scenarios and remediation actions and
+stands in for the maintenance system's work-order endpoint; the collector
+exposes Prometheus metrics (default :9105) from the simulator via the same
+``DeviceSource`` contract a real field adapter would implement.
 """
 
 from __future__ import annotations
@@ -11,9 +12,11 @@ import asyncio
 import contextlib
 import os
 import secrets
-from typing import Any
+from datetime import datetime, timezone
+from typing import Any, Literal
 
 from fastapi import FastAPI, Header, HTTPException
+from pydantic import BaseModel, Field
 
 from aiops_its.its.collector.events import EventEmitter
 from aiops_its.its.collector.exporter import FieldMetricsCollector
@@ -22,6 +25,14 @@ from aiops_its.its.simulator.engine import FieldSimulator, SimulatorError
 from aiops_its.its.simulator.scenarios import Scenario, ScenarioRunner
 
 DEVICE_ACTIONS = {"reset_poe_port": "reset_poe_port", "reboot_device": "reboot_device"}
+MAX_WORK_ORDERS = 500
+
+
+class WorkOrderRequest(BaseModel):
+    node_id: str = Field(min_length=1, max_length=64)
+    category: Literal["power", "cooling", "network", "device_hardware", "optics", "other"]
+    priority: Literal["P1", "P2", "P3"]
+    summary: str = Field(min_length=1, max_length=512)
 
 
 class SimulatorRuntime:
@@ -44,6 +55,8 @@ class SimulatorRuntime:
         self.emitter = emitter or EventEmitter()
         self.tick_seconds = tick_seconds
         self.lock = asyncio.Lock()
+        self.work_orders: list[dict[str, Any]] = []
+        self.work_order_seq = 0
 
     async def step(self, real_seconds: float) -> None:
         async with self.lock:
@@ -151,5 +164,29 @@ def create_simulator_app(runtime: SimulatorRuntime, *, token: str | None = None,
                 return getattr(runtime.simulator, method)(device_id)
             except SimulatorError as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/work-orders")
+    async def list_work_orders() -> dict[str, Any]:
+        return {"work_orders": list(reversed(runtime.work_orders))}
+
+    @app.post("/work-orders", status_code=201)
+    async def create_work_order(
+        order: WorkOrderRequest, x_simulator_token: str | None = Header(default=None)
+    ) -> dict[str, Any]:
+        authorize(x_simulator_token)
+        node = runtime.simulator.topology.get(order.node_id)
+        if node is None or node.kind == "site":
+            raise HTTPException(status_code=404, detail=f"unknown field node {order.node_id!r}")
+        async with runtime.lock:
+            runtime.work_order_seq += 1
+            stored = {
+                "work_order_id": f"WO-{runtime.work_order_seq:05d}",
+                "status": "open",
+                "site": node.site_id,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                **order.model_dump(),
+            }
+            runtime.work_orders = [*runtime.work_orders, stored][-MAX_WORK_ORDERS:]
+        return stored
 
     return app

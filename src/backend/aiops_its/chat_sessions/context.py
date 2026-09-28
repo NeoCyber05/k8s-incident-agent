@@ -161,6 +161,7 @@ class SessionContextBuilder:
                 target_resolver=self.target_resolver,
                 runbooks_dir=self.runbooks_dir,
                 alert_client=self.alert_client,
+                action_service=action_service,
             )
         )
         return ResolvedSessionContext(

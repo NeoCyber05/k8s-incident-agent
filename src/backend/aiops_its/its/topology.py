@@ -28,6 +28,26 @@ _DEVICE_TYPES = frozenset({"camera", "sensor", "controller"})
 # Alert label keys that identify a topology node, most specific first.
 NODE_LABEL_KEYS: tuple[str, ...] = ("device_id", "switch_id", "uplink_id", "cabinet_id", "site")
 
+# Alert/metric label that carries the ID of a node of each kind.
+LABEL_KEY_BY_KIND: dict[str, str] = {
+    "device": "device_id",
+    "switch": "switch_id",
+    "uplink": "uplink_id",
+    "cabinet": "cabinet_id",
+    "site": "site",
+}
+
+PUBLIC_NODE_ATTRIBUTES: tuple[str, ...] = (
+    "model",
+    "heading",
+    "installed_at",
+    "switch_port",
+    "route",
+    "power_feed",
+    "kind",
+    "provider",
+)
+
 
 class TopologyConfigurationError(ValueError):
     """Raised when the ITS topology file is missing or inconsistent."""
@@ -49,6 +69,21 @@ class TopologyNode:
     geo: GeoPoint | None = None
     device_type: str | None = None
     attributes: Mapping[str, Any] = field(default_factory=dict)
+
+    def as_public_dict(self) -> dict[str, Any]:
+        """Operator-facing view; internal attributes (baselines, UPS sizing) stay private."""
+        return {
+            "id": self.id,
+            "kind": self.kind,
+            "site": self.site_id,
+            "parents": list(self.parents),
+            "display_name": self.display_name,
+            "device_type": self.device_type,
+            "geo": {"lat": self.geo.lat, "lon": self.geo.lon} if self.geo else None,
+            "attributes": {
+                key: str(self.attributes[key]) for key in PUBLIC_NODE_ATTRIBUTES if key in self.attributes
+            },
+        }
 
 
 @dataclass(frozen=True)

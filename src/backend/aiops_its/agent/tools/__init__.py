@@ -6,6 +6,7 @@ Adheres to DEVOPS_AI_AGENT_SYNTHESIS design:
 - SearchRunbooksTool
 - Target-scoped Telemetry Tools (QueryTargetMetricsTool, QueryTargetLogsTool, QueryTargetTracesTool)
 - Operational Target Tools (ListOperationalTargetsTool, InspectTargetHealthTool)
+- ITS field-device tools (topology, live field state, incidents, device action proposals)
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from aiops_its.agent.tools.actions import ProposeScaleWorkloadTool, build_action_proposal_tools
 from aiops_its.agent.tools.alerts import InspectActiveAlertsArgs, InspectActiveAlertsTool
 from aiops_its.agent.tools.base import AgentTool, ToolRegistry, ToolResult
+from aiops_its.agent.tools.its import build_its_action_tools, build_its_read_tools
 from aiops_its.agent.tools.kubernetes import (
     InspectKubernetesEventsArgs,
     InspectKubernetesEventsTool,
@@ -45,6 +47,7 @@ from aiops_its.agent.tools.targets import (
     ListOperationalTargetsTool,
 )
 from aiops_its.agent.tools.traces import QueryTracesArgs, QueryTracesTool
+from aiops_its.platform_kernel.config import settings
 from aiops_its.targets.models import OperationalTargetContext
 from aiops_its.targets.resolver import OperationalTargetResolver
 
@@ -111,6 +114,15 @@ def build_default_tool_registry(
     if action_service is not None:
         for tool in build_action_proposal_tools(action_service, context=target_context):
             registry.register(tool)
+
+    # ITS field devices are not an operational target, so a target-scoped
+    # registry never sees them.
+    if settings.ITS_MODULE_ENABLED and target_context is None:
+        for tool in build_its_read_tools(session_factory):
+            registry.register(tool)
+        if action_service is not None:
+            for tool in build_its_action_tools(action_service):
+                registry.register(tool)
     return registry
 
 
@@ -142,8 +154,14 @@ def build_system_tool_registry(
     target_resolver: Optional[OperationalTargetResolver] = None,
     runbooks_dir: Optional[Path] = None,
     alert_client: Optional[Any] = None,
+    action_service: Optional[Any] = None,
 ) -> ToolRegistry:
-    """Build a tool registry for system-scoped chat without deep target metrics/logs/actions."""
+    """Build a tool registry for system-scoped chat without deep target metrics/logs/actions.
+
+    ITS field tools are the exception: field devices are not operational
+    targets, so they are only reachable from system scope, including their
+    approval-gated action proposals.
+    """
     registry = ToolRegistry()
     if target_resolver is not None:
         registry.register(ListOperationalTargetsTool(resolver=target_resolver))
@@ -153,6 +171,12 @@ def build_system_tool_registry(
         registry.register(InspectLabRunsTool(session_factory))
     if alert_client is not None:
         registry.register(InspectActiveAlertsTool(alert_client))
+    if settings.ITS_MODULE_ENABLED:
+        for tool in build_its_read_tools(session_factory):
+            registry.register(tool)
+        if action_service is not None:
+            for tool in build_its_action_tools(action_service):
+                registry.register(tool)
     return registry
 
 
@@ -190,6 +214,8 @@ __all__ = [
     "InspectTargetHealthArgs",
     "ProposeScaleWorkloadTool",
     "build_action_proposal_tools",
+    "build_its_read_tools",
+    "build_its_action_tools",
     "build_default_tool_registry",
     "build_target_tool_registry",
     "build_system_tool_registry",

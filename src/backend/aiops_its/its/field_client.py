@@ -1,5 +1,6 @@
-"""HTTP client for field-device control (the simulator locally; a device
-management gateway in production exposes the same two operations)."""
+"""HTTP client for field operations (the simulator locally; a device
+management gateway and maintenance system in production expose the same
+operations)."""
 
 from __future__ import annotations
 
@@ -29,13 +30,21 @@ class ItsFieldClient:
     async def device_action(self, device_id: str, action: str) -> dict[str, Any]:
         if action not in FIELD_ACTIONS:
             raise ValueError(f"unsupported field action {action!r}")
+        return await self._post(f"/devices/{device_id}/actions/{action}")
+
+    async def create_work_order(self, node_id: str, *, category: str, priority: str, summary: str) -> dict[str, Any]:
+        """Open a maintenance work order for a field crew; returns the stored order."""
+        return await self._post(
+            "/work-orders",
+            json={"node_id": node_id, "category": category, "priority": priority, "summary": summary},
+        )
+
+    async def _post(self, path: str, *, json: dict[str, Any] | None = None) -> dict[str, Any]:
         headers = {"X-Simulator-Token": self.token} if self.token else {}
         kwargs: dict[str, Any] = {"timeout": self.timeout_seconds}
         if self.transport is not None:
             kwargs["transport"] = self.transport
         async with httpx.AsyncClient(**kwargs) as client:
-            response = await client.post(
-                f"{self.base_url}/devices/{device_id}/actions/{action}", headers=headers
-            )
+            response = await client.post(f"{self.base_url}{path}", headers=headers, json=json)
             response.raise_for_status()
             return response.json()

@@ -24,6 +24,7 @@ EXPECTED_WRITES = {
     "submit_benchmark_mitigation",
     "its_reset_poe_port",
     "its_reboot_device",
+    "its_create_field_work_order",
 }
 
 

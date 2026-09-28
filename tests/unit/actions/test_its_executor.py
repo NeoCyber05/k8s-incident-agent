@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
 
@@ -35,6 +37,23 @@ class FakeFieldClient:
             raise httpx.ConnectError("down")
         return {"device_id": device_id, "action": action, "recovered": True, "up": True}
 
+    async def create_work_order(self, node_id, **fields):
+        self.calls.append((node_id, "create_work_order", fields))
+        if self.fail:
+            raise httpx.ConnectError("down")
+        return {"work_order_id": "WO-00001", "status": "open", "node_id": node_id, **fields}
+
+
+WORK_ORDER = {"category": "power", "priority": "P1", "summary": "Mains lost at CB-01, UPS exhausted"}
+
+
+def work_order_request(node="CB-01", kind="Cabinet", site="nga-tu-so", **arguments):
+    return ExecutorRequest(
+        action_name="its_create_field_work_order",
+        target=target(device=node, site=site, kind=kind),
+        arguments={"node_id": node, **WORK_ORDER, **arguments},
+    )
+
 
 @pytest.fixture
 def topology():
@@ -67,6 +86,39 @@ async def test_executor_rejects_mismatched_targets_without_calling_devices(topol
     assert client.calls == []
 
 
+async def test_work_order_is_created_for_infrastructure_nodes(topology):
+    client = FakeFieldClient()
+    result = await ItsFieldActionExecutor(client, topology).execute(work_order_request())
+    assert client.calls == [("CB-01", "create_work_order", WORK_ORDER)]
+    assert result.identity == {"kind": "Cabinet", "name": "CB-01", "namespace": "nga-tu-so"}
+    assert result.changed_fields["work_order_id"] == "WO-00001"
+
+
+@pytest.mark.parametrize(
+    "req, message",
+    [
+        (work_order_request(node="nga-tu-so", kind="Cabinet"), "not in the ITS topology"),
+        (work_order_request(kind="Switch"), "resource_kind does not match"),
+        (work_order_request(site="nga-tu-vong"), "namespace does not match"),
+    ],
+)
+async def test_work_order_rejects_mismatched_targets(topology, req, message):
+    client = FakeFieldClient()
+    with pytest.raises(ExecutorRejected, match=message):
+        await ItsFieldActionExecutor(client, topology).execute(req)
+    assert client.calls == []
+
+
+async def test_device_actions_reject_infrastructure_nodes(topology):
+    req = ExecutorRequest(
+        action_name="its_reset_poe_port",
+        target=target(device="SW-01", kind="Switch"),
+        arguments={"device_id": "SW-01"},
+    )
+    with pytest.raises(ExecutorRejected, match="not in the ITS topology"):
+        await ItsFieldActionExecutor(FakeFieldClient(), topology).execute(req)
+
+
 async def test_executor_wraps_device_errors(topology):
     with pytest.raises(ExecutorError):
         await ItsFieldActionExecutor(FakeFieldClient(fail=True), topology).execute(request())
@@ -85,6 +137,11 @@ def test_registry_and_allowlist_accept_its_targets_only():
     assert not policy.evaluate(definition, target(cluster="primary"), scopes).allowed
     with pytest.raises(Exception):
         definition.arguments_schema.model_validate({"device_id": "../etc"})
+    # Infrastructure kinds are allowlisted for work orders only.
+    assert not policy.evaluate(definition, target(device="SW-01", kind="Switch"), scopes).allowed
+    work_order = registry.get("its_create_field_work_order")
+    assert policy.evaluate(work_order, target(device="SW-01", kind="Switch"), scopes).allowed
+    assert not policy.evaluate(work_order, target(kind="Deployment"), scopes).allowed
 
 
 async def test_field_client_posts_to_simulator_with_token():
@@ -100,3 +157,16 @@ async def test_field_client_posts_to_simulator_with_token():
     assert seen == {"url": "http://sim:9106/devices/CAM-02/actions/reset_poe_port", "token": "t"}
     with pytest.raises(ValueError):
         await client.device_action("CAM-02", "factory_reset")
+
+
+async def test_field_client_posts_work_orders():
+    seen = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen["url"] = str(req.url)
+        seen["body"] = json.loads(req.content)
+        return httpx.Response(201, json={"work_order_id": "WO-00001"})
+
+    client = ItsFieldClient("http://sim:9106", transport=httpx.MockTransport(handler))
+    assert await client.create_work_order("CB-01", **WORK_ORDER) == {"work_order_id": "WO-00001"}
+    assert seen == {"url": "http://sim:9106/work-orders", "body": {"node_id": "CB-01", **WORK_ORDER}}

@@ -36,7 +36,8 @@ targets:
   - id: its-field
     cluster: its-field
     namespaces: [nga-tu-so, nga-tu-vong]
-    resource_kinds: [Camera, Sensor, Controller]
+    resource_kinds: [Cabinet, Switch, Uplink, Camera, Sensor, Controller]
     actions:
       - its_reset_poe_port
       - its_reboot_device
+      - its_create_field_work_order
