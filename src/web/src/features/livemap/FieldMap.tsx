@@ -31,21 +31,24 @@ export interface FieldMapProps {
   initialZoom?: number;
 }
 
-// Dark, label-light basemap that keeps the operational overlay legible. Esri's
-// Dark Gray Canvas needs no API key; deployments (or an offline tile server)
-// override it with VITE_ITS_TILE_URL / VITE_ITS_TILE_LABELS_URL.
+// Full-colour street basemap (roads, water, parks, street names baked in) so
+// operators can place a node against the real junction. Esri World Street Map
+// needs no API key; deployments (or an offline tile server) override it with
+// VITE_ITS_TILE_URL, and may add a separate label layer via VITE_ITS_TILE_LABELS_URL.
 const env = import.meta.env as Record<string, string | undefined>;
-const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas';
+const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services';
 export const BASEMAP = {
-  url: env.VITE_ITS_TILE_URL || `${ESRI}/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}`,
-  labelsUrl:
-    env.VITE_ITS_TILE_LABELS_URL ?? `${ESRI}/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}`,
+  url: env.VITE_ITS_TILE_URL || `${ESRI}/World_Street_Map/MapServer/tile/{z}/{y}/{x}`,
+  labelsUrl: env.VITE_ITS_TILE_LABELS_URL || null,
   attribution:
     env.VITE_ITS_TILE_ATTRIBUTION ||
     'Tiles &copy; Esri &mdash; Esri, HERE, Garmin, &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-  // Esri's canvas service stops at z16; Leaflet upscales beyond that.
-  maxNativeZoom: Number(env.VITE_ITS_TILE_MAX_NATIVE_ZOOM || 16),
+  // Street tiles are reliable to z18 everywhere; Leaflet upscales beyond that.
+  maxNativeZoom: Number(env.VITE_ITS_TILE_MAX_NATIVE_ZOOM || 18),
 };
+
+// Keeps node markers and their labels clear of the map edge, zoom control and legend.
+const FIT_OPTIONS: L.FitBoundsOptions = { paddingTopLeft: [80, 72], paddingBottomRight: [80, 96], maxZoom: 16 };
 
 const HEALTH_COLOR: Record<string, string> = {
   online: '#5fae8a',
@@ -145,6 +148,8 @@ function ViewportController({
   const map = useMap();
   const ready = useRef(false);
   const appliedNonce = useRef<number | null>(null);
+  // Fit-all on resize stays on until the operator or a focus request moves the view.
+  const autoFit = useRef(true);
   const modelRef = useRef(model);
   const focusRef = useRef(focus);
   modelRef.current = model;
@@ -172,28 +177,41 @@ function ViewportController({
       map.flyToBounds(bounds, { ...options, maxZoom: 18 });
     }
     appliedNonce.current = request.nonce;
+    autoFit.current = false;
     return true;
   };
 
-  // The container can mount at 0x0 while the grid layout settles; Leaflet then
-  // loads no tiles and fits to a wrong zoom. Re-measure whenever it resizes and
-  // do the initial placement (deep-link focus, else fit everything) once sized.
+  // The container can mount at 0x0, and keeps resizing while the grid layout
+  // settles (side panel, scrollbar). Re-measure on every resize; apply a
+  // deep-link focus once sized, else keep fitting every node until the view is
+  // taken over, otherwise a later shrink crops the outermost nodes.
   useEffect(() => {
     const container = map.getContainer();
+    const stopAutoFit = () => {
+      autoFit.current = false;
+    };
     const sync = () => {
       map.invalidateSize();
       const size = map.getSize();
-      if (ready.current || size.x === 0 || size.y === 0) return;
-      ready.current = true;
-      if (!applyFocus(false) && modelRef.current.bounds) {
-        map.fitBounds(modelRef.current.bounds, { padding: [64, 64], maxZoom: 16, animate: false });
+      if (size.x === 0 || size.y === 0) return;
+      if (!ready.current) {
+        ready.current = true;
+        applyFocus(false);
+      }
+      if (autoFit.current && modelRef.current.bounds) {
+        map.fitBounds(modelRef.current.bounds, { ...FIT_OPTIONS, animate: false });
       }
     };
     sync();
-    if (typeof ResizeObserver === 'undefined') return undefined;
-    const observer = new ResizeObserver(sync);
-    observer.observe(container);
-    return () => observer.disconnect();
+    // Pointer, wheel and keyboard input means the operator took control of the view.
+    const userEvents = ['pointerdown', 'wheel', 'keydown'] as const;
+    userEvents.forEach((type) => container.addEventListener(type, stopAutoFit, { passive: true }));
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(sync);
+    observer?.observe(container);
+    return () => {
+      observer?.disconnect();
+      userEvents.forEach((type) => container.removeEventListener(type, stopAutoFit));
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map]);
 

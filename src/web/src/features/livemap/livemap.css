@@ -58,7 +58,8 @@
   border-radius: var(--token-radius-lg);
   background: #0a0e13;
 }
-.livemap-canvas { width: 100%; height: 100%; background: #0a0e13; font-family: var(--token-sans); }
+/* Matches the street basemap's land colour so tiles loading in do not flash black. */
+.livemap-canvas { width: 100%; height: 100%; background: #e9e5dc; font-family: var(--token-sans); }
 
 /* Leaflet chrome in the console palette. */
 .livemap-canvas .leaflet-control-zoom a {
