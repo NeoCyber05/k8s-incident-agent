@@ -57,18 +57,26 @@ async def get_topology() -> dict[str, Any]:
 async def get_field_state() -> dict[str, Any]:
     """Live health of every topology node, derived from the collector metrics."""
     _require_enabled()
+    import asyncio
     from datetime import datetime, timezone
 
+    from aiops_its.its.health import FieldTrends, query_trends, score_node
     from aiops_its.its.live import query_live_state
     from aiops_its.its.topology import load_configured_topology
 
     topology = load_configured_topology()
     observed_at = datetime.now(timezone.utc).isoformat()
-    try:
-        live = await query_live_state(settings.PROMETHEUS_URL)
-    except Exception as exc:
-        logger.warning(f"ITS live state unavailable: {exc}")
+    live_result, trends_result = await asyncio.gather(
+        query_live_state(settings.PROMETHEUS_URL),
+        query_trends(settings.PROMETHEUS_URL),
+        return_exceptions=True,
+    )
+    if isinstance(live_result, BaseException):
+        logger.warning(f"ITS live state unavailable: {live_result}")
         return {"observed_at": observed_at, "available": False, "nodes": {}}
+    live = live_result
+    # Trends only refine the score; a failure there keeps the live map working.
+    trends = trends_result if isinstance(trends_result, FieldTrends) else FieldTrends({})
     nodes: dict[str, Any] = {}
     for node in topology.nodes():
         if node.kind == "site":
@@ -78,6 +86,7 @@ async def get_field_state() -> dict[str, Any]:
             "health": health,
             "reasons": reasons,
             "metrics": live.samples.get(node.id, {}),
+            **score_node(topology, live, trends, node.id).as_dict(),
         }
     return {"observed_at": observed_at, "available": True, "nodes": nodes}
 

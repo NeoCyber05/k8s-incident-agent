@@ -4,7 +4,6 @@ from datetime import datetime, timezone
 
 import httpx
 import pytest
-
 from aiops_its.alerts.domain import AlertRecord
 from aiops_its.its.evidence import ItsTopologyEvidenceProvider
 from aiops_its.its.topology import default_topology_path, load_topology
@@ -35,11 +34,18 @@ def power_outage_series():
     return series
 
 
-def prometheus(series, seen_queries=None):
+def prometheus(series, seen_queries=None, trends=None):
+    """Instant selector queries get ``series``; trend queries get ``trends[name]``."""
+
     def handler(request: httpx.Request) -> httpx.Response:
+        query = request.url.params["query"]
         if seen_queries is not None:
-            seen_queries.append(request.url.params["query"])
-        return httpx.Response(200, json={"status": "success", "data": {"result": series}})
+            seen_queries.append(query)
+        if query.startswith("{"):
+            result = series
+        else:
+            result = next((value for key, value in (trends or {}).items() if key in query), [])
+        return httpx.Response(200, json={"status": "success", "data": {"result": result}})
 
     return httpx.MockTransport(handler)
 
@@ -78,6 +84,21 @@ async def test_isolated_camera_has_local_root_and_single_device_radius(topology)
     (item,) = await provider.collect({"device_id": "CAM-02", "site": "nga-tu-so"}, WINDOW)
     assert item.metadata["suspected_root"]["node_id"] == "CAM-02"
     assert item.metadata["blast_radius"]["devices"] == ["CAM-02"]
+
+
+async def test_topology_evidence_includes_overheat_forecast(topology):
+    series = [
+        sample("its_cabinet_power_supply_ok", 1, cabinet_id="CB-01", site="nga-tu-so"),
+        sample("its_cabinet_temperature_celsius", 48, cabinet_id="CB-01", site="nga-tu-so"),
+        sample("its_cabinet_fan_rpm", 0, cabinet_id="CB-01", site="nga-tu-so"),
+    ]
+    trends = {"its_cabinet_temperature_celsius": [{"metric": {"cabinet_id": "CB-01"}, "value": [0, "0.1"]}]}
+    provider = ItsTopologyEvidenceProvider(
+        topology, prometheus_url="http://prom", transport=prometheus(series, trends=trends)
+    )
+    (item,) = await provider.collect({"cabinet_id": "CB-01", "site": "nga-tu-so"}, WINDOW)
+    assert item.metadata["forecasts"] == [{"node_id": "CB-01", "kind": "overheat", "eta_seconds": 170}]
+    assert "FORECAST overheat: its_cabinet_temperature_celsius 48.00 -> 65.00 in ~170s" in item.redacted_excerpt
 
 
 async def test_topology_evidence_survives_prometheus_outage(topology):

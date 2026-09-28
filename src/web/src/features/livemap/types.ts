@@ -22,10 +22,37 @@ export interface ItsTopologyResponse {
   nodes: ItsTopologyNode[];
 }
 
+export type ItsGrade = 'good' | 'fair' | 'poor' | 'unknown';
+export type ItsForecastKind = 'overheat' | 'ups_exhaustion' | 'lens_degradation';
+
+export interface ItsScoreComponent {
+  key: string;
+  label: string;
+  score: number;
+  weight: number;
+  detail: string;
+}
+
+/** Linear-trend extrapolation of one metric to its alert threshold. */
+export interface ItsForecast {
+  kind: ItsForecastKind;
+  metric: string;
+  current: number;
+  threshold: number;
+  slope_per_second: number;
+  eta_seconds: number;
+  message: string;
+}
+
 export interface ItsNodeState {
   health: ItsHealth;
   reasons: string[];
   metrics: Record<string, number>;
+  /** 0-100 health score; null when there is no telemetry. */
+  score?: number | null;
+  grade?: ItsGrade;
+  components?: ItsScoreComponent[];
+  forecasts?: ItsForecast[];
 }
 
 export interface ItsFieldStateResponse {

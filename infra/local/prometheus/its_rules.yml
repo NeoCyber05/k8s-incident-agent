@@ -140,6 +140,33 @@ groups:
           summary: "Tủ {{ $labels.cabinet_id }} nhiệt độ nguy hiểm ({{ $value | printf \"%.1f\" }}°C)"
           runbook_hint: check_cabinet_fan
 
+      - alert: ITSCabinetOverheatPredicted
+        # Demo profile: 3m linear trend extrapolated 10m ahead against the
+        # critical limit (same threshold as ITSCabinetOverheatingCritical and
+        # aiops_its.its.health). Guards: the cabinet must already be warm and
+        # heating faster than sensor noise (0.3C/min). There is deliberately no
+        # "still below 65C" guard: sensor noise around the limit would flap the
+        # alert; it resolves once the temperature stops climbing.
+        # Prod-like: [2h] fit, 24h horizon.
+        expr: >
+          (predict_linear(its_cabinet_temperature_celsius[3m], 600) > 65)
+          and (its_cabinet_temperature_celsius > 40)
+          and (deriv(its_cabinet_temperature_celsius[3m]) > 0.005)
+        for: 30s
+        labels:
+          severity: warning
+          domain: its
+          application_id: its-traffic-network
+          service: "{{ $labels.cabinet_id }}"
+          environment: development
+          scope_type: cabinet
+          signal_family: its_thermal
+          log_type: its_device_json
+          predictive: "true"
+        annotations:
+          summary: "Tủ {{ $labels.cabinet_id }} dự báo quá nhiệt: đạt {{ $value | printf \"%.0f\" }}°C sau 10 phút nếu giữ xu hướng"
+          runbook_hint: check_cabinet_fan
+
       - alert: ITSCameraLensDegradationPredicted
         # Demo profile: 15m trend extrapolated 1h ahead against 60% of the
         # commissioned bitrate. Guards against false positives from noise:

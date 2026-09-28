@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowUpRight, Cable, Cctv, Crosshair, Radio, RefreshCw, ServerCog, TriangleAlert, type LucideIcon } from 'lucide-react';
+import { ArrowUpRight, Cable, Cctv, Crosshair, Radio, RefreshCw, ServerCog, TrendingUp, TriangleAlert, type LucideIcon } from 'lucide-react';
 import { PageHeader } from '../../components/PageHeader';
 import { StatePanel } from '../../components/StatePanel';
 import { StatusBadge } from '../../components/StatusBadge';
@@ -14,7 +14,7 @@ import {
   itsQueryKeys,
 } from './api';
 import { FieldMap, type MapFocus } from './FieldMap';
-import { buildMapModel, HEALTH_LABEL, isImpacting, type MapNodeKind } from './model';
+import { buildMapModel, FORECAST_LABEL, formatEta, HEALTH_LABEL, isImpacting, type MapNodeKind } from './model';
 import { AiSummary, analysisFor, healthTone } from './NodePopup';
 import type { ItsIncident } from './types';
 import './livemap.css';
@@ -208,6 +208,10 @@ export const LiveMapPage: React.FC = () => {
               <i aria-hidden="true" />
               Vùng ảnh hưởng
             </span>
+            <span className="livemap-legend-item livemap-legend-forecast">
+              <i aria-hidden="true" />
+              Có dự báo sự cố
+            </span>
           </div>
         </section>
 
@@ -251,6 +255,36 @@ export const LiveMapPage: React.FC = () => {
                 </li>
               ))}
             </ul>
+          </section>
+
+          <section className="livemap-panel" aria-label="Dự báo sự cố">
+            <h2 className="livemap-panel-title">
+              <TrendingUp size={14} aria-hidden="true" />
+              Dự báo sự cố
+              <span className="livemap-panel-count mono">{model.forecasts.length}</span>
+            </h2>
+            {model.forecasts.length === 0 ? (
+              <p className="livemap-empty">Không thiết bị nào có xu hướng tiến tới ngưỡng lỗi trong 1 giờ tới.</p>
+            ) : (
+              <ul className="livemap-forecasts">
+                {model.forecasts.map(({ nodeId, siteName, forecast }) => (
+                  <li key={`${nodeId}-${forecast.kind}`}>
+                    <button
+                      type="button"
+                      className="livemap-forecast-row"
+                      onClick={() => selectNode(nodeId)}
+                      data-testid={`forecast-row-${nodeId}-${forecast.kind}`}
+                    >
+                      <span className="livemap-forecast-eta mono">~{formatEta(forecast.eta_seconds)}</span>
+                      <span className="livemap-forecast-name">
+                        <span className="mono">{nodeId}</span> · {FORECAST_LABEL[forecast.kind]}
+                      </span>
+                      <span className="livemap-forecast-site">{siteName}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
 
           <section className="livemap-panel">

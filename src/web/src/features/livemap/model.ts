@@ -1,9 +1,12 @@
 import type {
   GeoPoint,
   ItsFieldStateResponse,
+  ItsForecast,
+  ItsGrade,
   ItsHealth,
   ItsIncident,
   ItsNodeState,
+  ItsScoreComponent,
   ItsTopologyNode,
 } from './types';
 
@@ -29,6 +32,17 @@ export interface MapNode {
   cabinetId: string | null;
   switchId: string | null;
   incident: NodeIncidentLink | null;
+  score: number | null;
+  grade: ItsGrade;
+  components: ItsScoreComponent[];
+  forecasts: ItsForecast[];
+}
+
+export interface NodeForecast {
+  nodeId: string;
+  kind: MapNodeKind;
+  siteName: string;
+  forecast: ItsForecast;
 }
 
 export interface MapEdge {
@@ -83,6 +97,8 @@ export interface MapModel {
   sites: SiteSummary[];
   devices: HealthCounts & { total: number };
   alertingCabinets: number;
+  /** Every forecast on the map, soonest first. */
+  forecasts: NodeForecast[];
   bounds: [[number, number], [number, number]] | null;
 }
 
@@ -183,6 +199,10 @@ export function buildMapModel(
       cabinetId: cabinetOf(node),
       switchId: node.kind === 'device' ? node.parents[0] ?? null : null,
       incident: links.get(node.id) ?? null,
+      score: live.score ?? null,
+      grade: live.grade ?? 'unknown',
+      components: live.components ?? [],
+      forecasts: live.forecasts ?? [],
     });
   }
 
@@ -264,6 +284,9 @@ export function buildMapModel(
     sites,
     devices: { ...counts, total: devices.length },
     alertingCabinets: nodes.filter((node) => node.kind === 'cabinet' && node.health !== 'online' && node.health !== 'unknown').length,
+    forecasts: nodes
+      .flatMap((node) => node.forecasts.map((forecast) => ({ nodeId: node.id, kind: node.kind, siteName: node.siteName, forecast })))
+      .sort((a, b) => a.forecast.eta_seconds - b.forecast.eta_seconds),
     bounds,
   };
 }
@@ -283,6 +306,28 @@ export const HEALTH_LABEL: Record<ItsHealth, string> = {
   offline: 'Mất kết nối',
   unknown: 'Chưa rõ',
 };
+
+export const GRADE_LABEL: Record<ItsGrade, string> = {
+  good: 'Tốt',
+  fair: 'Trung bình',
+  poor: 'Kém',
+  unknown: 'Chưa rõ',
+};
+
+export const FORECAST_LABEL: Record<ItsForecast['kind'], string> = {
+  overheat: 'Quá nhiệt',
+  ups_exhaustion: 'UPS cạn',
+  lens_degradation: 'Suy giảm ống kính',
+};
+
+/** Same buckets as the backend `format_eta` (aiops_its.its.health). */
+export function formatEta(seconds: number): string {
+  const round1 = (value: number) => Math.round(value * 10) / 10;
+  if (seconds < 90) return `${Math.round(seconds)} giây`;
+  if (seconds < 5400) return `${Math.round(seconds / 60)} phút`;
+  if (seconds < 48 * 3600) return `${round1(seconds / 3600)} giờ`;
+  return `${round1(seconds / 86400)} ngày`;
+}
 
 export const KIND_LABEL: Record<MapNodeKind, string> = {
   cabinet: 'Tủ kỹ thuật',

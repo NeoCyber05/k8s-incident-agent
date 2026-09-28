@@ -107,7 +107,8 @@ function siteIcon(site: SiteSummary): L.DivIcon {
 
 function markerIcon(node: MapNode, selected: boolean): L.DivIcon {
   const role = node.incident?.role ?? 'none';
-  const key = `${node.kind}|${node.health}|${role}|${selected}|${node.id}`;
+  const forecast = node.forecasts.length > 0;
+  const key = `${node.kind}|${node.health}|${role}|${selected}|${forecast}|${node.id}`;
   const cached = iconCache.get(key);
   if (cached) return cached;
   const Glyph = GLYPH[node.kind];
@@ -115,8 +116,9 @@ function markerIcon(node: MapNode, selected: boolean): L.DivIcon {
   const glyph = renderToStaticMarkup(<Glyph size={node.kind === 'cabinet' ? 15 : 13} strokeWidth={2} />);
   const html =
     `<div class="livemap-marker" data-kind="${node.kind}" data-health="${node.health}" ` +
-    `data-role="${role}" data-selected="${selected}">` +
+    `data-role="${role}" data-selected="${selected}" data-forecast="${forecast}">` +
     `<span class="livemap-marker-halo"></span>` +
+    (forecast ? `<span class="livemap-marker-forecast" title="Có dự báo sự cố"></span>` : '') +
     `<span class="livemap-marker-body">${glyph}</span>` +
     `<span class="livemap-marker-label">${node.id}</span>` +
     `</div>`;

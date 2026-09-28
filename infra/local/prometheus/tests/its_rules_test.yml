@@ -126,6 +126,53 @@ tests:
               summary: "Tủ CB-01 nhiệt độ nguy hiểm (74.0°C)"
               runbook_hint: check_cabinet_fan
 
+  - name: rising cabinet temperature is predicted early and resolves once it plateaus
+    interval: 5s
+    input_series:
+      - series: 'its_cabinet_temperature_celsius{cabinet_id="CB-01",site="nga-tu-so",job="its-devices",instance="its-simulator:9105"}'
+        values: '36+0.5x60 66x60'
+    alert_rule_test:
+      - eval_time: 60s
+        alertname: ITSCabinetOverheatPredicted
+        exp_alerts: []
+      - eval_time: 80s
+        alertname: ITSCabinetOverheatPredicted
+        exp_alerts:
+          - exp_labels:
+              alertname: ITSCabinetOverheatPredicted
+              severity: warning
+              domain: its
+              application_id: its-traffic-network
+              service: CB-01
+              environment: development
+              scope_type: cabinet
+              signal_family: its_thermal
+              log_type: its_device_json
+              predictive: "true"
+              cabinet_id: CB-01
+              site: nga-tu-so
+              job: its-devices
+              instance: its-simulator:9105
+            exp_annotations:
+              summary: "Tủ CB-01 dự báo quá nhiệt: đạt 104°C sau 10 phút nếu giữ xu hướng"
+              runbook_hint: check_cabinet_fan
+      - eval_time: 80s
+        alertname: ITSCabinetOverheatingCritical
+        exp_alerts: []
+      - eval_time: 520s
+        alertname: ITSCabinetOverheatPredicted
+        exp_alerts: []
+
+  - name: a hot but stable cabinet is not predicted to overheat
+    interval: 5s
+    input_series:
+      - series: 'its_cabinet_temperature_celsius{cabinet_id="CB-02",site="nga-tu-vong",job="its-devices",instance="its-simulator:9105"}'
+        values: '58 58.2 57.9 58.1 57.8 58.2 58 57.9 58.1 58x40'
+    alert_rule_test:
+      - eval_time: 240s
+        alertname: ITSCabinetOverheatPredicted
+        exp_alerts: []
+
   - name: lens degradation is predicted only for the degrading camera
     interval: 5s
     input_series:

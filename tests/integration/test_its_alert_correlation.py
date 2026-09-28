@@ -285,7 +285,13 @@ async def test_field_state_endpoint_reports_health(its_app, monkeypatch):
             }
         )
 
+    from aiops_its.its import health as health_module
+
+    async def fake_trends(url, **kwargs):
+        return health_module.FieldTrends({"CAM-03": {"availability": 1.0, "bitrate_slope": -1.0}})
+
     monkeypatch.setattr(live_module, "query_live_state", fake_query)
+    monkeypatch.setattr(health_module, "query_trends", fake_trends)
     body = client.get("/api/v1/its/state").json()
     assert body["available"] is True
     assert body["nodes"]["CB-01"]["health"] == "offline"
@@ -294,6 +300,12 @@ async def test_field_state_endpoint_reports_health(its_app, monkeypatch):
     assert body["nodes"]["CAM-03"]["metrics"]["its_camera_bitrate_kbps"] == 3000
     assert body["nodes"]["IOT-02"]["health"] == "unknown"
     assert "nga-tu-so" not in body["nodes"]
+    assert body["nodes"]["CAM-01"]["score"] == 0
+    assert body["nodes"]["IOT-02"]["score"] is None and body["nodes"]["IOT-02"]["grade"] == "unknown"
+    (forecast,) = body["nodes"]["CAM-03"]["forecasts"]
+    assert forecast["kind"] == "lens_degradation"
+    assert forecast["eta_seconds"] == pytest.approx(1156.8)
+    assert {item["key"] for item in body["nodes"]["CAM-03"]["components"]} >= {"availability", "image", "trend"}
 
 
 async def test_field_state_endpoint_degrades_when_prometheus_is_down(its_app, monkeypatch):
@@ -303,7 +315,10 @@ async def test_field_state_endpoint_degrades_when_prometheus_is_down(its_app, mo
     async def failing_query(url, **kwargs):
         raise RuntimeError("prometheus down")
 
+    from aiops_its.its import health as health_module
+
     monkeypatch.setattr(live_module, "query_live_state", failing_query)
+    monkeypatch.setattr(health_module, "query_trends", failing_query)
     body = client.get("/api/v1/its/state").json()
     assert body == {"observed_at": body["observed_at"], "available": False, "nodes": {}}
 

@@ -6,7 +6,7 @@ import { LiveMapPage } from './LiveMapPage';
 import { NodePopup } from './NodePopup';
 import { ItsModuleDisabledError, fetchItsActiveIncidents, fetchItsFieldState, fetchItsTopology } from './api';
 import { buildMapModel } from './model';
-import { powerOutageIncident, powerOutageState, topologyFixture } from './fixtures';
+import { forecastState, powerOutageIncident, powerOutageState, topologyFixture } from './fixtures';
 import type { FieldMapProps } from './FieldMap';
 
 vi.mock('./api', async (importOriginal) => {
@@ -99,6 +99,24 @@ describe('LiveMapPage', () => {
     expect(within(summary).getByText('0')).toBeInTheDocument();
   });
 
+  it('lists forecasts soonest first and says when there are none', async () => {
+    renderPage();
+    expect(await screen.findByText(/Không thiết bị nào có xu hướng tiến tới ngưỡng lỗi/)).toBeInTheDocument();
+  });
+
+  it('shows predicted failures in the forecast panel', async () => {
+    vi.mocked(fetchItsFieldState).mockResolvedValue(forecastState);
+    renderPage();
+    const panel = await screen.findByRole('region', { name: 'Dự báo sự cố' });
+    const rows = await within(panel).findAllByRole('button');
+    expect(rows.map((row) => row.getAttribute('data-testid'))).toEqual([
+      'forecast-row-CB-02-overheat',
+      'forecast-row-CAM-03-lens_degradation',
+    ]);
+    expect(within(rows[0]).getByText('~3 phút')).toBeInTheDocument();
+    expect(within(rows[0]).getByText(/Quá nhiệt/)).toBeInTheDocument();
+  });
+
   it('shows a calm empty state when there are no incidents', async () => {
     vi.mocked(fetchItsActiveIncidents).mockResolvedValue({ incidents: [] });
     renderPage();
@@ -142,6 +160,25 @@ describe('NodePopup', () => {
     expect(screen.getByText('Bitrate còn 50% so với chuẩn')).toBeInTheDocument();
     expect(screen.getByText('24,1')).toBeInTheDocument();
     expect(screen.queryByText(/Nằm trong vùng ảnh hưởng/)).not.toBeInTheDocument();
+  });
+
+  it('shows the health score breakdown and forecast for a heating cabinet', () => {
+    const forecastModel = buildMapModel(topologyFixture, forecastState, []);
+    render(
+      <MemoryRouter>
+        <NodePopup node={forecastModel.nodes.find((node) => node.id === 'CB-02')!} incidents={[]} />
+      </MemoryRouter>,
+    );
+    const score = screen.getByRole('region', { name: 'Điểm sức khỏe' });
+    expect(within(score).getByText('66')).toBeInTheDocument();
+    expect(within(score).getByText('Trung bình')).toBeInTheDocument();
+    expect(within(score).getByText('Quạt ngừng quay')).toBeInTheDocument();
+    expect(screen.getByTestId('forecast-CB-02-overheat')).toHaveTextContent('Dự báo quá nhiệt 65°C sau ~3 phút');
+  });
+
+  it('hides the score when there is no telemetry', () => {
+    renderPopup('CAM-01');
+    expect(screen.queryByRole('region', { name: 'Điểm sức khỏe' })).not.toBeInTheDocument();
   });
 
   it('shows a pending message while the RCA is still running', () => {

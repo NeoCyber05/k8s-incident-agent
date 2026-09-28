@@ -97,3 +97,52 @@ export const powerOutageIncident: ItsIncident = {
   },
   updated_at: '2026-09-28T08:00:04Z',
 };
+
+/** CB-02 fan failed: still online but heating toward the critical limit; CAM-03 lens drifting. */
+export const forecastState: ItsFieldStateResponse = {
+  ...powerOutageState,
+  nodes: {
+    ...powerOutageState.nodes,
+    'CB-02': {
+      health: 'degraded',
+      reasons: ['Quạt tản nhiệt ngừng quay'],
+      metrics: { its_cabinet_power_supply_ok: 1, its_cabinet_temperature_celsius: 48, its_cabinet_fan_rpm: 0 },
+      score: 66,
+      grade: 'fair',
+      components: [
+        { key: 'power', label: 'Nguồn điện', score: 100, weight: 0.35, detail: 'Nguồn lưới ổn định' },
+        { key: 'thermal', label: 'Nhiệt độ', score: 85, weight: 0.35, detail: '48.0°C' },
+        { key: 'cooling', label: 'Tản nhiệt', score: 0, weight: 0.1, detail: 'Quạt ngừng quay' },
+        { key: 'trend', label: 'Xu hướng', score: 4.7, weight: 0.2, detail: 'Dự báo quá nhiệt 65°C sau ~3 phút (đang tăng 6.0°C/phút)' },
+      ],
+      forecasts: [
+        {
+          kind: 'overheat',
+          metric: 'its_cabinet_temperature_celsius',
+          current: 48,
+          threshold: 65,
+          slope_per_second: 0.1,
+          eta_seconds: 170,
+          message: 'Dự báo quá nhiệt 65°C sau ~3 phút (đang tăng 6.0°C/phút)',
+        },
+      ],
+    },
+    'CAM-03': {
+      ...powerOutageState.nodes['CAM-03'],
+      score: 72,
+      grade: 'fair',
+      components: [],
+      forecasts: [
+        {
+          kind: 'lens_degradation',
+          metric: 'its_camera_bitrate_kbps',
+          current: 1536,
+          threshold: 1843.2,
+          slope_per_second: -1,
+          eta_seconds: 1200,
+          message: 'Dự báo bitrate xuống dưới 60% chuẩn sau ~20 phút — lên lịch vệ sinh ống kính',
+        },
+      ],
+    },
+  },
+};

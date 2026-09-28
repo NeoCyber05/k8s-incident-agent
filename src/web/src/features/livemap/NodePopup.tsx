@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
-import { BrainCircuit, ArrowUpRight } from 'lucide-react';
+import { BrainCircuit, ArrowUpRight, TrendingUp } from 'lucide-react';
 import { StatusBadge, type StatusBadgeTone } from '../../components/StatusBadge';
-import { HEALTH_LABEL, KIND_LABEL, metricRows, type MapNode } from './model';
+import { FORECAST_LABEL, GRADE_LABEL, HEALTH_LABEL, KIND_LABEL, metricRows, type MapNode } from './model';
 import type { ItsHealth, ItsIncident, ItsRootAnalysis } from './types';
 
 export function healthTone(health: ItsHealth): StatusBadgeTone {
@@ -56,6 +56,45 @@ export function AiSummary({ analysis }: { analysis: ItsRootAnalysis | null }) {
   );
 }
 
+export function HealthScore({ node }: { node: MapNode }) {
+  if (node.score === null) return null;
+  return (
+    <section className="livemap-score" data-grade={node.grade} aria-label="Điểm sức khỏe">
+      <div className="livemap-score-head">
+        <span>Điểm sức khỏe</span>
+        <strong className="mono">
+          {node.score}
+          <small>/100</small>
+        </strong>
+        <span className="livemap-score-grade">{GRADE_LABEL[node.grade]}</span>
+      </div>
+      <div className="livemap-score-bar" aria-hidden="true">
+        <i style={{ width: `${node.score}%` }} />
+      </div>
+      {node.components.length > 1 ? (
+        <ul className="livemap-score-parts">
+          {node.components.map((part) => (
+            <li key={part.key} data-weak={part.score < 80}>
+              <span>{part.label}</span>
+              <span className="mono">{Math.round(part.score)}</span>
+              <span className="livemap-score-detail">{part.detail}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {node.forecasts.map((forecast) => (
+        <div key={forecast.kind} className="livemap-forecast" data-testid={`forecast-${node.id}-${forecast.kind}`}>
+          <TrendingUp size={13} aria-hidden="true" />
+          <div>
+            <p className="livemap-forecast-title">Dự báo · {FORECAST_LABEL[forecast.kind]}</p>
+            <p className="livemap-forecast-text">{forecast.message}</p>
+          </div>
+        </div>
+      ))}
+    </section>
+  );
+}
+
 export function NodePopup({ node, incidents }: { node: MapNode; incidents: ItsIncident[] }) {
   const incident = node.incident ? incidents.find((item) => item.incident_id === node.incident?.incidentId) : undefined;
   const attributes = [
@@ -83,6 +122,8 @@ export function NodePopup({ node, incidents }: { node: MapNode; incidents: ItsIn
           ))}
         </ul>
       ) : null}
+
+      <HealthScore node={node} />
 
       <dl className="livemap-metrics">
         {metricRows(node).map((row) => (

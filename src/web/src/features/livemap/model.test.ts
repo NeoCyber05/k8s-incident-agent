@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildMapModel, haversineMeters, metricRows, worstHealth, zoneForPoints } from './model';
-import { powerOutageIncident, powerOutageState, topologyFixture } from './fixtures';
+import { buildMapModel, formatEta, haversineMeters, metricRows, worstHealth, zoneForPoints } from './model';
+import { forecastState, powerOutageIncident, powerOutageState, topologyFixture } from './fixtures';
 
 describe('live map model', () => {
   it('builds cabinet and device markers only, with live health', () => {
@@ -104,6 +104,33 @@ describe('live map model', () => {
     expect(model.nodes.every((node) => node.incident === null)).toBe(true);
     expect(model.edges.every((edge) => !edge.impacted)).toBe(true);
     expect(model.sites.find((site) => site.id === 'nga-tu-so')!.incidentId).toBeNull();
+  });
+
+  it('carries health scores and lists forecasts soonest first', () => {
+    const model = buildMapModel(topologyFixture, forecastState, []);
+    const cabinet = model.nodes.find((node) => node.id === 'CB-02')!;
+    expect(cabinet.score).toBe(66);
+    expect(cabinet.grade).toBe('fair');
+    expect(cabinet.components).toHaveLength(4);
+    expect(model.forecasts.map((item) => `${item.nodeId}:${item.forecast.kind}`)).toEqual([
+      'CB-02:overheat',
+      'CAM-03:lens_degradation',
+    ]);
+    expect(model.forecasts[0].siteName).toBe('Ngã Tư Vọng');
+  });
+
+  it('defaults scores when the backend predates health scoring', () => {
+    const cam = buildMapModel(topologyFixture, powerOutageState, []).nodes.find((node) => node.id === 'CAM-01')!;
+    expect(cam.score).toBeNull();
+    expect(cam.grade).toBe('unknown');
+    expect(cam.forecasts).toEqual([]);
+  });
+
+  it('formats forecast ETAs like the backend', () => {
+    expect(formatEta(45)).toBe('45 giây');
+    expect(formatEta(170)).toBe('3 phút');
+    expect(formatEta(5400)).toBe('1.5 giờ');
+    expect(formatEta(3 * 86400)).toBe('3 ngày');
   });
 
   it('has sane geometry helpers', () => {
