@@ -11,6 +11,8 @@ vi.mock('./api', () => ({
   fetchLabScenarios: vi.fn(),
   startLabRun: vi.fn(),
   fetchLabRun: vi.fn(),
+  fetchActiveLabRuns: vi.fn(),
+  recoverLabRun: vi.fn(),
   cancelLabRun: vi.fn(),
   fetchLabApplications: vi.fn(),
   fetchLabReadiness: vi.fn(),
@@ -124,6 +126,7 @@ describe('LabPage', () => {
       message: "Lab scenario 'misconfig_app_hotel_res' was accepted for RCA analysis.",
     });
     vi.mocked(labApi.fetchLabRun).mockResolvedValue(labRun());
+    vi.mocked(labApi.fetchActiveLabRuns).mockResolvedValue({ items: [], total: 0 });
   });
 
   const renderComponent = () => {
@@ -176,15 +179,66 @@ describe('LabPage', () => {
     expect(screen.getByText('Telemetry-backed run')).toBeInTheDocument();
   });
 
-  it('exposes telemetry prerequisites before the run button', async () => {
+  it('injects only the selected telemetry fault', async () => {
+    vi.mocked(labApi.startLabRun).mockResolvedValueOnce({
+      run_id: 'run-uuid-1234', accepted: 1, execution_mode: 'telemetry', message: 'Queued.',
+    });
+    renderComponent();
+
+    await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
+    fireEvent.click(screen.getByRole('button', { name: /Social Network CPU Saturation/i }));
+    expect(await screen.findByRole('heading', { name: 'Social Network CPU Saturation' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /inject lỗi đã chọn/i }));
+
+    await waitFor(() => expect(labApi.startLabRun).toHaveBeenCalledWith({
+      suite_id: 'aiopslab', scenario_id: 'cpu_hog_social_network', environment: 'production',
+    }));
+    expect(labApi.startLabRun).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets the telemetry scenario detail panel inject the viewed scenario', async () => {
+    vi.mocked(labApi.startLabRun).mockResolvedValueOnce({
+      run_id: 'run-uuid-1234', accepted: 1, execution_mode: 'telemetry', message: 'Queued.',
+    });
+    renderComponent();
+
+    await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
+    fireEvent.click(screen.getByRole('button', { name: /Social Network CPU Saturation/i }));
+    await screen.findByRole('heading', { name: 'Social Network CPU Saturation' });
+    fireEvent.click(screen.getByRole('button', { name: /inject kịch bản này/i }));
+
+    await waitFor(() => expect(labApi.startLabRun).toHaveBeenCalledWith({
+      suite_id: 'aiopslab', scenario_id: 'cpu_hog_social_network', environment: 'production',
+    }));
+  });
+
+  it('puts an explicit live fault selector and inject button before the catalogue', async () => {
+    vi.mocked(labApi.startLabRun).mockResolvedValueOnce({
+      run_id: 'run-uuid-1234', accepted: 1, execution_mode: 'telemetry', message: 'Queued.',
+    });
+    renderComponent();
+
+    const faultSelect = await screen.findByRole('combobox', { name: 'Chọn lỗi để inject' });
+    expect(faultSelect).toHaveValue('cpu_hog_social_network');
+    expect(within(faultSelect).queryByRole('option', { name: /Hotel Reservation Misconfiguration/i })).not.toBeInTheDocument();
+    const injectButton = screen.getByRole('button', { name: /inject lỗi đã chọn/i });
+    expect(faultSelect.compareDocumentPosition(injectButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    fireEvent.click(injectButton);
+    await waitFor(() => expect(labApi.startLabRun).toHaveBeenCalledWith({
+      suite_id: 'aiopslab', scenario_id: 'cpu_hog_social_network', environment: 'production',
+    }));
+  });
+
+  it('exposes telemetry prerequisites below the visible inject control', async () => {
     renderComponent();
 
     await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
     fireEvent.click(screen.getByRole('button', { name: /Social Network CPU Saturation/i }));
 
     const prerequisites = await screen.findByRole('region', { name: /điều kiện tiên quyết/i });
-    const runButton = screen.getByRole('button', { name: /kích hoạt benchmark/i });
-    expect(prerequisites.compareDocumentPosition(runButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const runButton = screen.getByRole('button', { name: /inject lỗi đã chọn/i });
+    expect(runButton.compareDocumentPosition(prerequisites) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(prerequisites).getByText(/social-network/i)).toBeInTheDocument();
     expect(runButton).toBeEnabled();
   });
@@ -199,7 +253,7 @@ describe('LabPage', () => {
 
     fireEvent.change(envInput, { target: { value: 'custom-staging' } });
 
-    const runButton = screen.getByRole('button', { name: /kích hoạt benchmark/i });
+    const runButton = screen.getByRole('button', { name: /chạy fixture/i });
     fireEvent.click(runButton);
 
     await waitFor(() => {
@@ -223,7 +277,7 @@ describe('LabPage', () => {
 
     await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
 
-    const runButton = screen.getByRole('button', { name: /kích hoạt benchmark/i });
+    const runButton = screen.getByRole('button', { name: /chạy fixture/i });
     fireEvent.click(runButton);
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Environment format invalid');
@@ -246,7 +300,7 @@ describe('LabPage', () => {
     renderComponent();
     await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
     fireEvent.click(screen.getByRole('button', { name: /Social Network CPU Saturation/i }));
-    fireEvent.click(screen.getByRole('button', { name: /kích hoạt benchmark/i }));
+    fireEvent.click(screen.getByRole('button', { name: /inject lỗi đã chọn/i }));
 
     expect(await screen.findByText(label)).toBeInTheDocument();
     expect(screen.getByText(label)).toHaveAttribute('data-status');
@@ -263,12 +317,52 @@ describe('LabPage', () => {
     renderComponent();
     await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
     fireEvent.click(screen.getByRole('button', { name: /Social Network CPU Saturation/i }));
-    fireEvent.click(screen.getByRole('button', { name: /kích hoạt benchmark/i }));
+    fireEvent.click(screen.getByRole('button', { name: /inject lỗi đã chọn/i }));
 
     expect(await screen.findByText('running')).toBeInTheDocument();
     expect(screen.getByText(/PENDING/)).toBeInTheDocument();
     expect(screen.getByText('QUEUED')).toBeInTheDocument();
     expect(screen.getByText('RECOVERING')).toBeInTheDocument();
+  });
+
+  it('starts a manual investigation run that keeps the fault for the operator', async () => {
+    vi.mocked(labApi.startLabRun).mockResolvedValueOnce({
+      run_id: 'run-uuid-1234', accepted: 1, execution_mode: 'telemetry', message: 'Queued.',
+    });
+    renderComponent();
+
+    fireEvent.click(await screen.findByRole('checkbox', { name: /điều tra thủ công/i }));
+    fireEvent.click(screen.getByRole('button', { name: /inject lỗi đã chọn/i }));
+
+    await waitFor(() => expect(labApi.startLabRun).toHaveBeenCalledWith({
+      suite_id: 'aiopslab', scenario_id: 'cpu_hog_social_network', environment: 'production',
+      manual_investigation: true,
+    }));
+  });
+
+  it('resumes a held manual run after reload and lets the operator recover it', async () => {
+    const held = labRun({
+      state: 'AWAITING_MANUAL_RECOVERY',
+      recovery_status: 'NOT_REQUIRED',
+      rca_run_id: null,
+      manual_investigation: true,
+      manual_hold_seconds: 3600,
+      recovery_requested: false,
+      transitions: [{ state: 'AWAITING_MANUAL_RECOVERY', at: '2026-09-04T00:01:00Z' }],
+    });
+    vi.mocked(labApi.fetchActiveLabRuns).mockResolvedValue({ items: [held], total: 1 });
+    vi.mocked(labApi.fetchLabRun).mockResolvedValue(held);
+    vi.mocked(labApi.recoverLabRun).mockResolvedValue({ ...held, recovery_requested: true });
+    renderComponent();
+
+    expect(await screen.findByRole('heading', { name: /lỗi đang được giữ/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /điều tra với trợ lý ai/i })).toHaveAttribute(
+      'href', '/assistant?target=social-network',
+    );
+    expect(screen.getByRole('link', { name: /xem cảnh báo/i })).toHaveAttribute('href', '/alerts/alert-1');
+
+    fireEvent.click(screen.getByRole('button', { name: /khôi phục ngay/i }));
+    await waitFor(() => expect(labApi.recoverLabRun).toHaveBeenCalledWith('run-uuid-1234'));
   });
 
   it('shows an empty catalogue state', async () => {
@@ -321,7 +415,7 @@ describe('LabPage', () => {
     const prerequisites = screen.getByRole('region', { name: /điều kiện tiên quyết/i });
     expect(within(prerequisites).getByRole('status')).toHaveAttribute('data-state', 'insufficient');
     expect(within(prerequisites).getByText(/thiếu điều kiện tiên quyết/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /kích hoạt benchmark/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /inject lỗi đã chọn/i })).toBeDisabled();
     expect(labApi.startLabRun).not.toHaveBeenCalled();
   });
 
@@ -340,7 +434,7 @@ describe('LabPage', () => {
     const prerequisites = await screen.findByRole('region', { name: /điều kiện tiên quyết/i });
     expect(within(prerequisites).getByText(/AIOpsLab runtime/i)).toBeInTheDocument();
     expect(within(prerequisites).getByText(/không kết nối được/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /kích hoạt benchmark/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /inject lỗi đã chọn/i })).toBeDisabled();
   });
 
   it('does not announce success when a telemetry run fails', async () => {
@@ -355,7 +449,7 @@ describe('LabPage', () => {
     renderComponent();
     await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
     fireEvent.click(screen.getByRole('button', { name: /Social Network CPU Saturation/i }));
-    fireEvent.click(screen.getByRole('button', { name: /kích hoạt benchmark/i }));
+    fireEvent.click(screen.getByRole('button', { name: /inject lỗi đã chọn/i }));
 
     expect(await screen.findByText('failed')).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: /kích hoạt thành công/i })).not.toBeInTheDocument();
@@ -374,7 +468,7 @@ describe('LabPage', () => {
     renderComponent();
     await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
     fireEvent.click(screen.getByRole('button', { name: /Social Network CPU Saturation/i }));
-    fireEvent.click(screen.getByRole('button', { name: /kích hoạt benchmark/i }));
+    fireEvent.click(screen.getByRole('button', { name: /inject lỗi đã chọn/i }));
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveAttribute('data-state', 'error');
@@ -400,9 +494,10 @@ describe('LabPage', () => {
     });
 
     expect(await screen.findByRole('heading', { name: 'Social Network CPU Saturation' })).toBeInTheDocument();
-    expect(screen.getByLabelText(/môi trường thực thi/i)).toHaveValue('production');
+    expect(screen.queryByLabelText(/môi trường thực thi/i)).not.toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: /điều kiện tiên quyết/i })).getByText('production')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /kích hoạt benchmark/i }));
+    fireEvent.click(screen.getByRole('button', { name: /inject lỗi đã chọn/i }));
     await waitFor(() => {
       expect(labApi.startLabRun).toHaveBeenCalledWith({
         suite_id: 'aiopslab',
@@ -425,7 +520,7 @@ describe('LabPage', () => {
     renderComponent();
     await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
     fireEvent.click(screen.getByRole('button', { name: /Social Network CPU Saturation/i }));
-    fireEvent.click(screen.getByRole('button', { name: /kích hoạt benchmark/i }));
+    fireEvent.click(screen.getByRole('button', { name: /inject lỗi đã chọn/i }));
 
     const dashboardLink = await screen.findByRole('link', { name: /mở dashboard/i });
     expect(dashboardLink).toHaveAttribute('href', '/dashboard');

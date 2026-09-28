@@ -146,13 +146,12 @@ async def get_alert_detail(
     incident_data = None
     if incident is not None:
         incident_session = await session_repo.get_by_incident(incident.id)
-        if incident_session is not None:
-            incident_data = {
-                "id": incident.id,
-                "status": incident.status.value,
-                "session_id": incident_session.id,
-                "recovery_close_after": incident.close_after.isoformat() if incident.close_after else None,
-            }
+        incident_data = {
+            "id": incident.id,
+            "status": incident.status.value,
+            "session_id": incident_session.id if incident_session is not None else None,
+            "recovery_close_after": incident.close_after.isoformat() if incident.close_after else None,
+        }
 
     return {
         "id": alert.id,
@@ -236,6 +235,13 @@ async def get_rca_run_detail(
         evidences=evidence_schemas,
         report=report_schema,
     )
+
+
+@bff_router.get("/rca-runs/{run_id}/trace")
+async def get_rca_run_trace(run_id: str, session: AsyncSession = Depends(get_db_session)):
+    from aiops_its.rca.live_trace import RcaTraceRepository
+
+    return {"items": await RcaTraceRepository(session).list_for_run(run_id)}
 
 
 @bff_router.post("/alerts/{alert_id}/reanalyze", status_code=status.HTTP_202_ACCEPTED)
@@ -352,7 +358,7 @@ async def get_canonical_signal_range(
     step: str = Query("15s"),
     source_id: Optional[str] = Query(None),
 ):
-    from aiops_its.bff.telemetry import query_prometheus_range
+    from aiops_its.bff.telemetry import application_cpu_query, query_prometheus_range
     from aiops_its.lab.application_catalog import load_configured_application_catalog
 
     application = load_configured_application_catalog().get(application_id)
@@ -364,7 +370,15 @@ async def get_canonical_signal_range(
     }
     if signal not in signal_map:
         raise NotFoundError(f"Canonical signal {signal} not found")
-    query = f'{signal_map[signal]}{{application="{application.application_id}"}}'
+    query = (
+        application_cpu_query(application.namespace)
+        if signal == "saturation"
+        else f'{signal_map[signal]}{{application="{application.application_id}"}}'
+    )
+    if signal == "errors":
+        query = f"({query}) * 100"
+    elif signal == "latency_p95":
+        query = f"({query} == {query}) * 1000"
     result = await query_prometheus_range(
         query, start, end, step, source_id or application.telemetry_source
     )

@@ -40,10 +40,25 @@ foreach ($targetNs in @("test-hotel-reservation", "test-social-network")) {
 }
 
 # 3. Install or upgrade Prometheus via Helm
-$promValues = Join-Path $ObsDir "prometheus-values.yaml"
 if (Test-Path $PromChart) {
     Write-Host "Deploying in-cluster Prometheus and Alertmanager via Helm..."
-    helm upgrade --install aiopslab-observe $PromChart --namespace observe -f $promValues | Out-Null
+    $python = Join-Path $RepoRoot ".venv\Scripts\python.exe"
+    if (-not (Test-Path $python)) {
+        $python = (Get-Command python -ErrorAction Stop).Source
+    }
+    $promValues = Join-Path ([System.IO.Path]::GetTempPath()) ("aiopslab-prometheus-values-" + [guid]::NewGuid().ToString() + ".yaml")
+    try {
+        & $python (Join-Path $RepoRoot "scripts\render_aiopslab_prometheus_values.py") --output $promValues
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path $promValues)) {
+            throw "Could not render Prometheus values with recording and alert rules."
+        }
+        helm upgrade --install aiopslab-observe $PromChart --namespace observe -f $promValues --wait --timeout 5m | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            throw "Prometheus Helm installation failed."
+        }
+    } finally {
+        Remove-Item -LiteralPath $promValues -ErrorAction SilentlyContinue
+    }
 } else {
     Write-Host "Vendored Prometheus chart not found at $PromChart, skipping helm deploy."
 }

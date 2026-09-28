@@ -45,6 +45,7 @@ from aiops_its.chat_sessions.persistence import (
     IncidentCaseModel,
     _ensure_utc,
 )
+from aiops_its.platform_kernel.live_events import publish_live_event
 
 
 # ==============================================================================
@@ -90,6 +91,14 @@ def _decode_cursor(cursor_str: str) -> tuple[datetime, str]:
     return datetime.fromisoformat(dt_part), id_part
 
 
+def mark_operational_activity(model: IncidentCaseModel, at: datetime) -> None:
+    current_at = _ensure_utc(model.last_operational_activity_at) or _ensure_utc(model.opened_at)
+    at_utc = _ensure_utc(at)
+    if current_at is None or (at_utc is not None and at_utc > current_at):
+        model.last_operational_activity_at = at_utc
+    model.activity_time_estimated = False
+
+
 # ==============================================================================
 # INCIDENT REPOSITORY
 # ==============================================================================
@@ -130,6 +139,7 @@ class IncidentRepository:
                 incident_model.recovery_started_at = None
                 incident_model.close_after = None
                 incident_model.updated_at = now
+                mark_operational_activity(incident_model, now)
 
             # Link alert
             link_stmt = select(IncidentAlertModel).where(
@@ -138,9 +148,12 @@ class IncidentRepository:
             )
             link_model = await self.session.scalar(link_stmt)
             if link_model is not None:
+                was_resolved = link_model.resolved_at is not None
                 link_model.last_seen_at = now
                 link_model.alert_version = getattr(alert, "version", 1)
                 link_model.resolved_at = None
+                if was_resolved:
+                    mark_operational_activity(incident_model, now)
             else:
                 link_model = IncidentAlertModel(
                     incident_id=incident_model.id,
@@ -152,6 +165,7 @@ class IncidentRepository:
                     last_seen_at=now,
                 )
                 self.session.add(link_model)
+                mark_operational_activity(incident_model, now)
 
             session_stmt = select(ChatSessionModel).where(ChatSessionModel.incident_id == incident_model.id)
             session_model = await self.session.scalar(session_stmt)
@@ -168,6 +182,11 @@ class IncidentRepository:
                 session_model.last_activity_at = now
 
             await self.session.flush()
+            await publish_live_event(
+                self.session,
+                "incident.updated",
+                {"incident_id": incident_model.id, "status": incident_model.status},
+            )
             return IncidentAttachment(
                 incident=incident_model.to_domain(),
                 session=session_model.to_domain(),
@@ -192,6 +211,9 @@ class IncidentRepository:
             async with self.session.begin_nested():
                 incident_model = IncidentCaseModel.from_domain(incident_case)
                 self.session.add(incident_model)
+                # The link and chat session reference this row by ID. Persist it first;
+                # without an ORM relationship SQLAlchemy may insert children first.
+                await self.session.flush()
 
                 link_model = IncidentAlertModel(
                     incident_id=incident_case.id,
@@ -214,6 +236,11 @@ class IncidentRepository:
                 self.session.add(session_model)
                 await self.session.flush()
 
+                await publish_live_event(
+                    self.session,
+                    "incident.updated",
+                    {"incident_id": incident_model.id, "status": incident_model.status},
+                )
                 return IncidentAttachment(
                     incident=incident_model.to_domain(),
                     session=session_model.to_domain(),
@@ -235,6 +262,7 @@ class IncidentRepository:
                 last_seen_at=now,
             )
             self.session.add(link_model)
+            mark_operational_activity(incident_model, now)
             session_stmt = select(ChatSessionModel).where(ChatSessionModel.incident_id == incident_model.id)
             session_model = await self.session.scalar(session_stmt)
             if session_model is None:
@@ -248,6 +276,11 @@ class IncidentRepository:
                 self.session.add(session_model)
             await self.session.flush()
 
+            await publish_live_event(
+                self.session,
+                "incident.updated",
+                {"incident_id": incident_model.id, "status": incident_model.status},
+            )
             return IncidentAttachment(
                 incident=incident_model.to_domain(),
                 session=session_model.to_domain(),
@@ -281,6 +314,7 @@ class IncidentRepository:
         alert_link, incident_model = row
         alert_link.resolved_at = now
         alert_link.last_seen_at = now
+        mark_operational_activity(incident_model, now)
 
         all_links_stmt = select(IncidentAlertModel).where(
             IncidentAlertModel.incident_id == incident_model.id
@@ -293,8 +327,14 @@ class IncidentRepository:
             incident_model.recovery_started_at = now
             incident_model.close_after = now + timedelta(seconds=grace_seconds)
             incident_model.updated_at = now
+            mark_operational_activity(incident_model, now)
 
         await self.session.flush()
+        await publish_live_event(
+            self.session,
+            "incident.updated",
+            {"incident_id": incident_model.id, "status": incident_model.status},
+        )
         return incident_model.to_domain()
 
     async def reopen_for_alert(self, alert_id: str, now: datetime) -> IncidentCase | None:
@@ -319,7 +359,13 @@ class IncidentRepository:
         incident_model.recovery_started_at = None
         incident_model.close_after = None
         incident_model.updated_at = now
+        mark_operational_activity(incident_model, now)
         await self.session.flush()
+        await publish_live_event(
+            self.session,
+            "incident.updated",
+            {"incident_id": incident_model.id, "status": incident_model.status},
+        )
         return incident_model.to_domain()
 
     async def get_current_for_alert(self, alert_id: str) -> IncidentCase | None:
@@ -335,6 +381,7 @@ class IncidentRepository:
                     else_=3,
                 ),
                 IncidentAlertModel.attached_at.desc(),
+                IncidentCaseModel.id.desc(),
             )
             .limit(1)
         )
@@ -347,6 +394,35 @@ class IncidentRepository:
             stmt = stmt.with_for_update()
         incident_model = await self.session.scalar(stmt)
         return incident_model.to_domain() if incident_model else None
+
+    async def claim_due_incident_closures(
+        self, worker_id: str, now: datetime, lease_seconds: int = 300, limit: int = 10
+    ) -> list[IncidentCase]:
+        stmt = (
+            select(IncidentCaseModel)
+            .where(
+                IncidentCaseModel.status == IncidentStatus.RECOVERY_PENDING.value,
+                IncidentCaseModel.close_after.is_not(None),
+                IncidentCaseModel.close_after <= now,
+                or_(
+                    IncidentCaseModel.lease_expires_at.is_(None),
+                    IncidentCaseModel.lease_expires_at < now,
+                ),
+            )
+            .order_by(IncidentCaseModel.close_after.asc())
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+        )
+        models = (await self.session.scalars(stmt)).all()
+        claimed: list[IncidentCase] = []
+        for m in models:
+            m.claim_token = str(uuid4())
+            m.claimed_by = worker_id
+            m.lease_expires_at = now + timedelta(seconds=lease_seconds)
+            m.updated_at = now
+            claimed.append(m.to_domain())
+        await self.session.flush()
+        return claimed
 
 
 # ==============================================================================
@@ -822,31 +898,9 @@ class SessionRepository:
     async def claim_due_incident_closures(
         self, worker_id: str, now: datetime, lease_seconds: int = 300, limit: int = 10
     ) -> list[IncidentCase]:
-        stmt = (
-            select(IncidentCaseModel)
-            .where(
-                IncidentCaseModel.status == IncidentStatus.RECOVERY_PENDING.value,
-                IncidentCaseModel.close_after.is_not(None),
-                IncidentCaseModel.close_after <= now,
-                or_(
-                    IncidentCaseModel.lease_expires_at.is_(None),
-                    IncidentCaseModel.lease_expires_at < now,
-                ),
-            )
-            .order_by(IncidentCaseModel.close_after.asc())
-            .limit(limit)
-            .with_for_update(skip_locked=True)
+        return await IncidentRepository(self.session).claim_due_incident_closures(
+            worker_id=worker_id, now=now, lease_seconds=lease_seconds, limit=limit
         )
-        models = (await self.session.scalars(stmt)).all()
-        claimed: list[IncidentCase] = []
-        for m in models:
-            m.claim_token = str(uuid4())
-            m.claimed_by = worker_id
-            m.lease_expires_at = now + timedelta(seconds=lease_seconds)
-            m.updated_at = now
-            claimed.append(m.to_domain())
-        await self.session.flush()
-        return claimed
 
     async def close_incident_atomic(
         self, incident_id: str, claim_token: str, now: datetime
@@ -884,6 +938,7 @@ class SessionRepository:
             inc_model.claimed_by = None
             inc_model.lease_expires_at = None
             inc_model.updated_at = now
+            mark_operational_activity(inc_model, now)
             await self.session.flush()
             return False
 
@@ -894,6 +949,7 @@ class SessionRepository:
         inc_model.claimed_by = None
         inc_model.lease_expires_at = None
         inc_model.updated_at = now
+        mark_operational_activity(inc_model, now)
 
         # Close linked session
         sess_stmt = (

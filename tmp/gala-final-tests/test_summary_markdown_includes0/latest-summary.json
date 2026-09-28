@@ -1,0 +1,20 @@
+{
+  "generated_at": "2026-09-24T10:53:30.408598+00:00",
+  "model": "gemini/gemini-2.5-flash",
+  "rows": [
+    {
+      "problem_id": "misconfig_app_hotel_res-detection-1",
+      "task_family": "detection",
+      "score": "Correct",
+      "time_metric": "TTD",
+      "time_value": 12.5,
+      "steps": 2,
+      "in_tokens": 10,
+      "out_tokens": 20,
+      "model": "gemini/gemini-2.5-flash",
+      "engine": null,
+      "failure": null,
+      "session_id": "abc"
+    }
+  ]
+}

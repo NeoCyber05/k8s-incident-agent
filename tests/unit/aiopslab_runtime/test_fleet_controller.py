@@ -128,3 +128,18 @@ async def test_controller_list_and_get_status(catalog):
     assert controller.get_status("hotel-reservation") is not None
     assert controller.get_status("non-existent") is None
 
+
+
+@pytest.mark.asyncio
+async def test_observation_failure_is_unknown_and_logged(catalog, caplog):
+    class KubeconfigBrokenAdapter(FakeApplicationAdapter):
+        async def observe(self, spec):
+            raise ValueError("Invalid kube-config file. Expected object with name kind-kind")
+
+    controller = ApplicationFleetController(catalog, KubeconfigBrokenAdapter(), lease_reader=NoLease())
+    with caplog.at_level("ERROR"):
+        status = await controller.reconcile_one("hotel-reservation")
+
+    assert status.state is ObservedTargetState.UNKNOWN
+    assert status.reason_code == "OBSERVATION_FAILED"
+    assert "Invalid kube-config file" in caplog.text

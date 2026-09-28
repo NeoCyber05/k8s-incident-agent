@@ -10,10 +10,11 @@ from aiops_its.alerts.repository import AlertRepository
 from aiops_its.apps.rca_worker import RcaWorker
 from aiops_its.platform_kernel.database import Base
 from aiops_its.platform_kernel.events import EventEnvelope
-from aiops_its.rca.domain import EvidenceReference, RcaState
+from aiops_its.rca.domain import EvidenceReference, RcaRun, RcaState
 from aiops_its.rca.evidence import EvidenceBundle, EvidenceItem
 from aiops_its.rca.providers import FakeLlmProvider
 from aiops_its.rca.repository import RcaRepository
+from aiops_its.rca.service import RcaService
 
 
 @pytest.fixture
@@ -117,3 +118,42 @@ async def test_rca_worker_processes_alert_event(test_session_factory, valid_llm_
         assert run.state == RcaState.COMPLETED
         assert run.report is not None
         assert len(run.evidences) == 2
+
+
+@pytest.mark.asyncio
+async def test_rca_trace_steps_are_visible_before_the_run_completes(test_session_factory, valid_llm_json):
+    from aiops_its.rca.live_trace import RcaTraceRepository
+
+    alert_id = "alert-live-trace-1"
+    async with test_session_factory() as session:
+        alert = AlertRecord.raise_alert(
+            fingerprint="fp-live-trace-1",
+            alert_name="HighErrorRate",
+            service="sample-service",
+            environment="development",
+            severity="critical",
+            starts_at=datetime.now(timezone.utc),
+        )
+        alert.id = alert_id
+        await AlertRepository(session).save(alert)
+
+        run = RcaRun.create(alert_id=alert_id, analysis_version=1)
+        await RcaRepository(session).save_run(run)
+        await session.commit()
+        run_id = run.id
+
+    collector = MockCollector()
+    fake_llm = FakeLlmProvider(response_payload=valid_llm_json)
+
+    service = RcaService(
+        session_factory=test_session_factory,
+        evidence_collector=collector,
+        llm_provider=fake_llm,
+    )
+
+    await service.analyze_run(run_id)
+
+    async with test_session_factory() as session:
+        live = await RcaTraceRepository(session).list_for_run(run_id)
+    assert live, "trace steps must be persisted live, not only inside the final report"
+    assert [event["sequence"] for event in live] == sorted(event["sequence"] for event in live)

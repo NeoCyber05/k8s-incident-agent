@@ -31,6 +31,55 @@
   overflow: hidden;
 }
 
+.lab-inject-bar {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 16px;
+  border: 1px solid var(--token-accent);
+  border-radius: var(--token-radius);
+  background: var(--token-surface);
+}
+
+.lab-inject-bar .lab-field {
+  flex: 1 1 320px;
+}
+
+.lab-inject-bar p {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--token-muted);
+  font-size: 12px;
+}
+
+.lab-manual-toggle {
+  display: flex;
+  flex-basis: 100%;
+  align-items: center;
+  gap: 8px;
+  color: var(--token-text);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.lab-held-run {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--token-accent);
+  border-radius: var(--token-radius);
+}
+
+.lab-selection-help {
+  margin: 0;
+  padding: 12px 16px;
+  color: var(--token-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  border-bottom: 1px solid var(--token-line);
+}
+
 .lab-layout {
   display: grid;
   grid-template-columns: minmax(220px, 0.72fr) minmax(0, 1.3fr);

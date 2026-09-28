@@ -471,6 +471,27 @@ class TestFastAPIRuntimeEndpointsAdversarial:
         assert data["code"] == "FLEET_DEGRADED"
         assert len(data["targets"]) == 2
 
+    def test_readiness_reports_observation_down_when_targets_unobservable(self, test_client: TestClient) -> None:
+        """When targets cannot be observed, readiness must not claim Kubernetes/observation are healthy."""
+        controller = test_client.app.state.fleet_controller
+        now = datetime.now(timezone.utc)
+        controller._statuses["hotel-reservation"] = TargetStatus(
+            application_id="hotel-reservation",
+            cluster="kind-kind",
+            namespace="test-hotel-reservation",
+            state=ObservedTargetState.UNKNOWN,
+            reason_code="OBSERVATION_FAILED",
+            checked_at=now,
+            telemetry_observed_at=None,
+            workloads=(),
+            endpoints=(),
+        )
+
+        data = test_client.get("/runtime/readiness").json()
+        assert data["kubernetes"] is False
+        assert data["observation"] is False
+        assert data["fleet"] is False
+
     def test_readiness_fleet_ok_when_all_targets_ready(self, test_client: TestClient) -> None:
         """When all targets are READY, readiness fleet flag must be True and code OK."""
         controller = test_client.app.state.fleet_controller

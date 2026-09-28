@@ -5,7 +5,7 @@ from datetime import datetime
 from enum import Enum
 import math
 import re
-from typing import Any, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional
 import uuid
 
 
@@ -119,8 +119,13 @@ def redact_trace_args(args: Mapping[str, Any]) -> dict[str, Any]:
 
 
 class TraceRecorder:
-    def __init__(self, events: Optional[list[TraceEvent]] = None):
+    def __init__(
+        self,
+        events: Optional[list[TraceEvent]] = None,
+        on_record: Optional[Callable[[TraceEvent], None]] = None,
+    ):
         self.events = events if events is not None else []
+        self._on_record = on_record
         sequences = [event.sequence for event in self.events]
         if any(
             isinstance(sequence, bool)
@@ -150,6 +155,8 @@ class TraceRecorder:
             evidence_ids=list(draft.evidence_ids),
         )
         self.events.append(event)
+        if self._on_record is not None:
+            self._on_record(event)
         return event
 
 

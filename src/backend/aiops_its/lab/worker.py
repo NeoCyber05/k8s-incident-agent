@@ -50,6 +50,12 @@ class LabRunWorker:
                 await self._advance(session, run)
             except AIOpsLabRuntimeError as exc:
                 logger.warning(f"Lab run {run.id} could not reach runtime: {exc.code}")
+                if run.state is LabRunState.RECOVERING:
+                    run.failure_code = exc.code
+                    run.pending_terminal_state = LabRunState.FAILED
+                    run.complete_recovery(succeeded=False)
+                    await repository.save(run)
+                    return run
                 if (
                     run.state in {
                         LabRunState.INJECTING_FAULT,
@@ -66,6 +72,12 @@ class LabRunWorker:
                     run.fail(exc.code)
             except Exception as exc:
                 logger.exception(f"Lab run {run.id} failed at {run.state.value}: {exc}")
+                if run.state is LabRunState.RECOVERING:
+                    run.failure_code = f"LAB_{type(exc).__name__.upper()}"
+                    run.pending_terminal_state = LabRunState.FAILED
+                    run.complete_recovery(succeeded=False)
+                    await repository.save(run)
+                    return run
                 if (
                     run.state in {
                         LabRunState.INJECTING_FAULT,
@@ -178,6 +190,9 @@ class LabRunWorker:
             return
 
         if run.state is LabRunState.ALERT_DETECTED:
+            if run.manual_investigation:
+                run.transition_to(LabRunState.AWAITING_MANUAL_RECOVERY)
+                return
             rca = await RcaRepository(session).get_latest_run_for_alert(run.alert_id or "")
             if rca is not None:
                 run.rca_run_id = rca.id
@@ -192,13 +207,19 @@ class LabRunWorker:
                     pass
 
             rca = await RcaRepository(session).get_run_by_id(run.rca_run_id or "")
-            if rca is None or rca.state not in {RcaState.COMPLETED, RcaState.FAILED}:
+            if rca is None or rca.state not in {RcaState.COMPLETED, RcaState.FAILED, RcaState.INSUFFICIENT_DATA}:
                 return
-            if rca.state is RcaState.FAILED:
-                run.fail("RCA_FAILED")
+            if rca.state in {RcaState.FAILED, RcaState.INSUFFICIENT_DATA}:
+                run.fail("RCA_INSUFFICIENT_DATA" if rca.state is RcaState.INSUFFICIENT_DATA else "RCA_FAILED")
                 return
             run.transition_to(LabRunState.RECOVERING)
             await self._recover(run)
+            return
+
+        if run.state is LabRunState.AWAITING_MANUAL_RECOVERY:
+            if run.recovery_requested or self._phase_expired(run, run.manual_hold_seconds):
+                run.transition_to(LabRunState.RECOVERING)
+                await self._recover(run)
             return
 
         if run.state is LabRunState.RECOVERING:
@@ -222,6 +243,11 @@ class LabRunWorker:
                     "problem_id": run.problem_id,
                     "namespace": run.namespace,
                     "target_generation": run.target_generation,
+                    "ttl_seconds": max(
+                        900,
+                        run.baseline_timeout_seconds + run.alert_timeout_seconds + run.recovery_timeout_seconds
+                        + (run.manual_hold_seconds if run.manual_investigation else 0),
+                    ),
                 })
             else:
                 receipt = await self.runtime.start(run.problem_id)
@@ -289,9 +315,9 @@ class LabRunWorker:
                 .where(
                     AlertRecordModel.environment == run.environment,
                     AlertRecordModel.status == AlertStatus.FIRING.value,
-                    AlertRecordModel.received_at >= run.created_at,
+                    AlertRecordModel.last_seen_at >= run.created_at,
                 )
-                .order_by(AlertRecordModel.received_at)
+                .order_by(AlertRecordModel.last_seen_at)
             )
         ).scalars()
         for model in models:

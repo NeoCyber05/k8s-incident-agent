@@ -1,6 +1,7 @@
 import {
   LabRunReceipt,
   LabRun,
+  LabRunsResponse,
   LabApplicationsResponse,
   LabScenariosResponse,
   LabSuitesResponse,
@@ -58,6 +59,21 @@ export async function startLabRun(request: StartLabRunRequest): Promise<LabRunRe
 export async function fetchLabRun(runId: string): Promise<LabRun> {
   const res = await fetch(`${API_BASE}/runs/${encodeURIComponent(runId)}`);
   if (!res.ok) throw new Error(`Failed to fetch lab run: ${res.statusText}`);
+  return res.json();
+}
+
+export async function fetchActiveLabRuns(): Promise<LabRunsResponse> {
+  const res = await fetch(`${API_BASE}/runs?active=true`);
+  if (!res.ok) throw new Error(`Failed to fetch active lab runs: ${res.statusText}`);
+  return res.json();
+}
+
+export async function recoverLabRun(runId: string): Promise<LabRun> {
+  const res = await fetch(`${API_BASE}/runs/${encodeURIComponent(runId)}/recover`, { method: 'POST' });
+  if (!res.ok) {
+    const errorData = await res.json().catch(() => null);
+    throw new Error(`Failed to recover lab run: ${errorData?.detail || res.statusText}`);
+  }
   return res.json();
 }
 

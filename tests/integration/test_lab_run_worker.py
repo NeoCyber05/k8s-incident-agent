@@ -186,3 +186,87 @@ async def test_timeout_after_attempted_mutation_recovers(factory) -> None:
     processed = await worker.process(run.id)
     assert processed.state is LabRunState.RECOVERING
     assert processed.mutation_attempted is True
+
+
+def make_manual_run(**overrides: Any) -> LabRun:
+    values = dict(
+        suite_id="aiopslab", scenario_id="hotel", application_id="hotel-reservation",
+        problem_id="misconfig_app_hotel_res-detection-1", namespace="test-hotel-reservation",
+        telemetry_source="aiopslab-cluster", environment="production", execution_mode="telemetry",
+        manual_investigation=True,
+    )
+    values.update(overrides)
+    return LabRun.create(**values)
+
+
+async def _raise_matching_alert(factory) -> None:
+    async with factory() as session:
+        alert = AlertRecord.raise_alert(
+            fingerprint="manual-alert", alert_name="AIOpsLabHighErrorRatio",
+            service="geo", environment="production", severity="critical",
+            starts_at=datetime.now(timezone.utc),
+            labels={"application": "hotel-reservation", "namespace": "test-hotel-reservation",
+                    "telemetry_source": "aiopslab-cluster"},
+        )
+        await AlertRepository(session).save(alert)
+        await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_manual_run_holds_fault_until_operator_requests_recovery(factory) -> None:
+    runtime = FakeRuntime()
+    run = make_manual_run()
+    async with factory() as session:
+        await LabRunRepository(session).create(run)
+    worker = LabRunWorker(factory, runtime)
+
+    await worker.process(run.id)
+    await _raise_matching_alert(factory)
+    for _ in range(4):
+        await worker.process(run.id)
+
+    async with factory() as session:
+        held = await LabRunRepository(session).get(run.id, for_update=True)
+        assert held.state is LabRunState.AWAITING_MANUAL_RECOVERY
+        assert held.alert_id is not None
+        assert runtime.recover_calls == 0
+        held.request_recovery()
+        await LabRunRepository(session).save(held)
+
+    await worker.process(run.id)
+    async with factory() as session:
+        recovering = await LabRunRepository(session).get(run.id)
+    assert recovering.state is LabRunState.VERIFYING_RECOVERY
+    assert recovering.recovery_status is RecoveryStatus.SUCCEEDED
+    assert runtime.recover_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_manual_run_auto_recovers_after_hold_expires(factory) -> None:
+    runtime = FakeRuntime()
+    run = make_manual_run(manual_hold_seconds=0)
+    async with factory() as session:
+        await LabRunRepository(session).create(run)
+    worker = LabRunWorker(factory, runtime)
+
+    await worker.process(run.id)
+    await _raise_matching_alert(factory)
+    for _ in range(3):
+        await worker.process(run.id)
+
+    async with factory() as session:
+        recovered = await LabRunRepository(session).get(run.id)
+    assert recovered.state is LabRunState.VERIFYING_RECOVERY
+    assert runtime.recover_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_manual_run_requests_runtime_lease_covering_hold(factory) -> None:
+    runtime = FakeRuntime()
+    run = make_manual_run(manual_hold_seconds=3600)
+    async with factory() as session:
+        await LabRunRepository(session).create(run)
+
+    await LabRunWorker(factory, runtime).process(run.id)
+
+    assert runtime.start_calls[0]["ttl_seconds"] >= 3600 + run.alert_timeout_seconds

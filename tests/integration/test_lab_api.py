@@ -178,3 +178,32 @@ scenarios:
         }],
         "total": 1,
     }
+
+
+@pytest.mark.asyncio
+async def test_manual_investigation_run_can_be_listed_and_recovered_by_operator(lab_client_and_factory) -> None:
+    client, factory = lab_client_and_factory
+    started = client.post(
+        "/api/v1/lab/runs",
+        json={"suite_id": "aiopslab", "scenario_id": "misconfig_app_hotel_res", "manual_investigation": True},
+    )
+    assert started.status_code == 202
+    run_id = started.json()["run_id"]
+
+    active = client.get("/api/v1/lab/runs", params={"active": "true"})
+    assert active.status_code == 200
+    assert [item["run_id"] for item in active.json()["items"]] == [run_id]
+    assert active.json()["items"][0]["manual_investigation"] is True
+
+    premature = client.post(f"/api/v1/lab/runs/{run_id}/recover")
+    assert premature.status_code == 409
+
+    async with factory() as session:
+        model = await session.get(LabRunModel, run_id)
+        model.state = "AWAITING_MANUAL_RECOVERY"
+        await session.commit()
+
+    recovered = client.post(f"/api/v1/lab/runs/{run_id}/recover")
+    assert recovered.status_code == 202
+    assert recovered.json()["recovery_requested"] is True
+    assert client.post("/api/v1/lab/runs/missing/recover").status_code == 404

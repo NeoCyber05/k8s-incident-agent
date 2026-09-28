@@ -20,6 +20,7 @@ from aiops_its.aiopslab_runtime.fleet_controller import (
     KubernetesLeaseReader,
 )
 from aiops_its.aiopslab_runtime.session_store import SessionReceiptStore
+from aiops_its.aiopslab_runtime.live_scenarios import live_executor_factory
 from aiops_its.platform_kernel.metrics import setup_metrics
 
 logger = logging.getLogger("aiops_its.aiopslab_runtime")
@@ -62,6 +63,7 @@ def create_app(
         store = session_store or SessionReceiptStore(in_memory=True)
         mgr = experiment_manager or ExperimentManager(
             store=store,
+            executor_factory=live_executor_factory,
             fleet=controller,
         )
         app.state.session_store = store

@@ -3,7 +3,14 @@ import { useEffect, useRef } from 'react';
 
 export type SseQueryTarget = { queryKey: readonly unknown[] };
 
-const INVALIDATING_EVENTS = new Set(['alert.updated', 'rca.updated']);
+const INVALIDATING_EVENTS = new Set(['alert.updated', 'rca.updated', 'incident.updated']);
+const LIVE_EVENT_NAMES = [
+  'alert.updated',
+  'rca.updated',
+  'rca.trace',
+  'incident.updated',
+  'notification.updated',
+];
 
 function extractAlertId(data?: unknown): string | undefined {
   if (!data || typeof data !== 'object') return undefined;
@@ -17,6 +24,8 @@ export function queryKeysForSseEvent(
   data?: unknown,
 ): SseQueryTarget[] {
   if (!INVALIDATING_EVENTS.has(eventType)) return [];
+
+  if (eventType === 'incident.updated') return [{ queryKey: ['incidents'] }];
 
   const targets: SseQueryTarget[] = [
     { queryKey: ['alerts'] },
@@ -51,9 +60,7 @@ export function useEventStream(topics: string[], onEvent: (eventType: string, da
       }
     };
 
-    eventSource.addEventListener('alert.updated', handleMessage);
-    eventSource.addEventListener('rca.updated', handleMessage);
-    eventSource.addEventListener('notification.updated', handleMessage);
+    for (const name of LIVE_EVENT_NAMES) eventSource.addEventListener(name, handleMessage);
     eventSource.addEventListener('message', handleMessage);
 
     return () => {
@@ -62,10 +69,26 @@ export function useEventStream(topics: string[], onEvent: (eventType: string, da
   }, [topics.join(',')]);
 }
 
+type TraceStep = { sequence: number };
+
+export function mergeTraceStep<T extends TraceStep>(existing: T[] | undefined, step: T): T[] {
+  const others = (existing ?? []).filter((item) => item.sequence !== step.sequence);
+  return [...others, step].sort((a, b) => a.sequence - b.sequence);
+}
+
 export function useRealtimeQueryInvalidation() {
   const queryClient = useQueryClient();
 
-  useEventStream(['alert', 'rca'], (eventType, data) => {
+  useEventStream(['alert', 'rca', 'incident'], (eventType, data) => {
+    if (eventType === 'rca.trace' && typeof data?.run_id === 'string') {
+      const key = ['rca-trace', data.run_id];
+      if (data.truncated || !data.event) {
+        void queryClient.invalidateQueries({ queryKey: key });
+      } else {
+        queryClient.setQueryData(key, (old: TraceStep[] | undefined) => mergeTraceStep(old, data.event));
+      }
+      return;
+    }
     for (const target of queryKeysForSseEvent(eventType, data)) {
       void queryClient.invalidateQueries(target);
     }

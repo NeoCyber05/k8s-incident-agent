@@ -53,12 +53,15 @@ async def get_readiness(request: Request) -> dict[str, Any]:
 
     statuses = controller.list_status()
     all_ready = len(statuses) > 0 and all(s.state is ObservedTargetState.READY for s in statuses)
+    observation_ok = not any(
+        s.reason_code in {"OBSERVATION_FAILED", "KUBERNETES_UNAVAILABLE"} for s in statuses
+    )
 
     return {
         "ready": True,  # Service itself is reachable and responding
         "runtime": True,
-        "kubernetes": True,
-        "observation": True,
+        "kubernetes": observation_ok,
+        "observation": observation_ok,
         "fleet": all_ready,
         "code": "OK" if all_ready else "FLEET_DEGRADED",
         "targets": [s.to_dict() for s in statuses],

@@ -221,3 +221,99 @@ async def test_channel_binding_crud(session_factory):
 
         unresolved = await repo.resolve_binding(chat_id="2001", message_id="999")
         assert unresolved is None
+
+
+@pytest.mark.asyncio
+async def test_incident_operational_activity_lifecycle(session_factory):
+    t0 = datetime(2026, 9, 23, 10, 0, 0, tzinfo=timezone.utc)
+    t1 = datetime(2026, 9, 23, 10, 5, 0, tzinfo=timezone.utc)
+    t2 = datetime(2026, 9, 23, 10, 15, 0, tzinfo=timezone.utc)
+    t3 = datetime(2026, 9, 23, 10, 30, 0, tzinfo=timezone.utc)
+
+    # 1. Open incident at t0
+    async with session_factory() as db:
+        from aiops_its.alerts.domain import AlertRecord
+        from aiops_its.alerts.persistence import AlertRecordModel
+        from aiops_its.chat_sessions.domain import IncidentStatus
+        from aiops_its.chat_sessions.repository import IncidentRepository
+
+        alert1 = AlertRecord.raise_alert(
+            fingerprint="fp-test-1",
+            alert_name="HighLatency",
+            service="hotel",
+            environment="production",
+            severity="critical",
+            starts_at=t0,
+        )
+        db.add(AlertRecordModel.from_domain(alert1))
+        await db.commit()
+
+        repo = IncidentRepository(db)
+        attachment = await repo.attach_alert(
+            alert=alert1,
+            correlation_key="hotel-corr-1",
+            title="Sự cố khách sạn",
+            now=t0,
+        )
+        await db.commit()
+
+        case = await repo.get(attachment.incident.id)
+        assert case is not None
+        assert case.last_operational_activity_at == t0
+        assert case.activity_time_estimated is False
+        case_id = case.id
+
+    # 2. Attach new alert at t1 -> advances to t1
+    async with session_factory() as db:
+        repo = IncidentRepository(db)
+        alert2 = AlertRecord.raise_alert(
+            fingerprint="fp-test-2",
+            alert_name="HighErrors",
+            service="hotel",
+            environment="production",
+            severity="warning",
+            starts_at=t1,
+        )
+        db.add(AlertRecordModel.from_domain(alert2))
+        await db.commit()
+
+        await repo.attach_alert(
+            alert=alert2,
+            correlation_key="hotel-corr-1",
+            title="Sự cố khách sạn",
+            now=t1,
+        )
+        await db.commit()
+
+        case = await repo.get(case_id)
+        assert case.last_operational_activity_at == t1
+        assert case.activity_time_estimated is False
+
+    # 3. Resolve alert1 and alert2 at t2 -> advances to t2 and transitions to RECOVERY_PENDING
+    async with session_factory() as db:
+        repo = IncidentRepository(db)
+        await repo.mark_alert_resolved(alert1.id, now=t2, grace_seconds=600)
+        case = await repo.get(case_id)
+        assert case.last_operational_activity_at == t2
+        assert case.status == IncidentStatus.OPEN
+
+        await repo.mark_alert_resolved(alert2.id, now=t2, grace_seconds=600)
+        case = await repo.get(case_id)
+        assert case.last_operational_activity_at == t2
+        assert case.status == IncidentStatus.RECOVERY_PENDING
+        assert case.activity_time_estimated is False
+        await db.commit()
+
+    # 4. Claim due closure at t3 -> lease advances updated_at but last_operational_activity_at stays t2
+    async with session_factory() as db:
+        repo = IncidentRepository(db)
+        claimed = await repo.claim_due_incident_closures(worker_id="worker-1", now=t3)
+        assert len(claimed) == 1
+        assert claimed[0].id == case_id
+        await db.commit()
+
+        case = await repo.get(case_id)
+        assert case.claim_token is not None
+        assert case.claimed_by == "worker-1"
+        assert case.last_operational_activity_at == t2
+        assert case.activity_time_estimated is False

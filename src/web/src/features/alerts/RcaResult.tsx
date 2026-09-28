@@ -5,6 +5,7 @@ import { StatePanel } from '../../components/StatePanel';
 import { StatusBadge } from '../../components/StatusBadge';
 import { AgentTraceView } from './AgentTraceView';
 import { IncidentLogViewer } from './IncidentLogViewer';
+import { useRcaTrace } from './useRcaTrace';
 import './alerts.css';
 
 interface Props { rcaRun?: RcaRun; onReanalyze?: () => void; isReanalyzing?: boolean; }
@@ -32,6 +33,9 @@ const riskLabel = (risk: SuggestedAction['risk']) =>
 export const RcaResult: React.FC<Props> = ({ rcaRun, onReanalyze, isReanalyzing }) => {
   const [selectedEvidence, setSelectedEvidence] = useState<Evidence | null>(null);
   const [copied, setCopied] = useState(false);
+
+  const isRunning = Boolean(rcaRun && ['QUEUED', 'COLLECTING_CONTEXT', 'ANALYZING'].includes(rcaRun.state));
+  const { data: liveTrace } = useRcaTrace(rcaRun?.id, isRunning);
 
   if (!rcaRun) {
     return (
@@ -162,7 +166,14 @@ export const RcaResult: React.FC<Props> = ({ rcaRun, onReanalyze, isReanalyzing 
   if (!report || rcaRun.state !== 'COMPLETED') {
     return (
       <>
-        <div className="rca-workspace">{progressPanel}</div>
+        <div className="rca-workspace">
+          {progressPanel}
+          {isRunning && liveTrace && liveTrace.length > 0 ? (
+            <section className="investigation-activity" aria-label="Hoạt động Agent (trực tiếp)">
+              <AgentTraceView traceEvents={liveTrace} evidences={rcaRun.evidences} />
+            </section>
+          ) : null}
+        </div>
         {evidenceModal}
       </>
     );

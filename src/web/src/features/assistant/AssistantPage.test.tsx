@@ -389,4 +389,67 @@ describe('AssistantPage', () => {
     expect(await screen.findByText('Kiểm tra lỗi pod payment')).toBeInTheDocument();
     expect(screen.getByText('Đang kiểm tra pod payment...')).toBeInTheDocument();
   });
+
+  it('loads older sessions with the server cursor', async () => {
+    const summary = (id: string, title: string): ChatSessionSummary => ({
+      id,
+      kind: 'ADHOC',
+      status: 'ACTIVE',
+      title,
+      scope: { type: 'SYSTEM' },
+      has_operator_activity: true,
+      last_activity_at: '2026-09-15T10:00:00Z',
+    });
+    vi.mocked(sessionApi.fetchSessions)
+      .mockResolvedValueOnce({ items: [summary('s-1', 'Phiên mới')], next_cursor: 'cursor-2' })
+      .mockResolvedValueOnce({ items: [summary('s-2', 'Phiên cũ trang hai')], next_cursor: null });
+
+    renderAssistant();
+    fireEvent.click(await screen.findByRole('button', { name: /tải thêm phiên cũ hơn/i }));
+
+    expect(await screen.findByText('Phiên cũ trang hai')).toBeInTheDocument();
+    expect(sessionApi.fetchSessions).toHaveBeenLastCalledWith({ cursor: 'cursor-2' });
+    expect(screen.queryByRole('button', { name: /tải thêm phiên cũ hơn/i })).not.toBeInTheDocument();
+  });
+
+  it('offers a jump to the latest message after the operator scrolls up', async () => {
+    const mockSession: ChatSessionSummary = {
+      id: 'session-long',
+      kind: 'ADHOC',
+      status: 'ACTIVE',
+      title: 'Phiên dài',
+      scope: { type: 'SYSTEM' },
+      has_operator_activity: true,
+      last_activity_at: '2026-09-15T10:00:00Z',
+    };
+    vi.mocked(sessionApi.fetchSessions).mockResolvedValue({ items: [mockSession] });
+    vi.mocked(sessionApi.fetchSession).mockResolvedValue(mockSession);
+    vi.mocked(sessionApi.fetchSessionEvents).mockResolvedValue([
+      {
+        id: 'ev-1',
+        session_id: 'session-long',
+        sequence: 1,
+        type: 'user_message',
+        payload: { message: 'Câu hỏi đầu tiên' },
+        actor_source: 'WEB',
+        actor_id: 'web-operator',
+        created_at: '2026-09-15T10:00:00Z',
+      },
+    ]);
+
+    renderAssistant('/assistant/session-long');
+    await screen.findByText('Câu hỏi đầu tiên');
+    const scroller = screen.getByRole('main');
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 2000 });
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 400 });
+    scroller.scrollTop = 100;
+    fireEvent.scroll(scroller);
+
+    fireEvent.click(await screen.findByRole('button', { name: /về tin mới nhất/i }));
+
+    expect(scroller.scrollTop).toBe(2000);
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /về tin mới nhất/i })).not.toBeInTheDocument(),
+    );
+  });
 });

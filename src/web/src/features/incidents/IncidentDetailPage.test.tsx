@@ -1,0 +1,187 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import { beforeEach, describe, it, expect, vi } from 'vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { IncidentDetailPage } from './IncidentDetailPage';
+import type { IncidentDetailResponse } from './types';
+
+const { fetchIncident } = vi.hoisted(() => ({
+  fetchIncident: vi.fn(),
+}));
+
+vi.mock('./api', async () => {
+  const actual = await vi.importActual<typeof import('./api')>('./api');
+  return {
+    ...actual,
+    fetchIncident,
+  };
+});
+
+const mockDetailWithAlerts: IncidentDetailResponse = {
+  id: 'inc-100',
+  title: 'Sự cố kết nối cơ sở dữ liệu và suy giảm hiệu năng frontend',
+  status: 'OPEN',
+  current_severity: 'critical',
+  primary_subject: {
+    kind: 'application',
+    id: 'hotel-reservation',
+    display_name: 'Hotel Reservation',
+  },
+  correlation_rule_label: 'Gom nhóm theo phiên bản lab',
+  correlation_key: 'lab:run-123',
+  opened_at: '2026-09-23T10:00:00Z',
+  last_operational_activity_at: '2026-09-23T10:15:00Z',
+  activity_time_estimated: true,
+  session_id: 'session-abc-123',
+  recovery_close_after: null,
+  alerts: [
+    {
+      id: 'alert-a',
+      fingerprint: 'fp-a',
+      alert_name: 'Alert A - Database Connection Pool Exhausted',
+      service: 'db-service',
+      environment: 'production',
+      severity: 'critical',
+      status: 'FIRING',
+      starts_at: '2026-09-23T10:00:00Z',
+      resolved_at: null,
+      latest_rca_state: 'COMPLETED',
+      latest_rca_id: 'rca-1',
+    },
+    {
+      id: 'alert-b',
+      fingerprint: 'fp-b',
+      alert_name: 'Alert B - Frontend Latency Spikes',
+      service: 'frontend-service',
+      environment: 'production',
+      severity: 'warning',
+      status: 'RESOLVED',
+      starts_at: '2026-09-23T10:02:00Z',
+      resolved_at: '2026-09-23T10:12:00Z',
+      latest_rca_state: 'ANALYZING',
+      latest_rca_id: 'rca-2',
+    },
+  ],
+};
+
+function renderDetail(incidentId = 'inc-100') {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={[`/incidents/${incidentId}`]}>
+        <Routes>
+          <Route path="/incidents/:id" element={<IncidentDetailPage />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe('IncidentDetailPage', () => {
+  beforeEach(() => {
+    fetchIncident.mockReset();
+    fetchIncident.mockResolvedValue(mockDetailWithAlerts);
+  });
+
+  it('renders grouped alerts and per-alert RCA states with honest impact and no fabricated aggregate RCA', async () => {
+    renderDetail();
+
+    expect(await screen.findByRole('heading', { level: 1, name: /Sự cố kết nối cơ sở dữ liệu/i })).toBeInTheDocument();
+
+    // Grouped alerts links
+    const linkA = screen.getByRole('link', { name: /^Alert A/i });
+    expect(linkA).toHaveAttribute('href', '/alerts/alert-a');
+
+    const linkB = screen.getByRole('link', { name: /^Alert B/i });
+    expect(linkB).toHaveAttribute('href', '/alerts/alert-b');
+
+    // Honest wider impact statement
+    expect(screen.getByText('chưa xác định phạm vi ảnh hưởng')).toBeInTheDocument();
+
+    // No fabricated aggregate RCA
+    expect(screen.queryByText('RCA của incident')).not.toBeInTheDocument();
+
+    // Correlation rule label
+    expect(screen.getByText('Gom nhóm theo phiên bản lab')).toBeInTheDocument();
+
+    // Per-alert RCA states displayed individually
+    expect(screen.getByText('Đã hoàn thành')).toBeInTheDocument();
+    expect(screen.getByText('Đang phân tích')).toBeInTheDocument();
+
+    // Estimated activity marker
+    expect(screen.getByText('Thời điểm gần nhất (ước tính)')).toBeInTheDocument();
+
+    // Assistant session link when session_id is present
+    const assistantLink = screen.getByRole('link', { name: /mở phiên trợ lý ai/i });
+    expect(assistantLink).toHaveAttribute('href', '/assistant/session-abc-123');
+  });
+
+  it('renders missing subject honestly when primary_subject is unknown', async () => {
+    fetchIncident.mockResolvedValue({
+      ...mockDetailWithAlerts,
+      primary_subject: {
+        kind: 'unknown',
+        id: null,
+        display_name: 'chưa xác định đối tượng',
+      },
+    });
+
+    renderDetail();
+
+    expect(await screen.findByText('chưa xác định đối tượng')).toBeInTheDocument();
+  });
+
+  it('does not render assistant link when session_id is null', async () => {
+    fetchIncident.mockResolvedValue({
+      ...mockDetailWithAlerts,
+      session_id: null,
+    });
+
+    renderDetail();
+
+    await screen.findByRole('heading', { level: 1 });
+    expect(screen.queryByRole('link', { name: /mở phiên trợ lý ai/i })).not.toBeInTheDocument();
+  });
+
+  it('renders RECOVERY_PENDING status and recovery guidance honestly', async () => {
+    fetchIncident.mockResolvedValue({
+      ...mockDetailWithAlerts,
+      status: 'RECOVERY_PENDING',
+      current_severity: 'unknown',
+      recovery_close_after: '2026-09-23T11:00:00Z',
+    });
+
+    renderDetail();
+
+    expect(await screen.findByText('Chờ khôi phục')).toBeInTheDocument();
+    expect(screen.getByText('Chưa rõ mức độ')).toBeInTheDocument();
+    expect(screen.getByText(/giai đoạn theo dõi ổn định/i)).toBeInTheDocument();
+  });
+
+  it('shows loading state while fetching incident details', () => {
+    fetchIncident.mockImplementation(() => new Promise(() => {}));
+    renderDetail();
+
+    expect(screen.getByRole('status')).toHaveAttribute('data-state', 'loading');
+  });
+
+  it('shows error state with retry on fetch failure', async () => {
+    fetchIncident.mockRejectedValueOnce(new Error('Sự cố không tồn tại hoặc đã bị xóa'));
+    renderDetail('inc-404');
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveAttribute('data-state', 'error');
+    expect(screen.getByText('Sự cố không tồn tại hoặc đã bị xóa')).toBeInTheDocument();
+
+    fetchIncident.mockResolvedValue(mockDetailWithAlerts);
+    const retryBtn = screen.getByRole('button', { name: /thử lại/i });
+    retryBtn.focus();
+    expect(retryBtn).toHaveFocus();
+    fireEvent.click(retryBtn);
+
+    expect(await screen.findByRole('heading', { level: 1 })).toBeInTheDocument();
+  });
+});

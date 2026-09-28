@@ -4,6 +4,8 @@ import { RealtimeQueryInvalidation } from '../api/sse';
 import { AppLayout } from './AppLayout';
 import { AlertDetailPage } from '../features/alerts/AlertDetailPage';
 import { AlertListPage } from '../features/alerts/AlertListPage';
+import { IncidentDetailPage } from '../features/incidents/IncidentDetailPage';
+import { IncidentQueuePage } from '../features/incidents/IncidentQueuePage';
 import { LabPage } from '../features/lab/LabPage';
 import { DashboardPage } from '../features/dashboard/DashboardPage';
 import { MarketplacePage } from '../features/integrations/MarketplacePage';
@@ -16,7 +18,9 @@ export const AppRouter: React.FC = () => {
       <RealtimeQueryInvalidation />
       <Routes>
         <Route element={<AppLayout />}>
-          <Route path="/" element={<AlertListPage />} />
+          <Route path="/" element={<IncidentQueuePage />} />
+          <Route path="/incidents/:id" element={<IncidentDetailPage />} />
+          <Route path="/alerts" element={<AlertListPage />} />
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/targets" element={<TargetListPage />} />
           <Route path="/lab" element={<LabPage />} />

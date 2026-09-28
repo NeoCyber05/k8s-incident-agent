@@ -88,7 +88,7 @@ class BaroAdapter:
             tau_source = snapshot.tau_source or "fcadl"
         else:
             try:
-                anomalies = bocpd(df)
+                anomalies = bocpd(df.assign(time=df.index))
                 if anomalies:
                     # Select first detected changepoint
                     first_anomaly = anomalies[0]
@@ -97,12 +97,15 @@ class BaroAdapter:
             except Exception as exc:
                 logger.warning("BARO BOCPD changepoint detection failed: %s", exc)
 
+        # The upstream RobustScorer requires a `time` column and a split point.
+        # Use the observation-window midpoint if BOCPD found no changepoint.
+        if tau is None or (tau_source == "baro" and not (df.index[0] < tau < df.index[-1])):
+            tau = int(df.index[len(df) // 2])
+            tau_source = "window_midpoint"
+
         # Execute RobustScorer
         try:
-            kwargs: dict[str, Any] = {}
-            if tau is not None:
-                kwargs["inject_time"] = tau
-            score_result = robust_scorer(df, **kwargs)
+            score_result = robust_scorer(df.assign(time=df.index), inject_time=tau)
         except Exception as exc:
             logger.warning("BARO robust_scorer failed: %s", exc)
             return ModalityRanking(

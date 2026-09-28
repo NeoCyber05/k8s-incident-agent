@@ -9,9 +9,9 @@ interface AppSidebarProps { isCollapsed: boolean; showCollapseControl: boolean; 
 
 export function AlertOverviewBadge() {
   const overview = useAlertOverview();
-  if (overview.isPending) return <StatusBadge className="shell-alert-badge">Đang tải sự cố</StatusBadge>;
-  if (overview.isError) return <StatusBadge className="shell-alert-badge" tone="warning">Không tải được sự cố</StatusBadge>;
-  return <StatusBadge className="shell-alert-badge" tone="danger">{overview.data.openCount} sự cố mở</StatusBadge>;
+  if (overview.isPending) return <StatusBadge className="shell-alert-badge">Đang tải cảnh báo</StatusBadge>;
+  if (overview.isError) return <StatusBadge className="shell-alert-badge" tone="warning">Không tải được cảnh báo</StatusBadge>;
+  return <StatusBadge className="shell-alert-badge" tone={overview.data.openCount > 0 ? 'danger' : 'success'}>{overview.data.openCount} cảnh báo đang phát</StatusBadge>;
 }
 
 export const AppSidebar: React.FC<AppSidebarProps> = ({ isCollapsed, showCollapseControl, onToggleCollapsed }) => (

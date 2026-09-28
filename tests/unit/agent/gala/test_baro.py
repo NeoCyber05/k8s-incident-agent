@@ -79,6 +79,7 @@ def test_baro_uses_fcadl_tau_for_robust_scores(monkeypatch: pytest.MonkeyPatch) 
 
     def fake_score(metrics: Any, inject_time: Any = None, **kwargs: Any) -> dict[str, Any]:
         seen["tau"] = inject_time
+        assert "time" in metrics.columns
         return {
             "ranks": ["geo:latency", "frontend:latency"],
             "scores": [("geo:latency", 9.0), ("frontend:latency", 3.0)],
@@ -94,6 +95,35 @@ def test_baro_uses_fcadl_tau_for_robust_scores(monkeypatch: pytest.MonkeyPatch) 
     assert ranking.items[0].score == 9.0
     assert ranking.items[1].service.service_name == "frontend"
     assert ranking.items[1].score == 3.0
+
+
+def test_baro_uses_window_midpoint_when_changepoint_is_absent(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, Any] = {}
+    monkeypatch.setattr("aiops_its.agent.gala.baro.bocpd", lambda data: [])
+
+    def fake_score(metrics: Any, inject_time: Any = None, **kwargs: Any) -> dict[str, Any]:
+        seen["tau"] = inject_time
+        assert "time" in metrics.columns
+        return {"ranks": ["geo:latency"]}
+
+    monkeypatch.setattr("aiops_its.agent.gala.baro.robust_scorer", fake_score)
+    ranking = BaroAdapter().rank(_snapshot())
+    assert ranking.status == "ok"
+    assert seen["tau"] is not None
+
+
+def test_baro_replaces_endpoint_changepoint_with_midpoint(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, Any] = {}
+    monkeypatch.setattr("aiops_its.agent.gala.baro.bocpd", lambda data: [1_700_000_000])
+
+    def fake_score(metrics: Any, inject_time: Any = None, **kwargs: Any) -> dict[str, Any]:
+        seen["tau"] = inject_time
+        return {"ranks": ["geo:latency"]}
+
+    monkeypatch.setattr("aiops_its.agent.gala.baro.robust_scorer", fake_score)
+    ranking = BaroAdapter().rank(_snapshot())
+    assert ranking.status == "ok"
+    assert seen["tau"] > 1_700_000_000
 
 
 def test_baro_failure_is_data_not_an_exception(monkeypatch: pytest.MonkeyPatch) -> None:

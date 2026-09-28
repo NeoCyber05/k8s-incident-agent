@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 import unicodedata
 from typing import Any, Sequence
@@ -52,7 +53,65 @@ _OPERATIONAL_TERMS = (
     "trace",
     "traffic",
     "workload",
+    # Remediation requests must start from live evidence, never from assumptions.
+    "xu ly",
+    "khac phuc",
+    "khoi phuc",
+    "sua loi",
+    "fix",
+    "remediat",
+    "recover",
 )
+
+_REMEDIATION_TERMS = ("xu ly", "khoi phuc", "sua loi", "fix", "remediat", "recover")
+
+# Some models echo the decision schema ("kind: respond\nmessage: ...\ntool_calls: []")
+# into the streamed answer; the operator must only see the message text.
+_DECISION_ENVELOPE = re.compile(r"^\s*kind:\s*\w+\s*\n\s*message:\s*", re.IGNORECASE)
+_DECISION_TRAILER = re.compile(r"^\s*tool_calls:\s*\[.*\]\s*$", re.IGNORECASE | re.DOTALL)
+
+
+class _AnswerSanitizer:
+    """Streams answer text while removing a leaked decision envelope.
+
+    The head is held until it is clearly not an envelope; the current last line
+    is held until the next newline so a trailing ``tool_calls`` line can be dropped.
+    """
+
+    def __init__(self) -> None:
+        self._head: str | None = ""
+        self._tail = ""
+
+    def feed(self, chunk: str) -> str:
+        if self._head is not None:
+            self._head += chunk
+            if self._head_undecided():
+                return ""
+            chunk, self._head = _DECISION_ENVELOPE.sub("", self._head, count=1), None
+        self._tail += chunk
+        cut = self._tail.rfind("\n")
+        if cut < 0:
+            return ""
+        ready, self._tail = self._tail[:cut], self._tail[cut:]
+        return ready
+
+    def finish(self) -> str:
+        # While the head is still held nothing has reached the tail yet.
+        rest = self._tail if self._head is None else _DECISION_ENVELOPE.sub("", self._head, count=1)
+        self._head, self._tail = None, ""
+        lines = rest.split("\n")
+        if lines and _DECISION_TRAILER.match(lines[-1]):
+            lines.pop()
+            return "\n".join(lines).rstrip()
+        return rest
+
+    def _head_undecided(self) -> bool:
+        head = (self._head or "").lstrip().casefold()
+        if len(head) > 200:
+            return False
+        if len(head) < len("kind:"):
+            return "kind:".startswith(head)
+        return head.startswith("kind:") and _DECISION_ENVELOPE.match(self._head or "") is None
 
 
 def _fold_text(value: str) -> str:
@@ -89,6 +148,8 @@ def select_evidence_tools(message: str, tools: list[dict[str, Any]]) -> list[dic
         chosen = "query_loki_logs"
     elif any(term in folded for term in ("runbook", "quy trinh", "huong dan", "khac phuc")):
         chosen = "search_runbooks"
+    elif any(term in folded for term in _REMEDIATION_TERMS):
+        chosen = "inspect_active_alerts"
     else:
         chosen = "query_prometheus_metric"
     selected = [
@@ -467,10 +528,16 @@ def build_chat_graph(
         chunks: list[str] = []
         answer_messages = _messages_for_model(state)
         if hasattr(provider, "stream_answer"):
-            async for chunk in provider.stream_answer(answer_messages):
+            sanitizer = _AnswerSanitizer()
+            async for raw_chunk in provider.stream_answer(answer_messages):
+                chunk = sanitizer.feed(raw_chunk) if raw_chunk else ""
                 if chunk:
                     chunks.append(chunk)
                     _emit(state, "answer_delta", {"content": chunk})
+            chunk = sanitizer.finish()
+            if chunk:
+                chunks.append(chunk)
+                _emit(state, "answer_delta", {"content": chunk})
         if not chunks and decision.message:
             chunks.append(decision.message)
             _emit(state, "answer_delta", {"content": decision.message})

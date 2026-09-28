@@ -72,10 +72,13 @@ export const AlertListPage: React.FC = () => {
     <div className="alert-list">
       <PageHeader
         eyebrow="Vận hành"
-        title="Sự cố"
-        description="Tín hiệu từ Prometheus và Alertmanager, được sắp xếp để ưu tiên xử lý."
+        title="Cảnh báo"
+        description="Tín hiệu cảnh báo kỹ thuật từ Prometheus và Alertmanager."
         actions={
           <>
+            <Link to="/" className="button button-ghost">
+              <span>Hàng đợi sự cố</span>
+            </Link>
             <Link to="/lab" className="button button-primary">
               <FlaskConical size={14} />
               <span>Mở mô phỏng</span>
@@ -93,7 +96,7 @@ export const AlertListPage: React.FC = () => {
         }
       />
 
-      <section aria-label="Tổng quan sự cố">
+      <section aria-label="Tổng quan cảnh báo">
         <StatusSummary
           items={[
             { label: 'Đang xảy ra', value: firingCount },
@@ -103,13 +106,13 @@ export const AlertListPage: React.FC = () => {
         />
       </section>
 
-      <section className="data-panel" aria-label="Danh sách sự cố">
+      <section className="data-panel" aria-label="Danh sách cảnh báo">
         <Toolbar>
           <div className="search-field">
             <Search size={15} />
             <input
-              aria-label="Tìm kiếm sự cố"
-              placeholder="Tên sự cố, dịch vụ hoặc fingerprint…"
+              aria-label="Tìm kiếm cảnh báo"
+              placeholder="Tên cảnh báo, dịch vụ hoặc fingerprint…"
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
             />
@@ -126,9 +129,9 @@ export const AlertListPage: React.FC = () => {
           </div>
           <div className="filters">
             <div className="filter-field">
-              <label htmlFor="incident-severity">Mức độ</label>
+              <label htmlFor="alert-severity">Mức độ</label>
               <select
-                id="incident-severity"
+                id="alert-severity"
                 className="select"
                 value={severity}
                 onChange={(event) => updateFilter('severity', event.target.value)}
@@ -140,9 +143,9 @@ export const AlertListPage: React.FC = () => {
               </select>
             </div>
             <div className="filter-field">
-              <label htmlFor="incident-status">Trạng thái</label>
+              <label htmlFor="alert-status">Trạng thái</label>
               <select
-                id="incident-status"
+                id="alert-status"
                 className="select"
                 value={status}
                 onChange={(event) => updateFilter('status', event.target.value)}
@@ -165,7 +168,7 @@ export const AlertListPage: React.FC = () => {
         {error && (
           <StatePanel
             state="error"
-            title="Lỗi tải danh sách sự cố"
+            title="Lỗi tải danh sách cảnh báo"
             description={(error as Error).message}
             action={
               <button type="button" className="button" onClick={() => refetch()}>
@@ -177,7 +180,7 @@ export const AlertListPage: React.FC = () => {
         {!isLoading && !error && filteredAlerts.length === 0 && (
           <StatePanel
             state="empty"
-            title="Không có sự cố phù hợp"
+            title="Không có cảnh báo phù hợp"
             description={
               <>
                 Điều chỉnh bộ lọc hoặc <Link to="/lab">mở mô phỏng</Link> để tạo một kịch bản thử nghiệm.

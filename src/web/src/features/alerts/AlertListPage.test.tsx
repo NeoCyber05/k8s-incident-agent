@@ -55,9 +55,9 @@ describe('AlertListPage', () => {
   it('renders operational summary and alert items', async () => {
     renderList();
 
-    expect(screen.getByRole('heading', { level: 1, name: 'Sự cố' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'Cảnh báo' })).toBeInTheDocument();
     expect(screen.getByText('Vận hành')).toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'Tổng quan sự cố' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Tổng quan cảnh báo' })).toBeInTheDocument();
     expect(await screen.findByText('HighErrorRate')).toBeInTheDocument();
     expect(screen.getByText('sample-service')).toBeInTheDocument();
   });
@@ -95,7 +95,7 @@ describe('AlertListPage', () => {
     renderList();
 
     await screen.findByText('HighErrorRate');
-    const summary = screen.getByRole('region', { name: 'Tổng quan sự cố' });
+    const summary = screen.getByRole('region', { name: 'Tổng quan cảnh báo' });
 
     expect(within(summary).getByText('Đang xảy ra')).toBeInTheDocument();
     expect(within(summary).getByText('Nghiêm trọng')).toBeInTheDocument();
@@ -212,7 +212,7 @@ describe('AlertListPage', () => {
     fetchAlerts.mockResolvedValue({ items: [], total: 0 });
     renderList('/?severity=critical');
 
-    expect(await screen.findByText(/không có sự cố phù hợp/i)).toBeInTheDocument();
+    expect(await screen.findByText(/không có cảnh báo phù hợp/i)).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveAttribute('data-state', 'empty');
   });
 

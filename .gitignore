@@ -48,6 +48,9 @@ docs/architecture/2026-08-30-langgraph-multi-agent-rca-design.md
 trace_output/
 metrics_output/
 benchmark/
+!benchmark/
+benchmark/*
+!benchmark/vietops-agent-current-results.md
 infra/local/kubeconfig.container
 CONTEXT.md
 PROJECT.md

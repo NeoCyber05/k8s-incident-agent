@@ -321,15 +321,18 @@ export interface LabScenariosResponse {
 }
 
 export interface GoldenSignals {
-  request_rate_rps: number;
-  error_rate_percent: number;
-  p95_latency_ms: number;
-  resident_memory_mb: number;
+  request_rate_rps: number | null;
+  error_rate_percent: number | null;
+  p95_latency_ms: number | null;
+  resident_memory_mb: number | null;
+  cpu_cores_total?: number | null;
 }
 
 export interface ScrapeTarget {
-  instance: string;
-  job: string;
+    instance: string;
+    job: string;
+    namespace?: string | null;
+    pod?: string | null;
   health: string;
   scrape_url: string;
   last_scrape: string;
@@ -337,12 +340,14 @@ export interface ScrapeTarget {
 }
 
 export interface MonitoredService {
-  name: string;
-  type: string;
-  port: number;
-  status: 'UP' | 'DOWN';
+    name: string;
+    type: string;
+    namespace?: string;
+  port: number | null;
+  status: 'UP' | 'DOWN' | 'UNKNOWN';
   scrape_job?: string;
   endpoint: string;
+  cpu_cores?: number | null;
   streams_count?: number;
 }
 
@@ -426,15 +431,24 @@ export interface LabRun {
   failure_code?: string | null;
   alert_id?: string | null;
   rca_run_id?: string | null;
+  manual_investigation?: boolean;
+  manual_hold_seconds?: number;
+  recovery_requested?: boolean;
   created_at: string;
   updated_at: string;
   transitions: { state: string; at: string }[];
+}
+
+export interface LabRunsResponse {
+  items: LabRun[];
+  total: number;
 }
 
 export interface StartLabRunRequest {
   suite_id: string;
   scenario_id: string;
   environment?: string;
+  manual_investigation?: boolean;
 }
 
 export interface TargetEndpoint {

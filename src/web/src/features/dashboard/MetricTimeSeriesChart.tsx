@@ -39,6 +39,10 @@ export const MetricTimeSeriesChart: React.FC<MetricTimeSeriesChartProps> = ({
     let maxT = -Infinity;
 
     const parsedSeries = (series || []).map((s, sIdx) => {
+      const metric = s.metric || {};
+      const rawLabel = Object.entries(metric)
+        .map(([key, value]) => `${key}="${value}"`)
+        .join(' ');
       const pts = (s.values || []).map(([ts, val]) => {
         const numVal = parseFloat(val) || 0;
         const timeSec = ts;
@@ -49,9 +53,8 @@ export const MetricTimeSeriesChart: React.FC<MetricTimeSeriesChartProps> = ({
         return { time: timeSec, value: numVal };
       });
       return {
-        label: Object.entries(s.metric || {})
-          .map(([k, v]) => `${k}="${v}"`)
-          .join(' ') || `Series ${sIdx + 1}`,
+        label: metric.service || metric.destination_canonical_service || metric.pod || metric.instance || `Chuỗi ${sIdx + 1}`,
+        rawLabel,
         points: pts,
       };
     });
@@ -185,7 +188,9 @@ export const MetricTimeSeriesChart: React.FC<MetricTimeSeriesChartProps> = ({
 
       <div className="metric-chart-body">
         {!hasData ? (
-          <div className="metric-chart-empty">Chưa có số liệu telemetry trong khoảng thời gian này</div>
+          <div className="metric-chart-empty metric-chart-empty-compact">
+            Chưa có mẫu trong khoảng thời gian này
+          </div>
         ) : (
           <svg
             viewBox={`0 0 ${width} ${height}`}
@@ -330,7 +335,7 @@ export const MetricTimeSeriesChart: React.FC<MetricTimeSeriesChartProps> = ({
       {allPoints.length > 1 && (
         <div className="metric-chart-legends">
           {allPoints.map((s, sIdx) => (
-            <div className="legend-item" key={sIdx}>
+            <div className="legend-item" key={sIdx} title={s.rawLabel || s.label}>
               <span
                 className="legend-dot"
                 style={{ backgroundColor: COLOR_PALETTE[sIdx % COLOR_PALETTE.length] }}

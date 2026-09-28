@@ -43,6 +43,27 @@ vi.mock('../lab/api', () => ({
   }),
 }));
 
+const { mockIncidentSummary, fetchIncidentSummary } = vi.hoisted(() => {
+  const summary = {
+    open_count: 2,
+    critical_count: 1,
+    recovery_pending_count: 0,
+    closed_count: 1,
+  };
+  return {
+    mockIncidentSummary: summary,
+    fetchIncidentSummary: vi.fn().mockResolvedValue(summary),
+  };
+});
+
+vi.mock('../incidents/api', () => ({
+  fetchIncidentSummary,
+  incidentKeys: {
+    all: ['incidents'] as const,
+    summary: () => ['incidents', 'summary'] as const,
+  },
+}));
+
 function renderDashboard(ui: React.ReactElement = <DashboardPage />) {
   const queryClient = new QueryClient({
     defaultOptions: {
@@ -106,6 +127,7 @@ describe('DashboardPage', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    fetchIncidentSummary.mockResolvedValue(mockIncidentSummary);
   });
 
   it('renders the operational overview heading while data is pending', () => {
@@ -122,57 +144,84 @@ describe('DashboardPage', () => {
     renderDashboard();
 
     expect(await screen.findByRole('heading', { name: 'Tổng quan vận hành' })).toBeInTheDocument();
-    expect(await screen.findByRole('link', { name: /xem sự cố nghiêm trọng/i })).toHaveAttribute(
+    expect(await screen.findByRole('link', { name: /sự cố mức nghiêm trọng/i })).toHaveAttribute(
       'href',
-      '/?severity=critical&status=FIRING',
+      '/?severity=critical',
     );
     expect(screen.getByRole('region', { name: 'Áp lực sự cố' })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Tín hiệu telemetry' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Khoảng thời gian' })).toHaveValue('15');
+    expect(screen.getByText(/nhiều cảnh báo có thể liên quan đến một sự cố/i)).toBeInTheDocument();
   });
 
-  it('keeps the compact status strip to at most four summary items', async () => {
+  it('keeps the compact status strip to at most four summary items and does not duplicate counts', async () => {
     vi.mocked(api.fetchDashboardOverview).mockResolvedValue({
       ...mockOverviewData,
       alerts_summary: { total: 3, firing: 2, critical: 1, warning: 1 },
     });
     renderDashboard();
 
-    await screen.findByRole('region', { name: 'Áp lực sự cố' });
+    await screen.findByRole('link', { name: /sự cố mức nghiêm trọng/i });
 
-    const summaryItems = document.querySelectorAll('.status-summary-item');
-    expect(summaryItems.length).toBeGreaterThan(0);
-    expect(summaryItems.length).toBeLessThanOrEqual(4);
+    expect(document.querySelectorAll('.status-summary-item')).toHaveLength(0);
     expect(document.querySelectorAll('.kpi-box').length).toBe(0);
     expect(screen.queryByText('Throughput (RPS)')).not.toBeInTheDocument();
     expect(screen.queryByText('Active Incidents')).not.toBeInTheDocument();
+
+    expect(within(screen.getByRole('region', { name: 'Áp lực sự cố' })).getAllByText('Nghiêm trọng')).toHaveLength(1);
   });
 
-  it('links firing and warning counts into filtered incident routes', async () => {
+  it('links open and critical counts into filtered incident routes', async () => {
     vi.mocked(api.fetchDashboardOverview).mockResolvedValue({
       ...mockOverviewData,
       alerts_summary: { total: 3, firing: 2, critical: 1, warning: 1 },
     });
     renderDashboard();
 
-    await screen.findByRole('region', { name: 'Áp lực sự cố' });
+    await screen.findByRole('link', { name: /sự cố đang mở/i });
 
-    expect(screen.getByRole('link', { name: /sự cố đang xảy ra/i })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /sự cố đang mở/i })).toHaveAttribute(
       'href',
-      '/?status=FIRING',
+      '/?status=OPEN',
     );
-    expect(screen.getByRole('link', { name: /sự cố cảnh báo/i })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /sự cố mức nghiêm trọng/i })).toHaveAttribute(
       'href',
-      '/?severity=warning&status=FIRING',
+      '/?severity=critical',
     );
   });
 
   it('shows an empty state when the system is quiet', async () => {
+    fetchIncidentSummary.mockResolvedValue({
+      open_count: 0,
+      critical_count: 0,
+      recovery_pending_count: 0,
+      closed_count: 0,
+    });
     vi.mocked(api.fetchDashboardOverview).mockResolvedValue(mockOverviewData);
     renderDashboard();
 
-    const pressure = await screen.findByRole('region', { name: 'Áp lực sự cố' });
-    expect(within(pressure).getByRole('status')).toHaveAttribute('data-state', 'empty');
-    expect(within(pressure).getByText(/không có sự cố ưu tiên/i)).toBeInTheDocument();
+    const pressure = screen.getByRole('region', { name: 'Áp lực sự cố' });
+    expect(await within(pressure).findByText(/chưa có sự cố đang mở/i)).toBeInTheDocument();
+  });
+
+  it('keeps alert and incident counts distinct when alerts are firing without an open incident', async () => {
+    fetchIncidentSummary.mockResolvedValue({ open_count: 0, critical_count: 0, recovery_pending_count: 0, closed_count: 0 });
+    vi.mocked(api.fetchDashboardOverview).mockResolvedValue({ ...mockOverviewData, alerts_summary: { total: 29, firing: 29, critical: 26, warning: 3 } });
+    renderDashboard();
+    const incidents = screen.getByRole('region', { name: 'Áp lực sự cố' });
+    const alerts = screen.getByRole('region', { name: 'Cảnh báo kỹ thuật' });
+    expect(await within(incidents).findByRole('link', { name: '0 sự cố đang mở' })).toBeInTheDocument();
+    expect(await within(alerts).findByText('29')).toBeInTheDocument();
+    expect(within(alerts).getByRole('link', { name: /xem cảnh báo/i })).toHaveAttribute('href', '/alerts?status=FIRING');
+  });
+
+  it('does not show zero incidents when the incident summary is unavailable', async () => {
+    fetchIncidentSummary.mockRejectedValue(new Error('summary unavailable'));
+    vi.mocked(api.fetchDashboardOverview).mockResolvedValue(mockOverviewData);
+    renderDashboard();
+    const incidents = await screen.findByRole('region', { name: 'Áp lực sự cố' });
+    expect(await within(incidents).findByRole('alert')).toHaveTextContent(/chưa lấy được tình trạng sự cố/i);
+    expect(within(incidents).queryByRole('link', { name: /0 sự cố đang mở/i })).not.toBeInTheDocument();
   });
 
   it('shows unavailable telemetry when the source is down', async () => {
@@ -182,17 +231,15 @@ describe('DashboardPage', () => {
     });
     renderDashboard();
 
-    await screen.findByRole('region', { name: 'Áp lực sự cố' });
-
     const telemetry = screen.getByRole('region', { name: 'Tín hiệu telemetry' });
-    expect(within(telemetry).getByRole('status')).toHaveAttribute('data-state', 'unavailable');
+    expect(await within(telemetry).findByRole('status')).toHaveAttribute('data-state', 'unavailable');
   });
 
   it('shows a fetch error with retry', async () => {
     vi.mocked(api.fetchDashboardOverview).mockRejectedValue(new Error('overview failed'));
     renderDashboard();
 
-    expect(await screen.findByRole('alert')).toHaveAttribute('data-state', 'error');
+    expect(await within(screen.getByRole('region', { name: 'Cảnh báo kỹ thuật' })).findByRole('alert')).toHaveTextContent(/không tải được cảnh báo/i);
     const retry = screen.getByRole('button', { name: /thử lại/i });
     retry.focus();
     expect(retry).toHaveFocus();

@@ -140,6 +140,16 @@ export const AlertDetailPage: React.FC = () => {
                   <dt>Tiếp nhận</dt>
                   <dd>{new Date(alert.received_at).toLocaleString()}</dd>
                 </div>
+                {alert.incident && (
+                  <div className="meta-row">
+                    <dt>Sự cố liên quan</dt>
+                    <dd>
+                      <Link to={`/incidents/${alert.incident.id}`} className="incident-link mono">
+                        {alert.incident.id}
+                      </Link>
+                    </dd>
+                  </div>
+                )}
               </dl>
               {(alert.annotations.summary || alert.annotations.runbook_hint) && (
                 <div className="annotation-list">

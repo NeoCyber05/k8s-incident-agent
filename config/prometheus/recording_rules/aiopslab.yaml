@@ -5,10 +5,10 @@ groups:
       - record: app:http_requests:rate1m
         expr: |
           label_replace(
-            sum by (destination_workload) (
-              rate(istio_requests_total{destination_workload_namespace="test-hotel-reservation"}[1m])
+            sum by (destination_canonical_service) (
+              rate(istio_requests_total{reporter="destination",job="istio-mesh",destination_service_namespace="test-hotel-reservation"}[1m])
             ),
-            "service", "$1", "destination_workload", "(.+)"
+            "service", "$1", "destination_canonical_service", "(.+)"
           )
         labels:
           application: hotel-reservation
@@ -18,16 +18,20 @@ groups:
       - record: app:http_errors:ratio1m
         expr: |
           label_replace(
-            sum by (destination_workload) (
-              rate(istio_requests_total{destination_workload_namespace="test-hotel-reservation",response_code=~"5.."}[1m])
+            sum by (destination_canonical_service) (
+              rate(istio_requests_total{reporter="destination",job="istio-mesh",destination_service_namespace="test-hotel-reservation",response_code=~"5.."}[1m])
             )
             /
             clamp_min(
-              sum by (destination_workload) (
-                rate(istio_requests_total{destination_workload_namespace="test-hotel-reservation"}[1m])
+              sum by (destination_canonical_service) (
+                rate(istio_requests_total{reporter="destination",job="istio-mesh",destination_service_namespace="test-hotel-reservation"}[1m])
               ), 0.000001
+            )
+            or on (destination_canonical_service)
+            0 * sum by (destination_canonical_service) (
+              rate(istio_requests_total{reporter="destination",job="istio-mesh",destination_service_namespace="test-hotel-reservation"}[1m])
             ),
-            "service", "$1", "destination_workload", "(.+)"
+            "service", "$1", "destination_canonical_service", "(.+)"
           )
         labels:
           application: hotel-reservation
@@ -39,11 +43,11 @@ groups:
           label_replace(
             histogram_quantile(
               0.95,
-              sum by (le, destination_workload) (
-                rate(istio_request_duration_milliseconds_bucket{destination_workload_namespace="test-hotel-reservation"}[5m])
+              sum by (le, destination_canonical_service) (
+                rate(istio_request_duration_milliseconds_bucket{reporter="destination",job="istio-mesh",destination_service_namespace="test-hotel-reservation"}[5m])
               )
             ) / 1000,
-            "service", "$1", "destination_workload", "(.+)"
+            "service", "$1", "destination_canonical_service", "(.+)"
           )
         labels:
           application: hotel-reservation
@@ -70,10 +74,10 @@ groups:
       - record: app:http_requests:rate1m
         expr: |
           label_replace(
-            sum by (destination_workload) (
-              rate(istio_requests_total{destination_workload_namespace="test-social-network"}[1m])
+            sum by (destination_canonical_service) (
+              rate(istio_requests_total{reporter="destination",job="istio-mesh",destination_service_namespace="test-social-network"}[1m])
             ),
-            "service", "$1", "destination_workload", "(.+)"
+            "service", "$1", "destination_canonical_service", "(.+)"
           )
         labels:
           application: social-network
@@ -83,16 +87,20 @@ groups:
       - record: app:http_errors:ratio1m
         expr: |
           label_replace(
-            sum by (destination_workload) (
-              rate(istio_requests_total{destination_workload_namespace="test-social-network",response_code=~"5.."}[1m])
+            sum by (destination_canonical_service) (
+              rate(istio_requests_total{reporter="destination",job="istio-mesh",destination_service_namespace="test-social-network",response_code=~"5.."}[1m])
             )
             /
             clamp_min(
-              sum by (destination_workload) (
-                rate(istio_requests_total{destination_workload_namespace="test-social-network"}[1m])
+              sum by (destination_canonical_service) (
+                rate(istio_requests_total{reporter="destination",job="istio-mesh",destination_service_namespace="test-social-network"}[1m])
               ), 0.000001
+            )
+            or on (destination_canonical_service)
+            0 * sum by (destination_canonical_service) (
+              rate(istio_requests_total{reporter="destination",job="istio-mesh",destination_service_namespace="test-social-network"}[1m])
             ),
-            "service", "$1", "destination_workload", "(.+)"
+            "service", "$1", "destination_canonical_service", "(.+)"
           )
         labels:
           application: social-network
@@ -104,11 +112,11 @@ groups:
           label_replace(
             histogram_quantile(
               0.95,
-              sum by (le, destination_workload) (
-                rate(istio_request_duration_milliseconds_bucket{destination_workload_namespace="test-social-network"}[5m])
+              sum by (le, destination_canonical_service) (
+                rate(istio_request_duration_milliseconds_bucket{reporter="destination",job="istio-mesh",destination_service_namespace="test-social-network"}[5m])
               )
             ) / 1000,
-            "service", "$1", "destination_workload", "(.+)"
+            "service", "$1", "destination_canonical_service", "(.+)"
           )
         labels:
           application: social-network
