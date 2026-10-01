@@ -17,6 +17,7 @@ import aiops_its.telegram_chat.persistence  # noqa: F401
 import aiops_its.actions.models  # noqa: F401
 import aiops_its.chat_sessions.persistence  # noqa: F401
 import aiops_its.telegram_chat.action_models  # noqa: F401
+import aiops_its.its.inventory.models  # noqa: F401
 
 config = context.config
 if config.config_file_name is not None:

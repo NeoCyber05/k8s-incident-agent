@@ -10,6 +10,7 @@ import { LabPage } from '../features/lab/LabPage';
 import { DashboardPage } from '../features/dashboard/DashboardPage';
 import { MarketplacePage } from '../features/integrations/MarketplacePage';
 import { AssistantPage } from '../features/assistant/AssistantPage';
+import { InventoryPage } from '../features/inventory/InventoryPage';
 import { TargetListPage } from '../features/targets/TargetListPage';
 import { StatePanel } from '../components/StatePanel';
 
@@ -36,6 +37,7 @@ export const AppRouter: React.FC = () => {
               </Suspense>
             }
           />
+          <Route path="/inventory" element={<InventoryPage />} />
           <Route path="/targets" element={<TargetListPage />} />
           <Route path="/lab" element={<LabPage />} />
           <Route path="/integrations" element={<MarketplacePage />} />

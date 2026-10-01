@@ -66,6 +66,7 @@ describe('AppLayout', () => {
       'Sự cố',
       'Tổng quan',
       'Bản đồ ITS',
+      'Thiết bị ITS',
       'Mục tiêu vận hành',
       'Trợ lý AI',
     ]);
