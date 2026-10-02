@@ -25,25 +25,36 @@ FIELD_ACTION_BY_NAME = {
     "its_reboot_device": "reboot_device",
 }
 WORK_ORDER_ACTION = "its_create_field_work_order"
-KIND_BY_DEVICE_TYPE = {"camera": "Camera", "sensor": "Sensor", "controller": "Controller"}
+# Kinds already referenced by stored actions and policy; every other catalog type maps to FieldDevice.
+LEGACY_KIND_BY_DEVICE_TYPE = {"camera": "Camera", "sensor": "Sensor", "controller": "Controller"}
+GENERIC_DEVICE_KIND = "FieldDevice"
 KIND_BY_NODE_KIND = {"cabinet": "Cabinet", "switch": "Switch", "uplink": "Uplink"}
 
 
 def target_kind_for(node: Any) -> str | None:
     """Action target ``resource_kind`` of a topology node (``None`` for sites)."""
     if node.kind == "device":
-        return KIND_BY_DEVICE_TYPE.get(node.device_type or "")
+        return LEGACY_KIND_BY_DEVICE_TYPE.get(node.device_type or "", GENERIC_DEVICE_KIND)
     return KIND_BY_NODE_KIND.get(node.kind)
+
+
+def action_allowed(node: Any, field_action: str) -> bool:
+    spec = getattr(node, "type_spec", None)
+    return spec is None or field_action in spec.allowed_actions
 
 
 class ItsFieldActionExecutor:
     def __init__(self, client: Any, topology: Any | None = None) -> None:
         self.client = client
-        if topology is None:
-            from aiops_its.its.topology import load_configured_topology
+        self._topology = topology
 
-            topology = load_configured_topology()
-        self.topology = topology
+    @property
+    def topology(self) -> Any:
+        if self._topology is not None:
+            return self._topology
+        from aiops_its.its.topology import load_configured_topology
+
+        return load_configured_topology()
 
     async def execute(self, request: ExecutorRequest) -> ExecutorResult:
         if request.action_name == WORK_ORDER_ACTION:
@@ -58,8 +69,12 @@ class ItsFieldActionExecutor:
         node = self._resolve_target(request, device_id, label="device")
         if node.kind != "device":
             raise ExecutorRejected(f"device {device_id!r} is not in the ITS topology")
+        if not action_allowed(node, field_action):
+            raise ExecutorRejected(f"{field_action} is not allowed for device type {node.device_type}")
         try:
-            payload = await self.client.device_action(device_id, field_action)
+            payload = await self.client.device_action(
+                device_id, field_action, site_source=self._site_source(node)
+            )
         except Exception as exc:
             raise ExecutorError(f"field action {field_action} failed for {device_id}") from exc
         return ExecutorResult(
@@ -78,6 +93,7 @@ class ItsFieldActionExecutor:
                 category=str(request.arguments["category"]),
                 priority=str(request.arguments["priority"]),
                 summary=str(request.arguments["summary"]),
+                site_source=self._site_source(node),
             )
         except Exception as exc:
             raise ExecutorError(f"work order creation failed for {node_id}") from exc
@@ -88,6 +104,11 @@ class ItsFieldActionExecutor:
             changed_fields={"action": "create_work_order", "work_order_id": str(output.get("work_order_id", ""))},
             output=output,
         )
+
+    def _site_source(self, node: Any) -> str:
+        """``real`` sites are served by the field gateway, the rest by the simulator."""
+        telemetry_source = getattr(self.topology, "telemetry_source", None)
+        return telemetry_source(node.id) if telemetry_source is not None else "simulator"
 
     def _resolve_target(self, request: ExecutorRequest, node_id: str, *, label: str) -> Any:
         """Topology node named by the arguments, after checking the target points at it."""

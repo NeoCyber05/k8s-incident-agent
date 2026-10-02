@@ -8,6 +8,7 @@ geo attributes never multiply time-series cardinality.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import replace
 import threading
 
 from prometheus_client import CollectorRegistry
@@ -19,12 +20,22 @@ from aiops_its.its.topology import Topology
 _DEVICE_LABELS = ["device_id", "device_type", "site", "cabinet_id", "switch_id"]
 _CAMERA_LABELS = ["device_id", "site", "cabinet_id"]
 _CABINET_LABELS = ["cabinet_id", "site"]
+_CUSTOM_LABELS = ["device_id", "device_type", "site", "cabinet_id", "metric"]
+# label_vi/unit ride along so alert summaries are readable; they change only when the catalog does.
+_THRESHOLD_LABELS = ["device_id", "device_type", "site", "metric", "label_vi", "unit", "level", "direction"]
 
 
 class FieldMetricsCollector:
-    def __init__(self, topology: Topology, source_name: str) -> None:
+    """Exports one collector's snapshot.
+
+    ``telemetry_source`` restricts the export to the sites that collector owns
+    (``simulator`` or ``real``) so two collectors never emit the same series.
+    """
+
+    def __init__(self, topology: Topology, source_name: str, *, telemetry_source: str | None = None) -> None:
         self.topology = topology
         self.source_name = source_name
+        self.telemetry_source = telemetry_source
         self._lock = threading.Lock()
         self._snapshot: FieldSnapshot | None = None
         self._last_poll: float | None = None
@@ -38,13 +49,18 @@ class FieldMetricsCollector:
         with self._lock:
             snapshot = self._snapshot
             last_poll = self._last_poll
+        topology = self.topology
+        if self.telemetry_source is not None:
+            topology = topology.restricted_to_source(self.telemetry_source)
+            if snapshot is not None:
+                snapshot = _only_sites(snapshot, set(topology.sites_by_source(self.telemetry_source)))
 
         info = GaugeMetricFamily(
             "its_device_info",
             "Static ITS device metadata from the topology (value is always 1).",
             labels=["device_id", "device_type", "model", "installed_at", "heading"],
         )
-        for node in self.topology.devices():
+        for node in topology.devices():
             info.add_metric(
                 [
                     node.id,
@@ -56,6 +72,21 @@ class FieldMetricsCollector:
                 1,
             )
         yield info
+
+        thresholds = GaugeMetricFamily(
+            "its_device_metric_threshold",
+            "Catalog threshold of a device metric; alert rules compare its_device_metric against it.",
+            labels=_THRESHOLD_LABELS,
+        )
+        for node in topology.devices():
+            for metric in node.type_spec.metrics if node.type_spec is not None else ():
+                for level, value in (("warning", metric.warning), ("critical", metric.critical)):
+                    thresholds.add_metric(
+                        [node.id, node.device_type or "unknown", node.site_id, metric.key,
+                         metric.label_vi, metric.unit, level, metric.direction],
+                        value,
+                    )
+        yield thresholds
 
         poll = GaugeMetricFamily(
             "its_collector_last_poll_timestamp_seconds",
@@ -85,6 +116,14 @@ class FieldMetricsCollector:
         drop = GaugeMetricFamily(
             "its_camera_frame_drop_ratio", "Fraction of dropped frames (0-1).", labels=_CAMERA_LABELS
         )
+        host = GaugeMetricFamily(
+            "its_device_host_reachable",
+            "Real devices: host still answers (1) although its service may be down, or is silent (0).",
+            labels=_CAMERA_LABELS,
+        )
+        custom = GaugeMetricFamily(
+            "its_device_metric", "Catalog-declared device metric (see its_device_metric_threshold).", labels=_CUSTOM_LABELS
+        )
         for device in snapshot.devices:
             up.add_metric(
                 [device.device_id, device.device_type, device.site, device.cabinet_id, device.switch_id],
@@ -103,7 +142,14 @@ class FieldMetricsCollector:
                 fps.add_metric(camera_labels, device.fps)
             if device.frame_drop_ratio is not None:
                 drop.add_metric(camera_labels, device.frame_drop_ratio)
-        yield from (up, poe, bitrate, baseline, fps, drop)
+            if device.host_reachable is not None:
+                host.add_metric(camera_labels, 1.0 if device.host_reachable else 0.0)
+            node = topology.get(device.device_id)
+            spec = node.type_spec if node is not None else None
+            for key, value in device.metrics.items():
+                if spec is not None and spec.metric(key) is not None:
+                    custom.add_metric([device.device_id, device.device_type, device.site, device.cabinet_id, key], value)
+        yield from (up, poe, bitrate, baseline, fps, drop, host, custom)
 
         power = GaugeMetricFamily(
             "its_cabinet_power_supply_ok", "Mains (grid) supply present (1) or lost (0).", labels=_CABINET_LABELS
@@ -115,13 +161,22 @@ class FieldMetricsCollector:
             "its_cabinet_temperature_celsius", "Cabinet internal temperature.", labels=_CABINET_LABELS
         )
         fan = GaugeMetricFamily("its_cabinet_fan_rpm", "Cabinet cooling fan speed.", labels=_CABINET_LABELS)
+        telemetry_up = GaugeMetricFamily(
+            "its_cabinet_telemetry_up",
+            "Cabinet monitor reporting (1) or silent (0); while 0 the cabinet's sensor series are withheld.",
+            labels=_CABINET_LABELS,
+        )
         for cabinet in snapshot.cabinets:
             labels = [cabinet.cabinet_id, cabinet.site]
+            telemetry_up.add_metric(labels, 1.0 if cabinet.reachable else 0.0)
+            if not cabinet.reachable:
+                # Last known values would be stale; absent series keep power/heat rules from misfiring.
+                continue
             power.add_metric(labels, 1.0 if cabinet.power_supply_ok else 0.0)
             battery.add_metric(labels, cabinet.ups_battery_ratio)
             temperature.add_metric(labels, cabinet.temperature_celsius)
             fan.add_metric(labels, cabinet.fan_rpm)
-        yield from (power, battery, temperature, fan)
+        yield from (power, battery, temperature, fan, telemetry_up)
 
         switch_up = GaugeMetricFamily(
             "its_switch_up", "Switch reachable (1) or not (0).", labels=["switch_id", "cabinet_id", "site"]
@@ -136,6 +191,16 @@ class FieldMetricsCollector:
         for uplink in snapshot.uplinks:
             uplink_up.add_metric([uplink.uplink_id, uplink.site], 1.0 if uplink.up else 0.0)
         yield uplink_up
+
+
+def _only_sites(snapshot: FieldSnapshot, sites: set[str]) -> FieldSnapshot:
+    return replace(
+        snapshot,
+        devices=tuple(item for item in snapshot.devices if item.site in sites),
+        cabinets=tuple(item for item in snapshot.cabinets if item.site in sites),
+        switches=tuple(item for item in snapshot.switches if item.site in sites),
+        uplinks=tuple(item for item in snapshot.uplinks if item.site in sites),
+    )
 
 
 def build_registry(collector: FieldMetricsCollector) -> CollectorRegistry:

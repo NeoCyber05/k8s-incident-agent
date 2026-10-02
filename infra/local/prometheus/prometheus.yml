@@ -62,3 +62,13 @@ scrape_configs:
     metrics_path: "/metrics"
     static_configs:
       - targets: ["its-simulator:9105"]
+
+  # Field gateway for real devices (telemetry_source: real sites, compose
+  # profile "field"). Opt-in through targets/its-field-lab.yml so a stack
+  # without the lab hardware has no permanently-down target.
+  - job_name: "its-field-lab"
+    scrape_interval: 5s
+    metrics_path: "/metrics"
+    file_sd_configs:
+      - files: ["/etc/prometheus/targets/its-field-lab.yml"]
+        refresh_interval: 30s

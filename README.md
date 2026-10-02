@@ -51,6 +51,22 @@ docker compose -f infra/local/compose.yaml ps
 
 ---
 
+### 3.1. Tự bật ngrok cho Telegram webhook (tùy chọn)
+
+Thêm vào `infra/local/.env` để `make up` / `docker compose up` chạy luôn tunnel ngrok và đăng ký webhook với Telegram:
+
+```env
+COMPOSE_PROFILES=its,tunnel
+NGROK_AUTHTOKEN=<token từ dashboard.ngrok.com>
+NGROK_DOMAIN=<static-domain>.ngrok-free.dev
+TELEGRAM_WEBHOOK_URL=https://${NGROK_DOMAIN}/api/v1/telegram/webhook
+TELEGRAM_WEBHOOK_SECRET=<chuỗi bí mật>
+```
+
+- `ngrok` chuyển tiếp `https://NGROK_DOMAIN` tới `aiops-its-api:8000` (inspector: http://localhost:4040).
+- `telegram-webhook-setup` chạy một lần sau khi ngrok khởi động: gọi `setWebhook` với `TELEGRAM_WEBHOOK_URL` và đặt menu lệnh cho các chat trong `TELEGRAM_ALLOWED_CHAT_IDS`. Xem kết quả: `docker logs aiops-its-telegram-webhook-setup`.
+- Khi đã đặt `TELEGRAM_WEBHOOK_URL`, worker chat không gọi `getUpdates` nữa. Nếu bỏ profile `tunnel`, hãy xóa `TELEGRAM_WEBHOOK_URL` và chạy `docker exec aiops-its-api python -m aiops_its.apps.telegram_webhook delete` để quay về chế độ polling.
+
 ## 4. Địa chỉ truy cập các dịch vụ
 
 - **AIOps Web Console**: http://localhost:3000

@@ -198,6 +198,15 @@ async def test_upstream_failure_tool_points_past_symptoms_to_cabinet(topology):
     assert result.data["suspected_root"]["node_id"] == "CB-01"
     assert result.data["remote_remediation_applicable"] is False
     assert result.data["blast_radius"]["devices"] == ["CAM-01", "CAM-02", "IOT-01"]
+    assert result.data["root_kind"] == "cabinet"
+    assert result.data["healthy_upstream"] == ["FIBER-NTS-01"]
+    assert result.data["recommended_action"] == {
+        "tool": "its_create_field_work_order",
+        "node_id": "CB-01",
+        "category": "power",
+        "priority": "P1",
+    }
+    assert "CAM-01 is a downstream symptom of CB-01" in result.summary
     assert [item.type for item in result.evidence_items] == ["TOPOLOGY"]
 
 
@@ -207,6 +216,15 @@ async def test_upstream_failure_tool_blames_device_when_dependencies_are_healthy
 
     assert result.data["suspected_root"]["node_id"] == "CAM-02"
     assert result.data["remote_remediation_applicable"] is True
+    assert result.data["root_kind"] == "device"
+    assert set(result.data["healthy_upstream"]) == {"SW-01", "CB-01", "FIBER-NTS-01"}
+    assert result.data["recommended_action"] == {
+        "tool": "its_reset_poe_port",
+        "device_id": "CAM-02",
+        "switch_id": "SW-01",
+        "switch_port": "2",
+    }
+    assert "PoE reset (port 2 of SW-01)" in result.summary
 
 
 async def test_upstream_failure_tool_reports_no_failure(topology):
@@ -550,3 +568,33 @@ def test_target_registry_excludes_its_field_tools(monkeypatch):
     registry = build_target_tool_registry(context, action_service=AsyncMock())
 
     assert not _names(registry) & (ITS_READ_TOOLS | ITS_ACTION_TOOLS)
+
+
+async def test_upstream_failure_tool_sends_crew_when_real_host_is_silent(topology):
+    series = camera_hang()
+    series.append(sample("its_device_host_reachable", 0, device_id="CAM-02", site="nga-tu-so"))
+    tool = LocateItsUpstreamFailureTool(topology=topology, transport=prometheus(series))
+    result = await tool.safe_execute(node_id="CAM-02")
+
+    assert result.data["suspected_root"]["node_id"] == "CAM-02"
+    assert result.data["host_silent"] is True
+    assert result.data["remote_remediation_applicable"] is False
+    assert result.data["recommended_action"] == {
+        "tool": "its_create_field_work_order",
+        "node_id": "CAM-02",
+        "category": "device_hardware",
+        "priority": "P2",
+    }
+    assert "will not help" in result.summary
+    assert "host=SILENT" in result.data["excerpt"]
+
+
+async def test_upstream_failure_tool_still_resets_hung_real_firmware(topology):
+    series = camera_hang()
+    series.append(sample("its_device_host_reachable", 1, device_id="CAM-02", site="nga-tu-so"))
+    tool = LocateItsUpstreamFailureTool(topology=topology, transport=prometheus(series))
+    result = await tool.safe_execute(node_id="CAM-02")
+
+    assert result.data["host_silent"] is False
+    assert result.data["recommended_action"]["tool"] == "its_reset_poe_port"
+    assert "host=ALIVE" in result.data["excerpt"]

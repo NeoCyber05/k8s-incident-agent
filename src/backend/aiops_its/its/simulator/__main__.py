@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
+import os
 
 from prometheus_client import start_http_server
 import uvicorn
@@ -11,7 +13,9 @@ from aiops_its.its.collector.exporter import FieldMetricsCollector, build_regist
 from aiops_its.its.collector.sources import SimulatorSource
 from aiops_its.its.simulator.app import SimulatorRuntime, create_simulator_app
 from aiops_its.its.simulator.engine import FieldSimulator
+from aiops_its.its.inventory.sync import InventorySync
 from aiops_its.its.simulator.scenarios import (
+    ScenarioConfigurationError,
     ScenarioRunner,
     default_scenarios_path,
     load_scenarios,
@@ -30,15 +34,27 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--time-scale", type=float, default=1.0, help="simulated seconds per real second")
     parser.add_argument("--tick-seconds", type=float, default=1.0)
+    parser.add_argument(
+        "--inventory-url",
+        default=os.getenv("ITS_INVENTORY_URL", ""),
+        help="API base URL to follow the editable inventory (empty: topology YAML only)",
+    )
     args = parser.parse_args(argv)
 
-    topology = load_topology(args.topology or default_topology_path())
+    inventory = InventorySync(args.inventory_url) if args.inventory_url else None
+    topology = asyncio.run(inventory.fetch()) if inventory is not None else None
+    if topology is None:
+        topology = load_topology(args.topology or default_topology_path())
     simulator = FieldSimulator(topology, seed=args.seed, time_scale=args.time_scale)
     catalog = load_scenarios(args.scenarios or default_scenarios_path())
-    validate_against_topology(catalog, simulator)
+    try:
+        validate_against_topology(catalog, simulator)
+    except ScenarioConfigurationError as exc:
+        # The inventory is editable; a scenario on a deleted node fails only when started.
+        print(f"warning: {exc}", flush=True)
 
     source = SimulatorSource(simulator)
-    metrics = FieldMetricsCollector(topology, source_name=source.name)
+    metrics = FieldMetricsCollector(topology, source_name=source.name, telemetry_source="simulator")
     start_http_server(args.metrics_port, addr=args.host, registry=build_registry(metrics))
 
     runtime = SimulatorRuntime(
@@ -47,6 +63,7 @@ def main(argv: list[str] | None = None) -> None:
         metrics,
         source=source,
         tick_seconds=args.tick_seconds,
+        inventory=inventory,
     )
     uvicorn.run(create_simulator_app(runtime), host=args.host, port=args.port, log_level="warning")
 

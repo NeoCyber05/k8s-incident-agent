@@ -250,4 +250,18 @@ async def test_http_source_reads_remote_snapshot(topology):
     transport = httpx.MockTransport(lambda request: httpx.Response(200, json=body))
     snapshot = await HttpSimulatorSource("http://sim", transport=transport).poll()
     assert snapshot.taken_at == 10
-    assert len(snapshot.devices) == 6
+    assert len(snapshot.devices) == len(topology.devices())
+
+
+def test_simulator_skips_real_telemetry_sites():
+    from tests.unit.its.hybrid_doc import hybrid_topology
+
+    simulator = FieldSimulator(hybrid_topology())
+    snapshot = simulator.snapshot()
+    assert all(reading.site != "lab-vdt" for reading in snapshot.devices)
+    assert all(reading.site != "lab-vdt" for reading in snapshot.cabinets)
+    assert "CAM-LAB-02" not in simulator.state.devices
+    with pytest.raises(SimulatorError):
+        simulator.reset_poe_port("CAM-LAB-02")
+    simulator.set_topology(hybrid_topology())
+    assert "CB-LAB-01" not in simulator.state.cabinets

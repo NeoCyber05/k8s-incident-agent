@@ -29,16 +29,19 @@ def request(action="its_reset_poe_port", device="CAM-02", **target_values):
 class FakeFieldClient:
     def __init__(self, fail=False):
         self.calls = []
+        self.sources = []
         self.fail = fail
 
-    async def device_action(self, device_id, action):
+    async def device_action(self, device_id, action, *, site_source="simulator"):
         self.calls.append((device_id, action))
+        self.sources.append(site_source)
         if self.fail:
             raise httpx.ConnectError("down")
         return {"device_id": device_id, "action": action, "recovered": True, "up": True}
 
-    async def create_work_order(self, node_id, **fields):
+    async def create_work_order(self, node_id, *, site_source="simulator", **fields):
         self.calls.append((node_id, "create_work_order", fields))
+        self.sources.append(site_source)
         if self.fail:
             raise httpx.ConnectError("down")
         return {"work_order_id": "WO-00001", "status": "open", "node_id": node_id, **fields}
@@ -170,3 +173,46 @@ async def test_field_client_posts_work_orders():
     client = ItsFieldClient("http://sim:9106", transport=httpx.MockTransport(handler))
     assert await client.create_work_order("CB-01", **WORK_ORDER) == {"work_order_id": "WO-00001"}
     assert seen == {"url": "http://sim:9106/work-orders", "body": {"node_id": "CB-01", **WORK_ORDER}}
+
+
+async def test_real_site_actions_are_routed_to_the_field_gateway():
+    from tests.unit.its.hybrid_doc import hybrid_topology
+
+    topology = hybrid_topology()
+    client = FakeFieldClient()
+    executor = ItsFieldActionExecutor(client, topology)
+    await executor.execute(request(device="CAM-LAB-02", site="lab-vdt"))
+    await executor.execute(work_order_request(node="CB-LAB-01", site="lab-vdt"))
+    await executor.execute(request())  # simulated site
+    assert client.calls[0] == ("CAM-LAB-02", "reset_poe_port")
+    assert client.sources == ["real", "real", "simulator"]
+
+
+async def test_field_client_picks_backend_by_site_source():
+    seen = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append((str(req.url), req.headers.get("X-Simulator-Token")))
+        return httpx.Response(200, json={})
+
+    client = ItsFieldClient(
+        "http://sim:9106",
+        token="sim-token",
+        gateway_url="http://gw:9108",
+        gateway_token="gw-token",
+        transport=httpx.MockTransport(handler),
+    )
+    await client.device_action("CAM-LAB-02", "reset_poe_port", site_source="real")
+    await client.create_work_order("CB-LAB-01", **WORK_ORDER, site_source="real")
+    await client.device_action("CAM-02", "reboot_device")
+    assert seen == [
+        ("http://gw:9108/devices/CAM-LAB-02/actions/reset_poe_port", "gw-token"),
+        ("http://gw:9108/work-orders", "gw-token"),
+        ("http://sim:9106/devices/CAM-02/actions/reboot_device", "sim-token"),
+    ]
+
+
+def test_lab_site_is_allowlisted_for_field_actions():
+    definition = build_default_action_registry().get("its_reset_poe_port")
+    lab = target(device="CAM-LAB-02", site="lab-vdt")
+    assert ActionPolicy().evaluate(definition, lab, ["actions:approve"]).allowed

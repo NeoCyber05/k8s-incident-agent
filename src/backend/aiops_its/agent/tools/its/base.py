@@ -41,9 +41,7 @@ class ItsTopologyTool(AgentTool):
 
     @property
     def topology(self) -> Topology:
-        if self._topology is None:
-            self._topology = load_configured_topology()
-        return self._topology
+        return self._topology if self._topology is not None else load_configured_topology()
 
     def _unknown_nodes(self, node_ids: list[str]) -> ToolResult | None:
         unknown = sorted({node_id for node_id in node_ids if node_id not in self.topology})

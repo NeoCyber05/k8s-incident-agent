@@ -29,6 +29,7 @@ from aiops_its.targets.api import targets_router
 from aiops_its.chat_sessions.api import chat_sessions_router
 from aiops_its.chat_sessions.incident_api import incidents_router
 from aiops_its.its.api import its_router
+from aiops_its.its.inventory.api import inventory_router
 from aiops_its.chat_sessions.context import SessionContextBuilder
 from aiops_its.chat_sessions.service import SessionChatService
 
@@ -176,6 +177,7 @@ def create_app(session_factory: async_sessionmaker[AsyncSession] | None = None) 
     app.include_router(chat_sessions_router)
     app.include_router(incidents_router)
     app.include_router(its_router)
+    app.include_router(inventory_router)
 
     setup_metrics(app, service_name="aiops-its-api")
 

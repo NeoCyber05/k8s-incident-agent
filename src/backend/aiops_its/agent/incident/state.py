@@ -27,6 +27,9 @@ class IncidentGraphState(TypedDict, total=False):
     max_iterations: int
     pending_tool_calls: list[dict[str, Any]]
     agent_thoughts: list[str]
+    executed_tools: list[str]
+    # ITS field alerts: deterministic Patient-0 from locate_its_upstream_failure.
+    its_upstream: dict[str, Any] | None
     trace_recorder: Any
     trace_events: list[Any]
 

@@ -175,8 +175,10 @@ def _write(
 
 
 _WORKLOAD_KINDS = {"resource_kinds": ["Deployment", "StatefulSet"]}
-_ITS_DEVICE_KINDS = {"resource_kinds": ["Camera", "Sensor", "Controller"]}
-_ITS_FIELD_NODE_KINDS = {"resource_kinds": ["Cabinet", "Switch", "Uplink", "Camera", "Sensor", "Controller"]}
+_ITS_DEVICE_KINDS = {"resource_kinds": ["Camera", "Sensor", "Controller", "FieldDevice"]}
+_ITS_FIELD_NODE_KINDS = {
+    "resource_kinds": ["Cabinet", "Switch", "Uplink", "Camera", "Sensor", "Controller", "FieldDevice"]
+}
 
 
 def build_default_action_registry() -> ActionRegistry:

@@ -29,12 +29,26 @@ LIVE_METRICS = (
     "its_camera_bitrate_baseline_kbps",
     "its_camera_fps",
     "its_camera_frame_drop_ratio",
+    "its_device_metric",
+    "its_device_host_reachable",
+    "its_cabinet_telemetry_up",
 )
 
 TEMPERATURE_WARNING_C = 55.0
 TEMPERATURE_CRITICAL_C = 65.0
 BITRATE_DEGRADED_RATIO = 0.6
 FRAME_DROP_DEGRADED_RATIO = 0.1
+
+DEVICE_METRIC = "its_device_metric"
+
+
+def device_metric_key(key: str) -> str:
+    """Sample key of one catalog metric inside ``LiveFieldState`` (one series per metric label)."""
+    return f"{DEVICE_METRIC}:{key}"
+
+
+def format_value(value: float) -> str:
+    return f"{round(value, 2):g}"
 
 
 def _node_key(metric: str, labels: Mapping[str, str]) -> str | None:
@@ -74,6 +88,29 @@ class LiveFieldState:
             return "device unreachable"
         return None
 
+    def metric_reasons(self, topology: Topology, node_id: str) -> tuple[list[str], bool]:
+        """Reasons for catalog metrics past their thresholds, and whether any is critical."""
+        node = topology.node(node_id)
+        reasons: list[str] = []
+        breached = False
+        for metric in node.type_spec.metrics if node.type_spec is not None else ():
+            value = self.value(node_id, device_metric_key(metric.key))
+            if value is None:
+                continue
+            level = metric.level(value)
+            if level == "critical":
+                breached = True
+                reasons.append(
+                    f"{metric.label_vi} {format_value(value)}{metric.unit} "
+                    f"(ngưỡng {format_value(metric.critical)}{metric.unit})"
+                )
+            elif level == "warning":
+                reasons.append(
+                    f"Cảnh báo: {metric.label_vi} {format_value(value)}{metric.unit} "
+                    f"(ngưỡng {format_value(metric.warning)}{metric.unit})"
+                )
+        return reasons, breached
+
     def health(self, topology: Topology, node_id: str) -> tuple[Health, list[str]]:
         """Map-facing health with operator-readable (Vietnamese) reasons."""
         node = topology.node(node_id)
@@ -81,6 +118,8 @@ class LiveFieldState:
         if node.kind == "cabinet":
             mains, battery = get("its_cabinet_power_supply_ok"), get("its_cabinet_ups_battery_ratio")
             temp, fan = get("its_cabinet_temperature_celsius"), get("its_cabinet_fan_rpm")
+            if get("its_cabinet_telemetry_up") == 0:
+                return "unknown", ["Mất telemetry bộ giám sát tủ (nguồn/nhiệt không xác định)"]
             if mains is None:
                 return "unknown", ["Chưa có telemetry"]
             reasons: list[str] = []
@@ -112,6 +151,11 @@ class LiveFieldState:
             if up is None:
                 return "unknown", ["Chưa có telemetry"]
             if up == 0:
+                host = get("its_device_host_reachable")
+                if host == 1:
+                    return "offline", ["Mất luồng video/dịch vụ, thiết bị vẫn phản hồi mạng (nghi treo firmware)"]
+                if host == 0:
+                    return "offline", ["Thiết bị không phản hồi mạng (nghi mất nguồn/cáp)"]
                 return "offline", ["Mất tín hiệu RTSP/ping"]
             reasons = []
             bitrate, baseline = get("its_camera_bitrate_kbps"), get("its_camera_bitrate_baseline_kbps")
@@ -120,7 +164,9 @@ class LiveFieldState:
             drop = get("its_camera_frame_drop_ratio")
             if drop is not None and drop > FRAME_DROP_DEGRADED_RATIO:
                 reasons.append(f"Rớt khung hình {drop * 100:.1f}%")
-            return ("degraded" if reasons else "online"), reasons
+            metric_reasons, breached = self.metric_reasons(topology, node_id)
+            degraded = bool(reasons) or breached
+            return ("degraded" if degraded else "online"), reasons + metric_reasons
         return "unknown", []
 
     def describe(self, topology: Topology, node_id: str) -> str:
@@ -135,6 +181,8 @@ class LiveFieldState:
                 "temp=" + ("n/a" if temp is None else f"{temp:.1f}C"),
                 "fan=" + ("n/a" if fan is None else f"{fan:.0f}rpm"),
             ]
+            if get("its_cabinet_telemetry_up") == 0:
+                parts.append("monitor=SILENT")
         elif node.kind in ("switch", "uplink"):
             metric = "its_switch_up" if node.kind == "switch" else "its_uplink_up"
             up = get(metric)
@@ -142,6 +190,9 @@ class LiveFieldState:
         else:
             up = get("its_device_up")
             parts = ["state=" + ("n/a" if up is None else ("UP" if up else "DOWN"))]
+            host = get("its_device_host_reachable")
+            if up == 0 and host is not None:
+                parts.append("host=" + ("ALIVE" if host else "SILENT"))
             poe = get("its_switch_port_poe_watts")
             if poe is not None:
                 parts.append(f"poe={poe:.1f}W")
@@ -149,6 +200,10 @@ class LiveFieldState:
             if bitrate is not None:
                 ratio = f" ({bitrate / baseline * 100:.0f}% of baseline)" if baseline else ""
                 parts.append(f"bitrate={bitrate:.0f}kbps{ratio}")
+            for metric in node.type_spec.metrics if node.type_spec is not None else ():
+                value = get(device_metric_key(metric.key))
+                if value is not None:
+                    parts.append(f"{metric.key}={format_value(value)}{metric.unit}")
         label = f"{node.kind}/{node.device_type}" if node.device_type else node.kind
         return f"{node.id} [{label}] " + " ".join(parts)
 
@@ -177,6 +232,8 @@ async def query_live_state(
     for result in results[:2000]:
         labels = {str(k): str(v) for k, v in (result.get("metric") or {}).items()}
         metric = labels.get("__name__", "")
+        if metric == DEVICE_METRIC:
+            metric = device_metric_key(labels.get("metric", ""))
         node_id = _node_key(metric, labels)
         try:
             value = float((result.get("value") or [None, None])[1])

@@ -17,13 +17,17 @@ from typing import Any, Literal
 
 import yaml
 
+from aiops_its.its.catalog import DeviceTypeSpec, TopologyConfigurationError, parse_device_types
 from aiops_its.platform_kernel.config import settings
 
 NodeKind = Literal["site", "uplink", "cabinet", "switch", "device"]
-DeviceType = Literal["camera", "sensor", "controller"]
+DeviceType = str  # a code from the device-type catalog
 
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
-_DEVICE_TYPES = frozenset({"camera", "sensor", "controller"})
+
+TelemetrySource = Literal["simulator", "real"]
+TELEMETRY_SOURCES: tuple[str, ...] = ("simulator", "real")
+DEFAULT_TELEMETRY_SOURCE: TelemetrySource = "simulator"
 
 # Alert label keys that identify a topology node, most specific first.
 NODE_LABEL_KEYS: tuple[str, ...] = ("device_id", "switch_id", "uplink_id", "cabinet_id", "site")
@@ -46,11 +50,8 @@ PUBLIC_NODE_ATTRIBUTES: tuple[str, ...] = (
     "power_feed",
     "kind",
     "provider",
+    "telemetry_source",
 )
-
-
-class TopologyConfigurationError(ValueError):
-    """Raised when the ITS topology file is missing or inconsistent."""
 
 
 @dataclass(frozen=True)
@@ -68,11 +69,12 @@ class TopologyNode:
     display_name: str | None = None
     geo: GeoPoint | None = None
     device_type: str | None = None
+    type_spec: DeviceTypeSpec | None = None
     attributes: Mapping[str, Any] = field(default_factory=dict)
 
     def as_public_dict(self) -> dict[str, Any]:
         """Operator-facing view; internal attributes (baselines, UPS sizing) stay private."""
-        return {
+        data = {
             "id": self.id,
             "kind": self.kind,
             "site": self.site_id,
@@ -84,6 +86,9 @@ class TopologyNode:
                 key: str(self.attributes[key]) for key in PUBLIC_NODE_ATTRIBUTES if key in self.attributes
             },
         }
+        if self.type_spec is not None:
+            data["type"] = self.type_spec.as_public_dict()
+        return data
 
 
 @dataclass(frozen=True)
@@ -111,13 +116,22 @@ class BlastRadius:
 class Topology:
     """Immutable dependency graph of ITS field infrastructure."""
 
-    def __init__(self, nodes: Mapping[str, TopologyNode]) -> None:
+    def __init__(
+        self,
+        nodes: Mapping[str, TopologyNode],
+        device_types: Mapping[str, DeviceTypeSpec] | None = None,
+    ) -> None:
         self._nodes = dict(nodes)
+        self._device_types = dict(device_types or {})
         children: dict[str, list[str]] = {node_id: [] for node_id in self._nodes}
         for node in self._nodes.values():
             for parent in node.parents:
                 children[parent].append(node.id)
         self._children = {key: tuple(sorted(value)) for key, value in children.items()}
+
+    @property
+    def device_types(self) -> dict[str, DeviceTypeSpec]:
+        return dict(self._device_types)
 
     # -- lookup -----------------------------------------------------------
 
@@ -141,6 +155,25 @@ class Topology:
 
     def devices(self) -> list[TopologyNode]:
         return self.nodes("device")
+
+    def telemetry_source(self, node_id: str) -> str:
+        """Which collector owns a node's telemetry: the simulator or the real field gateway."""
+        site = self._nodes.get(self.site_of(node_id))
+        source = site.attributes.get("telemetry_source") if site is not None else None
+        return str(source or DEFAULT_TELEMETRY_SOURCE)
+
+    def sites_by_source(self, source: str) -> list[str]:
+        return [node.id for node in self.nodes("site") if self.telemetry_source(node.id) == source]
+
+    def restricted_to_source(self, source: str) -> "Topology":
+        """Sub-topology of the sites one collector owns (whole sites, so the graph stays closed)."""
+        sites = set(self.sites_by_source(source))
+        if len(sites) == len(self.nodes("site")):
+            return self
+        return Topology(
+            {key: node for key, node in self._nodes.items() if node.site_id in sites},
+            self._device_types,
+        )
 
     def node_for_labels(self, labels: Mapping[str, Any]) -> TopologyNode | None:
         """Resolve the most specific topology node named by alert labels."""
@@ -322,6 +355,7 @@ def parse_topology(document: Any) -> Topology:
     root = _mapping(document, "topology")
     sites = _mapping(root.get("sites"), "sites")
     devices = _mapping(root.get("devices"), "devices")
+    device_types = parse_device_types(root.get("device_types"))
     if not sites:
         raise TopologyConfigurationError("topology must define at least one site")
 
@@ -336,6 +370,14 @@ def parse_topology(document: Any) -> Topology:
     for raw_site_id, raw_site in sites.items():
         site_id = _node_id(raw_site_id, "sites")
         site = _mapping(raw_site, f"site {site_id}")
+        site_attributes: dict[str, Any] = {"route": site.get("route")} if site.get("route") else {}
+        telemetry_source = site.get("telemetry_source")
+        if telemetry_source is not None:
+            if telemetry_source not in TELEMETRY_SOURCES:
+                raise TopologyConfigurationError(
+                    f"site {site_id}.telemetry_source must be one of {list(TELEMETRY_SOURCES)}"
+                )
+            site_attributes["telemetry_source"] = telemetry_source
         add(
             TopologyNode(
                 id=site_id,
@@ -343,7 +385,7 @@ def parse_topology(document: Any) -> Topology:
                 site_id=site_id,
                 display_name=str(site.get("display_name") or site_id),
                 geo=_geo(site.get("geo"), f"site {site_id}.geo"),
-                attributes={"route": site.get("route")} if site.get("route") else {},
+                attributes=site_attributes,
             )
         )
         uplinks = _mapping(site.get("uplinks"), f"site {site_id}.uplinks")
@@ -359,8 +401,6 @@ def parse_topology(document: Any) -> Topology:
                 )
             )
         cabinets = _mapping(site.get("cabinets"), f"site {site_id}.cabinets")
-        if not cabinets:
-            raise TopologyConfigurationError(f"site {site_id} must define at least one cabinet")
         for raw_cabinet_id, raw_cabinet in cabinets.items():
             cabinet_id = _node_id(raw_cabinet_id, f"site {site_id}.cabinets")
             cabinet = _mapping(raw_cabinet, f"cabinet {cabinet_id}")
@@ -398,6 +438,10 @@ def parse_topology(document: Any) -> Topology:
                         site_id=site_id,
                         parents=tuple(parents),
                         geo=nodes[cabinet_id].geo,
+                        # probe_host/probe_port etc. for real collectors; never public (see PUBLIC_NODE_ATTRIBUTES).
+                        attributes={
+                            key: value for key, value in switch.items() if key not in {"uplink", "ports"}
+                        },
                     )
                 )
                 ports = _mapping(switch.get("ports"), f"switch {switch_id}.ports")
@@ -417,9 +461,9 @@ def parse_topology(document: Any) -> Topology:
             raise TopologyConfigurationError(f"device {device_id} is not attached to any switch port")
         switch_id, port = attachment.split(":", 1)
         device_type = str(device.get("type", "")).strip()
-        if device_type not in _DEVICE_TYPES:
+        if device_type not in device_types:
             raise TopologyConfigurationError(
-                f"device {device_id} type must be one of {sorted(_DEVICE_TYPES)}"
+                f"device {device_id} type must be one of {sorted(device_types)}"
             )
         add(
             TopologyNode(
@@ -430,6 +474,7 @@ def parse_topology(document: Any) -> Topology:
                 display_name=device.get("display_name"),
                 geo=_geo(device.get("geo"), f"device {device_id}.geo"),
                 device_type=device_type,
+                type_spec=device_types[device_type],
                 attributes={
                     **{key: value for key, value in device.items() if key not in {"type", "geo", "display_name"}},
                     "switch_port": port,
@@ -441,7 +486,7 @@ def parse_topology(document: Any) -> Topology:
         raise TopologyConfigurationError(
             f"switch ports reference undeclared devices: {sorted(device_parent)}"
         )
-    return Topology(nodes)
+    return Topology(nodes, device_types)
 
 
 def load_topology(path: str | Path) -> Topology:
@@ -467,4 +512,18 @@ def _cached_topology(path: str) -> Topology:
 
 
 def load_configured_topology() -> Topology:
+    """Sync accessor: the cached inventory topology (DB backend) or the YAML file."""
+    if settings.ITS_INVENTORY_BACKEND == "db":
+        from aiops_its.its.inventory.store import get_topology_store
+
+        return get_topology_store().current()
+    return _cached_topology(str(default_topology_path()))
+
+
+async def get_configured_topology() -> Topology:
+    """Async accessor that guarantees the inventory revision was checked within the TTL."""
+    if settings.ITS_INVENTORY_BACKEND == "db":
+        from aiops_its.its.inventory.store import get_topology_store
+
+        return await get_topology_store().get()
     return _cached_topology(str(default_topology_path()))

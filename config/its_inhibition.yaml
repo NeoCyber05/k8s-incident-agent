@@ -12,15 +12,15 @@ version: 1
 rules:
   - name: cabinet_power_outage
     source_alerts: [ITSCabinetPowerFailure]
-    target_alerts: [ITSSwitchDown, ITSCameraOffline, ITSSensorOffline, ITSCameraFrameDrop]
+    target_alerts: [ITSSwitchDown, ITSCameraOffline, ITSDeviceOffline, ITSCameraFrameDrop]
     relation: ancestor_of
 
   - name: uplink_cut
     source_alerts: [ITSUplinkDown]
-    target_alerts: [ITSSwitchDown, ITSCameraOffline, ITSSensorOffline, ITSCameraFrameDrop]
+    target_alerts: [ITSSwitchDown, ITSCameraOffline, ITSDeviceOffline, ITSCameraFrameDrop]
     relation: ancestor_of
 
   - name: switch_down
     source_alerts: [ITSSwitchDown]
-    target_alerts: [ITSCameraOffline, ITSSensorOffline, ITSCameraFrameDrop]
+    target_alerts: [ITSCameraOffline, ITSDeviceOffline, ITSCameraFrameDrop]
     relation: ancestor_of

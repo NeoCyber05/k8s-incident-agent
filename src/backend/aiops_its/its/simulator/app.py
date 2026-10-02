@@ -22,6 +22,7 @@ from aiops_its.its.collector.events import EventEmitter
 from aiops_its.its.collector.exporter import FieldMetricsCollector
 from aiops_its.its.collector.sources import DeviceSource, SimulatorSource
 from aiops_its.its.simulator.engine import FieldSimulator, SimulatorError
+from aiops_its.its.inventory.sync import InventorySync
 from aiops_its.its.simulator.scenarios import Scenario, ScenarioRunner
 
 DEVICE_ACTIONS = {"reset_poe_port": "reset_poe_port", "reboot_device": "reboot_device"}
@@ -47,6 +48,8 @@ class SimulatorRuntime:
         source: DeviceSource | None = None,
         emitter: EventEmitter | None = None,
         tick_seconds: float = 1.0,
+        inventory: InventorySync | None = None,
+        inventory_interval_seconds: float = 10.0,
     ) -> None:
         self.simulator = simulator
         self.runner = runner
@@ -54,11 +57,15 @@ class SimulatorRuntime:
         self.source = source or SimulatorSource(simulator)
         self.emitter = emitter or EventEmitter()
         self.tick_seconds = tick_seconds
+        self.inventory = inventory
+        self.inventory_interval_seconds = inventory_interval_seconds
+        self._since_inventory_check = 0.0
         self.lock = asyncio.Lock()
         self.work_orders: list[dict[str, Any]] = []
         self.work_order_seq = 0
 
     async def step(self, real_seconds: float) -> None:
+        await self._sync_inventory(real_seconds)
         async with self.lock:
             self.simulator.advance(real_seconds)
             self.runner.tick()
@@ -66,6 +73,20 @@ class SimulatorRuntime:
         if snapshot is not None:
             self.metrics.update(snapshot)
             self.emitter.observe(snapshot)
+
+    async def _sync_inventory(self, real_seconds: float) -> None:
+        if self.inventory is None:
+            return
+        self._since_inventory_check += real_seconds
+        if self._since_inventory_check < self.inventory_interval_seconds:
+            return
+        self._since_inventory_check = 0.0
+        topology = await self.inventory.fetch()
+        if topology is None:
+            return
+        async with self.lock:
+            self.simulator.set_topology(topology)
+        self.metrics.topology = topology
 
     async def run_forever(self) -> None:
         loop = asyncio.get_running_loop()

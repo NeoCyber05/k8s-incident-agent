@@ -94,6 +94,22 @@ def _normalize_inbound_update(payload: dict[str, Any]) -> TelegramInboundUpdate 
     return None
 
 
+async def callback_is_acceptable(session: AsyncSession, inbound: TelegramInboundUpdate) -> bool:
+    """Reject unknown callbacks and discuss buttons for sessions not bound to this chat."""
+    if not inbound.callback_data:
+        return True
+    kind = classify_callback(inbound.callback_data)
+    if kind == CallbackKind.UNKNOWN:
+        return False
+    if kind == CallbackKind.DISCUSS:
+        try:
+            session_uuid = str(UUID(inbound.callback_data.split(":", 1)[1]))
+        except (ValueError, TypeError, IndexError):
+            return False
+        return await SessionRepository(session).is_session_bound_to_chat(session_uuid, str(inbound.chat_id))
+    return True
+
+
 @telegram_chat_router.post("/webhook")
 async def telegram_webhook(
     payload: dict[str, Any] = Body(...),
@@ -123,23 +139,8 @@ async def telegram_webhook(
     ):
         return {"ok": True, "accepted": False}
 
-    # Validate callback query constraints
-    if inbound.callback_data:
-        kind = classify_callback(inbound.callback_data)
-        if kind == CallbackKind.UNKNOWN:
-            return {"ok": True, "accepted": False}
-
-        if kind == CallbackKind.DISCUSS:
-            session_id_str = inbound.callback_data.split(":", 1)[1]
-            try:
-                session_uuid = str(UUID(session_id_str))
-            except (ValueError, TypeError):
-                return {"ok": True, "accepted": False}
-
-            session_repo = SessionRepository(session)
-            is_bound = await session_repo.is_session_bound_to_chat(session_uuid, str(inbound.chat_id))
-            if not is_bound:
-                return {"ok": True, "accepted": False}
+    if not await callback_is_acceptable(session, inbound):
+        return {"ok": True, "accepted": False}
 
     accepted = await TelegramChatRepository(session).enqueue(inbound)
     return {"ok": True, "accepted": accepted}

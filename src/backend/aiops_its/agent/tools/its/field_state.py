@@ -42,9 +42,10 @@ class InspectItsFieldStateArgs(StrictArgs):
 class InspectItsFieldStateTool(ItsLiveTool):
     name = "inspect_its_field_state"
     description = (
-        "Live health of ITS field nodes (cabinets, switches, uplinks, cameras, sensors): online/degraded/"
-        "critical/offline with reasons, the raw metrics, a 0-100 health score and short-horizon failure "
-        "forecasts (overheat, UPS exhaustion, lens degradation)."
+        "Live health of ITS field nodes (cabinets, switches, uplinks and every device type in the catalog): "
+        "online/degraded/critical/offline with reasons, the raw metrics, a 0-100 health score and short-horizon "
+        "failure forecasts (overheat, UPS exhaustion, lens degradation). Device metrics declared in the catalog "
+        "are judged against their warning/critical thresholds."
     )
     args_schema = InspectItsFieldStateArgs
 
@@ -128,14 +129,36 @@ class LocateItsUpstreamFailureTool(ItsLiveTool):
             )
 
         suspected = evidence.metadata.get("suspected_root")
-        root_is_device = bool(suspected) and self.topology.node(suspected["node_id"]).kind == "device"
+        root_kind = self.topology.node(suspected["node_id"]).kind if suspected else None
+        # A real device whose host no longer answers at all (no TCP, no MQTT) while its cabinet
+        # and switch are healthy has lost power or cabling locally: a power cycle cannot fix that.
+        host_silent = bool(suspected) and root_kind == "device" and any(
+            item.get("node_id") == suspected["node_id"] and item.get("its_device_host_reachable") == 0
+            for item in evidence.parsed
+        )
+        root_is_device = root_kind == "device" and not host_silent
+        failing = evidence.metadata.get("failing_nodes", {})
+        healthy_upstream = [
+            ancestor
+            for ancestor in self.topology.ancestors(node_id)
+            if self.topology.node(ancestor).kind != "site" and ancestor not in failing
+        ]
+        recommended = (
+            self._recommended_action(suspected["node_id"], root_kind, host_silent=host_silent) if suspected else None
+        )
         return ToolResult(
             status="success",
-            summary=self._summarize(node_id, suspected, root_is_device, evidence.metadata["blast_radius"]),
+            summary=self._summarize(
+                node_id, suspected, healthy_upstream, recommended, evidence.metadata["blast_radius"]
+            ),
             data={
                 "node_id": node_id,
                 "suspected_root": suspected,
+                "root_kind": root_kind,
                 "remote_remediation_applicable": root_is_device,
+                "host_silent": host_silent,
+                "healthy_upstream": healthy_upstream,
+                "recommended_action": recommended,
                 "blast_radius": evidence.metadata["blast_radius"],
                 "down_devices": evidence.metadata.get("down_devices", []),
                 "forecasts": evidence.metadata.get("forecasts", []),
@@ -144,9 +167,35 @@ class LocateItsUpstreamFailureTool(ItsLiveTool):
             evidence_items=items,
         )
 
+    def _recommended_action(
+        self, root_id: str, root_kind: str | None, *, host_silent: bool = False
+    ) -> dict[str, Any]:
+        """Next remediation step for Patient-0; still needs a proposal and human approval."""
+        root = self.topology.node(root_id)
+        if root_kind == "device" and host_silent:
+            return {
+                "tool": "its_create_field_work_order",
+                "node_id": root.id,
+                "category": "device_hardware",
+                "priority": "P2",
+            }
+        if root_kind == "device":
+            return {
+                "tool": "its_reset_poe_port",
+                "device_id": root.id,
+                "switch_id": root.parents[0] if root.parents else None,
+                "switch_port": root.attributes.get("switch_port"),
+            }
+        category = "power" if root_kind == "cabinet" else "network"
+        return {"tool": "its_create_field_work_order", "node_id": root.id, "category": category, "priority": "P1"}
+
     @staticmethod
     def _summarize(
-        node_id: str, suspected: dict[str, str] | None, root_is_device: bool, radius: dict[str, Any]
+        node_id: str,
+        suspected: dict[str, str] | None,
+        healthy_upstream: list[str],
+        recommended: dict[str, Any] | None,
+        radius: dict[str, Any],
     ) -> str:
         if not suspected:
             return f"No failure observed on the dependency path of {node_id}."
@@ -154,6 +203,29 @@ class LocateItsUpstreamFailureTool(ItsLiveTool):
             f"Most upstream failure for {node_id}: {suspected['node_id']} ({suspected['reason']}), "
             f"affecting {len(radius['devices'])} device(s)."
         )
-        if root_is_device:
-            return f"{root} The device itself failed; a PoE reset or reboot may recover it."
-        return f"{root} The fault is upstream of the devices; remote device actions will not help."
+        healthy = f" Healthy upstream: {', '.join(healthy_upstream)}." if healthy_upstream else ""
+        if recommended and recommended["tool"] == "its_reset_poe_port":
+            port = (
+                f" (port {recommended['switch_port']} of {recommended['switch_id']})"
+                if recommended.get("switch_id") and recommended.get("switch_port")
+                else ""
+            )
+            return (
+                f"{root}{healthy} The device itself failed (likely PoE/firmware hang); "
+                f"a PoE reset{port} or reboot may recover it."
+            )
+        if recommended and recommended.get("category") == "device_hardware":
+            return (
+                f"{root}{healthy} The device host does not answer at all (no TCP, no MQTT) while its cabinet "
+                f"and switch are healthy: likely local power or cable loss. A PoE reset or reboot will not help; "
+                f"a field work order for {suspected['node_id']} is needed."
+            )
+        symptom = (
+            f" {node_id} is a downstream symptom of {suspected['node_id']}."
+            if suspected["node_id"] != node_id
+            else ""
+        )
+        return (
+            f"{root}{symptom} The fault is upstream of the devices; remote device actions will not help; "
+            f"a field work order for {suspected['node_id']} is needed."
+        )

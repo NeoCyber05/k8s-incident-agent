@@ -61,3 +61,31 @@ scenarios:
     expect: {root_alert: ITSCollectorDown}
     steps:
       - {at: 0, action: collector_stall, params: {stalled: true}}
+
+  vms_pixel_fault:
+    title: "I — VMS-01 (Cầu Giấy) hỏng điểm ảnh"
+    seed: 109
+    expect: {incidents: 1, root_alert: ITSDeviceMetricCritical, root_node: VMS-01, symptoms_min: 0}
+    steps:
+      - {at: 0, action: metric_fault, target: VMS-01, params: {metric: pixel_fault_pct}}
+
+  road_fog:
+    title: "J — Sương mù: trạm WX-02 (Mai Dịch) báo tầm nhìn dưới 80 m"
+    seed: 110
+    expect: {incidents: 1, root_alert: ITSDeviceMetricCritical, root_node: WX-02, symptoms_min: 0}
+    steps:
+      - {at: 0, action: metric_fault, target: WX-02, params: {metric: visibility_m}}
+
+  signal_controller_fault:
+    title: "K — Bộ điều khiển đèn TSC-02 (Kim Liên) lỗi pha"
+    seed: 111
+    expect: {incidents: 1, root_alert: ITSDeviceMetricCritical, root_node: TSC-02, symptoms_min: 0}
+    steps:
+      - {at: 0, action: metric_fault, target: TSC-02, params: {metric: phase_faults}}
+
+  cabinet_power_maidich:
+    title: "L — Mai Dịch: tủ CB-07 mất lưới, tủ CB-06 cùng nút giao vẫn hoạt động"
+    seed: 112
+    expect: {incidents: 1, root_alert: ITSCabinetPowerFailure, root_node: CB-07, symptoms_min: 2}
+    steps:
+      - {at: 0, action: grid_off, target: CB-07, params: {ups_remaining_ratio: 0.05}}

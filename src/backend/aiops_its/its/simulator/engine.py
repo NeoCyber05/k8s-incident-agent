@@ -32,7 +32,6 @@ NOMINAL_FAN_RPM = 2400.0
 CAMERA_FPS = 25.0
 DEFAULT_BITRATE_KBPS = 4096.0
 SENSOR_POE_WATTS = 3.5
-CAMERA_POE_WATTS = 9.5
 
 
 class SimulatorError(ValueError):
@@ -55,6 +54,7 @@ class DeviceTruth:
     lens_drop_per_minute: float = 0.0
     flap_period_s: float = 0.0
     frame_drop_base: float = 0.002
+    metric_faults: set[str] = field(default_factory=set)
 
 
 @dataclass
@@ -70,7 +70,8 @@ class FieldSimulator:
     def __init__(self, topology: Topology, *, seed: int = 7, time_scale: float = 1.0) -> None:
         if time_scale <= 0:
             raise SimulatorError("time_scale must be positive")
-        self.topology = topology
+        # Sites marked telemetry_source: real belong to the field gateway; the simulator never models them.
+        self.topology = topology.restricted_to_source("simulator")
         self.seed = seed
         self.time_scale = time_scale
         self.sim_seconds = 0.0
@@ -93,6 +94,18 @@ class FieldSimulator:
     def reseed(self, seed: int) -> None:
         self.seed = seed
         self._rng = random.Random(seed)
+
+    def set_topology(self, topology: Topology) -> None:
+        """Adopt an edited inventory: surviving nodes keep their truth, new nodes start healthy."""
+        old = self.state
+        self.topology = topology.restricted_to_source("simulator")
+        fresh = self._initial_state()
+        fresh.cabinets.update({key: value for key, value in old.cabinets.items() if key in fresh.cabinets})
+        fresh.devices.update({key: value for key, value in old.devices.items() if key in fresh.devices})
+        fresh.uplinks_ok.update({key: value for key, value in old.uplinks_ok.items() if key in fresh.uplinks_ok})
+        fresh.switches_ok.update({key: value for key, value in old.switches_ok.items() if key in fresh.switches_ok})
+        fresh.collector_stalled = old.collector_stalled
+        self.state = fresh
 
     # -- time -------------------------------------------------------------
 
@@ -151,7 +164,8 @@ class FieldSimulator:
             cabinet_id = self.topology.cabinet_of(node.id) or ""
             up = self.device_up(node.id)
             powered_port = self.cabinet_powered(cabinet_id) and self.state.switches_ok[switch_id]
-            base_watts = CAMERA_POE_WATTS if node.device_type == "camera" else SENSOR_POE_WATTS
+            spec = node.type_spec
+            base_watts = spec.poe_watts if spec is not None else SENSOR_POE_WATTS
             poe_watts = 0.0
             if powered_port and truth.fault != "poe_hang":
                 poe_watts = round(base_watts * (1 + self._rng.gauss(0, 0.02)), 2)
@@ -175,6 +189,14 @@ class FieldSimulator:
                     drop = min(1.0, max(0.0, drop + self._rng.gauss(0, 0.001)))
                     reading["frame_drop_ratio"] = round(drop, 4)
                     reading["fps"] = round(CAMERA_FPS * (1 - drop), 2)
+            if up and spec is not None:
+                metrics: dict[str, float] = {}
+                for metric in spec.metrics:
+                    bounds = metric.sim_fault if metric.key in truth.metric_faults else metric.sim_normal
+                    if bounds is not None:
+                        metrics[metric.key] = round(self._rng.uniform(*bounds), 2)
+                if metrics:
+                    reading["metrics"] = metrics
             devices.append(DeviceReading(**reading))
 
         cabinets = []
@@ -265,6 +287,20 @@ class FieldSimulator:
         self._require(device_id, "device")
         self.state.devices[device_id].flap_period_s = max(1.0, float(period_s))
 
+    def metric_fault(self, device_id: str, metric: str, mode: str = "fault") -> None:
+        """Push one catalog metric into (or back out of) its simulated fault range."""
+        node = self._require(device_id, "device")
+        spec = node.type_spec.metric(metric) if node.type_spec is not None else None
+        if spec is None or spec.sim_fault is None:
+            raise SimulatorError(f"{device_id} has no simulated metric {metric!r} with a fault range")
+        faults = self.state.devices[device_id].metric_faults
+        if mode == "fault":
+            faults.add(metric)
+        elif mode == "clear":
+            faults.discard(metric)
+        else:
+            raise SimulatorError(f"unsupported metric fault mode {mode!r}")
+
     def collector_stall(self, stalled: bool = True) -> None:
         self.state.collector_stalled = bool(stalled)
 
@@ -278,6 +314,7 @@ class FieldSimulator:
             device.lens_factor = 1.0
             device.lens_drop_per_minute = 0.0
             device.flap_period_s = 0.0
+            device.metric_faults.clear()
         for key in self.state.uplinks_ok:
             self.state.uplinks_ok[key] = True
         for key in self.state.switches_ok:
@@ -319,9 +356,10 @@ class FieldSimulator:
                     "fault": value.fault,
                     "lens_factor": round(value.lens_factor, 4),
                     "flap_period_s": value.flap_period_s,
+                    "metric_faults": sorted(value.metric_faults),
                 }
                 for key, value in self.state.devices.items()
-                if value.fault != "none" or value.lens_factor < 1 or value.flap_period_s
+                if value.fault != "none" or value.lens_factor < 1 or value.flap_period_s or value.metric_faults
             },
             "uplinks_ok": dict(self.state.uplinks_ok),
             "switches_ok": dict(self.state.switches_ok),

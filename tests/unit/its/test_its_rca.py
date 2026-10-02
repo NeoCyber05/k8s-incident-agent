@@ -204,6 +204,10 @@ def test_telegram_enrichment_shows_causal_chain_and_blast_radius_for_its(monkeyp
     text = format_enrichment_message(its_alert(), report_with_chain(), ui_base_url="http://ui")
     assert "Causal chain:\n  CB-01 → SW-01: UPS cạn\n  SW-01 → CAM-01: Mất PoE" in text
     assert "Blast radius (CB-01): 3 device(s) [CAM-01, CAM-02, IOT-01] · site nga-tu-so" in text
+    assert (
+        "Why: SW-01 lost power with cabinet CB-01, so PoE to CAM-01, CAM-02, IOT-01 dropped. "
+        "They are symptoms of CB-01, not separate faults."
+    ) in text
 
 
 def test_telegram_enrichment_unchanged_for_generic_alerts(monkeypatch):

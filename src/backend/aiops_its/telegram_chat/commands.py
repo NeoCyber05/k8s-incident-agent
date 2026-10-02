@@ -11,6 +11,7 @@ TELEGRAM_COMMANDS = (
     {"command": "targets", "description": "Chọn mục tiêu vận hành"},
     {"command": "incidents", "description": "Xem sự cố đang mở"},
     {"command": "pending", "description": "Xem hành động chờ duyệt"},
+    {"command": "its", "description": "Tình trạng ITS: camera, tủ, switch"},
     {"command": "new", "description": "Tạo phiên trao đổi mới"},
     {"command": "help", "description": "Xem hướng dẫn sử dụng"},
 )

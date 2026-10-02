@@ -40,7 +40,7 @@ def test_cabinet_power_failure_makes_its_cameras_symptoms(policy):
             alert("cb", "ITSCabinetPowerFailure", "CB-01"),
             alert("c1", "ITSCameraOffline", "CAM-01", 20),
             alert("c2", "ITSCameraOffline", "CAM-02", 21),
-            alert("s1", "ITSSensorOffline", "IOT-01", 22),
+            alert("s1", "ITSDeviceOffline", "IOT-01", 22),
         ]
     )
     assert roles["cb"].role == "root"

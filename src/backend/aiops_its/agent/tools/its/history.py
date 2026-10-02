@@ -8,7 +8,7 @@ instead of writing PromQL or LogQL.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import Field
 
@@ -17,7 +17,9 @@ from aiops_its.agent.tools.its.base import NODE_ID_FIELD, ItsTopologyTool, Stric
 from aiops_its.its.topology import Topology
 from aiops_its.rca.evidence import LokiEvidenceClient, PrometheusEvidenceClient
 
-ItsMetric = Literal["availability", "power", "ups_battery", "temperature", "fan", "poe", "bitrate", "frame_drop"]
+BUILTIN_METRICS = ("availability", "power", "ups_battery", "temperature", "fan", "poe", "bitrate", "frame_drop")
+CUSTOM_PREFIX = "custom:"
+CUSTOM_TEMPLATE = "its_device_metric"
 
 # Metric query template per node kind and metric (config/metric_queries.yaml).
 METRIC_TEMPLATES: dict[str, dict[str, str]] = {
@@ -46,9 +48,11 @@ _DURATION_FIELD = Field(default=30, ge=5, le=360, description="Look-back window 
 
 class QueryItsMetricHistoryArgs(StrictArgs):
     node_id: str = NODE_ID_FIELD
-    metric: ItsMetric = Field(
+    metric: str = Field(
+        pattern=r"^(availability|power|ups_battery|temperature|fan|poe|bitrate|frame_drop|custom:[a-z][a-z0-9_]{0,47})$",
         description="cabinet: power, ups_battery, temperature, fan; switch/uplink: availability; "
-        "device: availability, poe, bitrate (cameras), frame_drop (cameras).",
+        "device: availability, poe, bitrate (cameras), frame_drop (cameras), or custom:<key> for a metric "
+        "declared in the device type catalog (inspect_its_field_state lists them).",
     )
     duration_minutes: int = _DURATION_FIELD
 
@@ -106,18 +110,28 @@ class QueryItsMetricHistoryTool(ItsTopologyTool):
         metric: str = kwargs["metric"]
         if unknown := self._unknown_nodes([node_id]):
             return unknown
-        kind = self.topology.node(node_id).kind
-        template_id = METRIC_TEMPLATES.get(kind, {}).get(metric)
+        node = self.topology.node(node_id)
+        params = {"service": node_id}
+        if metric.startswith(CUSTOM_PREFIX):
+            key = metric[len(CUSTOM_PREFIX):]
+            spec = node.type_spec
+            template_id = CUSTOM_TEMPLATE if spec is not None and spec.metric(key) is not None else None
+            params["metric_key"] = key
+            declared = [f"{CUSTOM_PREFIX}{item.key}" for item in spec.metrics] if spec is not None else []
+            available_list = [*METRIC_TEMPLATES.get(node.kind, {}), *declared]
+        else:
+            template_id = METRIC_TEMPLATES.get(node.kind, {}).get(metric)
+            available_list = list(METRIC_TEMPLATES.get(node.kind, {}))
         if template_id is None:
-            available = ", ".join(METRIC_TEMPLATES.get(kind, {})) or "none"
+            available = ", ".join(available_list) or "none"
             return ToolResult(
                 status="error",
-                summary=f"Metric '{metric}' does not apply to {kind} {node_id}. Available: {available}.",
+                summary=f"Metric '{metric}' does not apply to {node.kind} {node_id}. Available: {available}.",
                 error="MetricNotApplicable",
             )
 
         start, end = _window(kwargs["duration_minutes"])
-        items = await self.prom_client.query(template_id, {"service": node_id}, start, end)
+        items = await self.prom_client.query(template_id, params, start, end)
         series = [entry for item in items for entry in item.parsed if entry.get("values")]
         if not series:
             return ToolResult(

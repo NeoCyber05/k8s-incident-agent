@@ -9,6 +9,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from aiops_its.agent.chat.graph import is_its_request
 from aiops_its.agent.chat.schemas import ChatRequest
 from aiops_its.agent.chat.service import ChatRunService
 from aiops_its.chat_sessions.domain import (
@@ -29,8 +30,10 @@ from aiops_its.chat_sessions.service import SessionChatService
 from aiops_its.notifications.telegram import TelegramClient, TelegramDeliveryReceipt
 from aiops_its.platform_kernel.config import settings
 from aiops_its.platform_kernel.observability import get_logger
-from aiops_its.telegram_chat.api import _normalize_text_update
+from aiops_its.telegram_chat.api import _normalize_inbound_update, callback_is_acceptable
 from aiops_its.telegram_chat.delivery import TelegramDeliveryError, TelegramTimelineDelivery
+from aiops_its.telegram_chat.its_field import its_enabled
+from aiops_its.telegram_chat.its_presenter import ITS_ASK_CALLBACK_PREFIX, its_question_for
 from aiops_its.telegram_chat.persistence import TelegramChatUpdateModel
 from aiops_its.telegram_chat.repository import TelegramChatRepository
 from aiops_its.telegram_chat.schemas import TelegramUpdateState
@@ -49,13 +52,15 @@ _HELP_MESSAGE = (
     "/targets — danh sách target vận hành\n"
     "/incidents — xem sự cố đang mở\n"
     "/pending — xem hành động chờ duyệt\n"
+    "/its — tình trạng ITS (camera, cảm biến, tủ, switch, uplink)\n"
     "/new — khởi tạo phiên trao đổi mới\n"
     "/help — hiển thị hướng dẫn sử dụng"
 )
 _RESET_MESSAGE = "Ngữ cảnh hội thoại của bạn đã được làm mới (giữ nguyên target đã chọn)."
 _NO_TARGET_MESSAGE = (
     "Vui lòng chọn target vận hành trước khi gửi tin nhắn.\n"
-    "Dùng /targets để xem danh sách và /target <id> để chọn."
+    "Dùng /targets để xem danh sách và /target <id> để chọn.\n"
+    "Câu hỏi về tình trạng ITS (camera, tủ, switch…) không cần target: dùng /its hoặc hỏi thẳng."
 )
 
 SUPPORTED_COMMANDS = frozenset({
@@ -67,6 +72,7 @@ SUPPORTED_COMMANDS = frozenset({
     "/pending",
     "/new",
     "/reset",
+    "/its",
 })
 
 
@@ -169,7 +175,12 @@ class TelegramChatWorker:
 
         try:
             # 1. Callback query handling
-            if update.callback_data:
+            if update.callback_data and update.callback_data.startswith(ITS_ASK_CALLBACK_PREFIX):
+                # "Ask AI" on an ITS node: run the chat graph as if the operator typed the question.
+                await self._answer_callback(update)
+                update.text = its_question_for(update.callback_data[len(ITS_ASK_CALLBACK_PREFIX) :])
+                update.reply_to_message_id = None
+            elif update.callback_data:
                 if update.callback_data.startswith("ac:"):
                     if hasattr(self, "action_decision_service") and self.action_decision_service:
                         res = await self.action_decision_service.handle(update)
@@ -191,7 +202,8 @@ class TelegramChatWorker:
 
             # 2. Command handling
             text = (update.text or "").strip()
-            command = text.casefold().split(maxsplit=1)[0] if text else ""
+            # Group chats address commands as "/its@BotName"; route on the bare command.
+            command = text.casefold().split(maxsplit=1)[0].split("@", 1)[0] if text else ""
             if command in SUPPORTED_COMMANDS or command.startswith("/target"):
                 await self.command_service.handle_command(update, command)
                 update.state = TelegramUpdateState.COMPLETED.value
@@ -385,11 +397,17 @@ class TelegramChatWorker:
 
             # If no active ad-hoc session exists:
             selected_target = await tg_repo.get_target(update.chat_id, update.user_id)
-            if not selected_target:
+            field_question = its_enabled() and is_its_request(update.text or "")
+            if not selected_target and not field_question:
                 return None, False
 
             now = datetime.now(timezone.utc)
-            scope = SessionScope(type=ScopeType.TARGET, target_id=selected_target)
+            # ITS field devices are not operational targets; they live in system scope.
+            scope = (
+                SessionScope(type=ScopeType.TARGET, target_id=selected_target)
+                if selected_target
+                else SessionScope(type=ScopeType.SYSTEM)
+            )
             new_sess = await sess_repo.create_adhoc(
                 actor_id=str(update.user_id),
                 scope=scope,
@@ -400,6 +418,13 @@ class TelegramChatWorker:
             await tg_repo.set_adhoc_session(update.chat_id, update.user_id, new_sess.id)
             await session.commit()
             return new_sess.id, False
+
+    async def _answer_callback(self, update: TelegramChatUpdateModel) -> None:
+        if update.callback_query_id and hasattr(self.telegram_client, "answer_callback_query"):
+            try:
+                await self.telegram_client.answer_callback_query(str(update.callback_query_id))
+            except Exception as ex:
+                logger.warning("Failed to answer callback query %s: %s", update.callback_query_id, ex)
 
     async def _handle_discussion_callback(self, update: TelegramChatUpdateModel) -> None:
         await self._handle_callback_query(update)
@@ -535,7 +560,7 @@ class TelegramChatWorker:
             up_id = item.get("update_id")
             if up_id is not None:
                 self._last_update_id = max(self._last_update_id or 0, up_id)
-            message = _normalize_text_update(item)
+            message = _normalize_inbound_update(item)
             if message is None:
                 continue
             allowed_chats = settings.telegram_allowed_chat_ids
@@ -557,6 +582,8 @@ class TelegramChatWorker:
                 logger.warning(f"Rejected message from unauthorized user_id={message.user_id}")
                 continue
             async with self.session_factory() as session:
+                if not await callback_is_acceptable(session, message):
+                    continue
                 await TelegramChatRepository(session).enqueue(message)
 
     async def run_loop(self, poll_interval_seconds: float | None = None) -> None:

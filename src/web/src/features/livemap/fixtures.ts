@@ -1,4 +1,4 @@
-import type { ItsFieldStateResponse, ItsIncident, ItsTopologyNode } from './types';
+import type { ItsFieldStateResponse, ItsIncident, ItsNodeAssessment, ItsTopologyNode } from './types';
 
 const node = (partial: Partial<ItsTopologyNode> & Pick<ItsTopologyNode, 'id' | 'kind' | 'site'>): ItsTopologyNode => ({
   parents: [],
@@ -145,4 +145,28 @@ export const forecastState: ItsFieldStateResponse = {
       ],
     },
   },
+};
+
+export const powerOutageAssessment: ItsNodeAssessment = {
+  node_id: 'CAM-01',
+  available: true,
+  summary: 'Most upstream failure for CAM-01: CB-01 (mains lost, UPS exhausted), affecting 3 device(s).',
+  suspected_root: { node_id: 'CB-01', reason: 'mains lost, UPS exhausted' },
+  root_kind: 'cabinet',
+  remote_remediation_applicable: false,
+  healthy_upstream: ['FIBER-NTS-01'],
+  recommended_action: { tool: 'its_create_field_work_order', node_id: 'CB-01', category: 'power', priority: 'P1' },
+  blast_radius: powerOutageIncident.blast_radius,
+};
+
+export const cameraHangAssessment: ItsNodeAssessment = {
+  node_id: 'CAM-01',
+  available: true,
+  summary: 'Most upstream failure for CAM-01: CAM-01 (device unreachable), affecting 1 device(s).',
+  suspected_root: { node_id: 'CAM-01', reason: 'device unreachable' },
+  root_kind: 'device',
+  remote_remediation_applicable: true,
+  healthy_upstream: ['SW-01', 'CB-01', 'FIBER-NTS-01'],
+  recommended_action: { tool: 'its_reset_poe_port', device_id: 'CAM-01', switch_id: 'SW-01', switch_port: '1' },
+  blast_radius: { ...powerOutageIncident.blast_radius!, root_id: 'CAM-01', root_kind: 'device', devices: ['CAM-01'] },
 };

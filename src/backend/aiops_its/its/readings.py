@@ -26,6 +26,12 @@ class DeviceReading:
     baseline_bitrate_kbps: float | None = None
     fps: float | None = None
     frame_drop_ratio: float | None = None
+    # Catalog metrics keyed by MetricSpec.key; only present while the device is reachable.
+    metrics: dict[str, float] = field(default_factory=dict)
+    # Real collectors only: does the host still answer at all (TCP refused, RTSP error or MQTT
+    # online) even though its service is down? Separates a hung firmware (power cycle helps)
+    # from a dead/unplugged host (field work). None when the source cannot tell.
+    host_reachable: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -36,6 +42,9 @@ class CabinetReading:
     ups_battery_ratio: float
     temperature_celsius: float
     fan_rpm: float
+    # False when the cabinet monitor stopped reporting (MQTT LWT / stale telemetry):
+    # the other fields are then the last known values and are not exported.
+    reachable: bool = True
 
 
 @dataclass(frozen=True)

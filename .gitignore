@@ -5,6 +5,7 @@ build/
 .env
 .env.*
 !.env.example
+!.env.field.example
 
 # Local environments, caches and generated artifacts
 **/.venv/
@@ -56,3 +57,10 @@ CONTEXT.md
 PROJECT.md
 TEST_INFRA.md
 TEST_READY.md
+
+# Real ITS lab cabinet secrets and local opt-ins
+infra/local/mosquitto/passwd
+infra/local/prometheus/targets/its-field-lab.yml
+firmware/**/secrets.h
+firmware/**/.pio/
+data/its-field-gateway/

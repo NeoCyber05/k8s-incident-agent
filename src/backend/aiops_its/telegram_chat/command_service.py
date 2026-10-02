@@ -30,6 +30,9 @@ from aiops_its.telegram_chat.action_models import TelegramActionCardModel
 from aiops_its.telegram_chat.action_presenter import ActionCardCallbacks, render_action_card
 from aiops_its.telegram_chat.action_repository import TelegramActionCardRepository
 from aiops_its.telegram_chat.commands import matches_target_callback
+from aiops_its.telegram_chat.delivery import TelegramDeliveryError
+from aiops_its.telegram_chat.its_field import ItsFieldViews, its_enabled
+from aiops_its.telegram_chat.its_presenter import ITS_MENU_CALLBACK, ITS_NODE_CALLBACK_PREFIX
 from aiops_its.telegram_chat.menu_presenter import (
     TelegramView,
     render_command_center,
@@ -45,6 +48,7 @@ logger = get_logger("aiops_its.telegram_chat.command_service")
 _START_MESSAGE = (
     "Trợ lý vận hành AIOps-ITS\n"
     "Bạn có thể yêu cầu kiểm tra metrics, logs, cảnh báo, runbook hoặc các phiên kịch bản.\n"
+    "Tình trạng ITS: /its, hoặc hỏi thẳng, ví dụ \"Tại sao CAM-02 chết?\".\n"
     "Các lệnh đọc dữ liệu được thực thi tự động; mọi hành động thay đổi hệ thống đều cần được phê duyệt."
 )
 _HELP_MESSAGE = (
@@ -54,15 +58,18 @@ _HELP_MESSAGE = (
     "/targets — danh sách target vận hành\n"
     "/incidents — xem sự cố đang mở\n"
     "/pending — xem hành động chờ duyệt\n"
+    "/its — tình trạng ITS (camera, cảm biến, tủ, switch, uplink)\n"
     "/new — khởi tạo phiên trao đổi mới\n"
     "/help — hiển thị hướng dẫn sử dụng"
 )
+_ITS_DISABLED_MESSAGE = "Module ITS chưa được bật (ITS_MODULE_ENABLED=false)."
 _RESET_MESSAGE = "Ngữ cảnh hội thoại của bạn đã được làm mới (giữ nguyên target đã chọn)."
 _NEW_SESSION_MESSAGE = "Đã khởi tạo phiên hội thoại mới."
 
 _TARGET_NAV_RE = re.compile(r"^nav:target:([0-9a-f]{16})$")
 _INCIDENT_NAV_RE = re.compile(r"^nav:incident:([A-Za-z0-9_-]{1,64})$")
 _ACTION_NAV_RE = re.compile(r"^nav:action:([A-Za-z0-9_-]{1,64})$")
+_ITS_NODE_NAV_RE = re.compile(r"^nav:its:([A-Za-z0-9][A-Za-z0-9_.-]{0,47})$")
 
 
 class TelegramCommandService:
@@ -73,10 +80,12 @@ class TelegramCommandService:
         session_factory: async_sessionmaker[AsyncSession],
         telegram_client: TelegramClient,
         target_resolver: OperationalTargetResolver,
+        its_views: ItsFieldViews | None = None,
     ) -> None:
         self.session_factory = session_factory
         self.telegram_client = telegram_client
         self.target_resolver = target_resolver
+        self.its_views = its_views or ItsFieldViews(session_factory)
 
     async def handle_command(self, update: TelegramChatUpdateModel, command: str) -> bool:
         """Handle a supported slash command."""
@@ -122,6 +131,7 @@ class TelegramCommandService:
             "/new": self._cmd_new,
             "/reset": self._cmd_reset,
             "/target": self._cmd_target,
+            "/its": self._cmd_its,
         }
 
     def _navigation_handler(self, data: str) -> Any | None:
@@ -141,6 +151,10 @@ class TelegramCommandService:
             return self._nav_incident
         if _ACTION_NAV_RE.match(data):
             return self._nav_action
+        if data == ITS_MENU_CALLBACK:
+            return self._nav_its
+        if _ITS_NODE_NAV_RE.match(data):
+            return self._nav_its_node
         return None
 
     # --- Command Handlers ---
@@ -184,6 +198,12 @@ class TelegramCommandService:
 
     async def _cmd_reset(self, update: TelegramChatUpdateModel) -> None:
         await self._create_new_session(update, is_reset=True)
+
+    async def _cmd_its(self, update: TelegramChatUpdateModel) -> None:
+        if not its_enabled():
+            await self._send_text(update.chat_id, _ITS_DISABLED_MESSAGE)
+            return
+        await self._send_view(update.chat_id, await self.its_views.overview())
 
     async def _cmd_target(self, update: TelegramChatUpdateModel) -> None:
         parts = (update.text or "").strip().split(maxsplit=1)
@@ -232,6 +252,23 @@ class TelegramCommandService:
     async def _nav_menu_new(self, update: TelegramChatUpdateModel, data: str) -> None:
         await self._create_new_session(update, is_reset=False)
 
+    async def _nav_its(self, update: TelegramChatUpdateModel, data: str) -> None:
+        if not its_enabled():
+            await self._send_text(update.chat_id, _ITS_DISABLED_MESSAGE)
+            return
+        await self._send_or_edit_view(update, await self.its_views.overview())
+
+    async def _nav_its_node(self, update: TelegramChatUpdateModel, data: str) -> None:
+        if not its_enabled():
+            await self._send_text(update.chat_id, _ITS_DISABLED_MESSAGE)
+            return
+        node_id = data[len(ITS_NODE_CALLBACK_PREFIX) :]
+        view = await self.its_views.node(node_id)
+        if view is None:
+            await self._send_text(update.chat_id, f"Không tìm thấy nút ITS {node_id} trong topology.")
+            return
+        await self._send_or_edit_view(update, view)
+
     async def _nav_target(self, update: TelegramChatUpdateModel, data: str) -> None:
         match = _TARGET_NAV_RE.match(data)
         if not match:
@@ -269,7 +306,7 @@ class TelegramCommandService:
                     f"Bạn có thể xem lại toàn bộ biên bản tại Web Console:\n"
                     f"/assistant/{session_id}"
                 )
-                await self.telegram_client.send_message(str(update.chat_id), closed_text)
+                await self._send_text(update.chat_id, closed_text)
                 return
 
             title_display = target_session.title or session_id[:8]
@@ -277,10 +314,12 @@ class TelegramCommandService:
                 f"Đang kết nối vào phiên thảo luận sự cố [{title_display}].\n"
                 "Hãy trả lời tin nhắn này (Reply) để trao đổi hoặc chỉ đạo khắc phục sự cố."
             )
-            receipt = await self.telegram_client.send_message(
-                str(update.chat_id),
-                prompt_text,
-                reply_markup={"force_reply": True},
+            receipt = _delivered(
+                await self.telegram_client.send_message(
+                    str(update.chat_id),
+                    prompt_text,
+                    reply_markup={"force_reply": True},
+                )
             )
             prompt_msg_id = receipt.message_id
 
@@ -312,12 +351,7 @@ class TelegramCommandService:
             card = await card_repo.get_for_action_chat(action_id, update.chat_id)
             view = render_action_card(request, ActionCardCallbacks(), now)
 
-            receipt = await self.telegram_client.send_message(
-                str(update.chat_id),
-                view.text,
-                reply_markup=view.reply_markup,
-                parse_mode="HTML",
-            )
+            receipt = await self._send_view(update.chat_id, view)
             if card and receipt.message_id:
                 try:
                     card.message_id = int(receipt.message_id)
@@ -358,7 +392,7 @@ class TelegramCommandService:
             pending_actions = await self._get_pending_actions_for_chat(session, update.chat_id, now)
             pending_count = len(pending_actions)
 
-        view = render_command_center(current_target, incident_count, pending_count)
+        view = render_command_center(current_target, incident_count, pending_count, its_enabled=its_enabled())
         if lead_text:
             view = TelegramView(
                 text=f"{lead_text}\n\n{view.text}",
@@ -461,14 +495,16 @@ class TelegramCommandService:
     # --- Transport Helpers ---
 
     async def _send_text(self, chat_id: int, text: str) -> TelegramDeliveryReceipt:
-        return await self.telegram_client.send_message(str(chat_id), text)
+        return _delivered(await self.telegram_client.send_message(str(chat_id), text))
 
     async def _send_view(self, chat_id: int, view: TelegramView) -> TelegramDeliveryReceipt:
-        return await self.telegram_client.send_message(
-            str(chat_id),
-            view.text,
-            reply_markup=view.reply_markup,
-            parse_mode="HTML",
+        return _delivered(
+            await self.telegram_client.send_message(
+                str(chat_id),
+                view.text,
+                reply_markup=view.reply_markup,
+                parse_mode="HTML",
+            )
         )
 
     async def _send_or_edit_view(
@@ -476,14 +512,27 @@ class TelegramCommandService:
     ) -> TelegramDeliveryReceipt:
         if update.message_id and hasattr(self.telegram_client, "edit_message"):
             try:
-                return await self.telegram_client.edit_message(
-                    str(update.chat_id),
-                    str(update.message_id),
-                    view.text,
-                    reply_markup=view.reply_markup,
-                    parse_mode="HTML",
+                return _delivered(
+                    await self.telegram_client.edit_message(
+                        str(update.chat_id),
+                        str(update.message_id),
+                        view.text,
+                        reply_markup=view.reply_markup,
+                        parse_mode="HTML",
+                    )
                 )
             except Exception as ex:
                 logger.warning("edit_message failed, falling back to send_message: %s", ex)
 
         return await self._send_view(update.chat_id, view)
+
+
+def _delivered(receipt: TelegramDeliveryReceipt) -> TelegramDeliveryReceipt:
+    """Raise on a failed send so the worker records the update for retry instead of completing it."""
+    if receipt.status == "SENT":
+        return receipt
+    raise TelegramDeliveryError(
+        receipt.error or "Telegram delivery failed",
+        retriable=receipt.status == "RETRYING",
+        retry_after=receipt.retry_after,
+    )

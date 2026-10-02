@@ -1,0 +1,8 @@
+# Copy to its-field-lab.yml (git-ignored) when the real lab cabinet and the
+# "field" compose profile are running. Prometheus re-reads this file on change.
+# While the file is absent the its-field-lab job has no target, so
+# ITSCollectorDown does not page on machines without the hardware.
+# Gateway on the host instead of Docker (plan §8): use host.docker.internal:9107.
+- targets: ["its-field-gateway:9107"]
+  labels:
+    collector: its-field-gateway

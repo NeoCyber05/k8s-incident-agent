@@ -28,6 +28,10 @@ metric_queries:
     query: 'its_device_up{device_id="{service}"}'
   its_device_poe:
     query: 'its_switch_port_poe_watts{device_id="{service}"}'
+  its_device_metric_all:
+    query: 'its_device_metric{device_id="{service}"}'
+  its_device_metric:
+    query: 'its_device_metric{device_id="{service}",metric="{metric_key}"}'
   its_camera_bitrate:
     query: 'its_camera_bitrate_kbps{device_id="{service}"}'
   its_camera_frame_drop:

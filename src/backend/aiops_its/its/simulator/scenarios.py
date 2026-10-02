@@ -21,6 +21,7 @@ STEP_ACTIONS: dict[str, tuple[str, bool]] = {
     "device_fail": ("device_fail", True),
     "lens_degrade": ("lens_degrade", True),
     "flap": ("flap", True),
+    "metric_fault": ("metric_fault", True),
     "collector_stall": ("collector_stall", False),
     "recover": ("recover", False),
 }
@@ -143,16 +144,20 @@ class ScenarioRunner:
             elapsed = self.simulator.sim_seconds - started_at
             while pending and pending[0].at <= elapsed:
                 step = pending.pop(0)
-                self.apply(step)
-                applied.append(step)
-                self.history.append(
-                    {
-                        "sim_seconds": self.simulator.sim_seconds,
-                        "scenario": scenario.name,
-                        "action": step.action,
-                        "target": step.target,
-                    }
-                )
+                entry = {
+                    "sim_seconds": self.simulator.sim_seconds,
+                    "scenario": scenario.name,
+                    "action": step.action,
+                    "target": step.target,
+                }
+                try:
+                    self.apply(step)
+                except SimulatorError as exc:
+                    # The inventory may have changed under a running scenario; never kill the tick loop.
+                    entry["error"] = str(exc)
+                else:
+                    applied.append(step)
+                self.history.append(entry)
             if pending:
                 still_active.append((scenario, started_at, pending))
         self.active = still_active

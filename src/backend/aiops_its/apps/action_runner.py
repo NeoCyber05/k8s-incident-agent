@@ -84,7 +84,12 @@ def create_action_runner_app(
                 from aiops_its.its.field_client import ItsFieldClient
 
                 its_executor = ItsFieldActionExecutor(
-                    ItsFieldClient(settings.ITS_SIMULATOR_URL, token=os.getenv("ITS_SIMULATOR_TOKEN") or None)
+                    ItsFieldClient(
+                        settings.ITS_SIMULATOR_URL,
+                        token=os.getenv("ITS_SIMULATOR_TOKEN") or None,
+                        gateway_url=settings.ITS_FIELD_GATEWAY_URL,
+                        gateway_token=os.getenv("ITS_FIELD_GATEWAY_TOKEN") or None,
+                    )
                 )
         except Exception:
             its_executor = None

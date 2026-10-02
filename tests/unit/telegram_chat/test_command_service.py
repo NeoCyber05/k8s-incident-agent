@@ -659,3 +659,27 @@ async def test_navigation_action_callback_renders_card(session_factory):
     assert len(telegram.sent) == 1
     sent = telegram.sent[-1]
     assert "Khởi động lại workload" in sent["text"] or "restart_workload" in sent["text"]
+
+
+class FlakyTelegramClient(FakeTelegramClient):
+    async def send_message(self, chat_id: str, text: str, *args, **kwargs) -> TelegramDeliveryReceipt:
+        return TelegramDeliveryReceipt(message_id=None, status="RETRYING", error="Network error: ")
+
+
+@pytest.mark.asyncio
+async def test_failed_command_delivery_raises_so_worker_retries(session_factory):
+    from aiops_its.telegram_chat.delivery import TelegramDeliveryError
+
+    service = TelegramCommandService(session_factory, FlakyTelegramClient(), FakeTargetResolver())
+    update = make_update(text="/help")
+    async with session_factory() as session:
+        session.add(update)
+        await session.commit()
+
+    with pytest.raises(TelegramDeliveryError) as raised:
+        await service.handle_command(update, "/help")
+
+    assert raised.value.retriable is True
+    async with session_factory() as session:
+        stored = await session.get(TelegramChatUpdateModel, update.update_id)
+    assert stored.state != TelegramUpdateState.COMPLETED.value

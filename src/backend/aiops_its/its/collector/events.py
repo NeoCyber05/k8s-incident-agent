@@ -65,6 +65,23 @@ def diff_snapshots(previous: FieldSnapshot | None, current: FieldSnapshot) -> li
         before = prev_cabinets.get(cabinet.cabinet_id)
         if before is None:
             continue
+        if before.reachable != cabinet.reachable:
+            events.append(
+                _event(
+                    current,
+                    level="INFO" if cabinet.reachable else "WARN",
+                    event="cabinet_telemetry_restored" if cabinet.reachable else "cabinet_telemetry_lost",
+                    message=(
+                        f"Cabinet {cabinet.cabinet_id} monitor "
+                        f"{'reporting again' if cabinet.reachable else 'silent (MQTT offline or stale telemetry)'}"
+                    ),
+                    site=cabinet.site,
+                    cabinet_id=cabinet.cabinet_id,
+                )
+            )
+        if not (before.reachable and cabinet.reachable):
+            # Values of a silent monitor are stale; comparing them would invent transitions.
+            continue
         if before.power_supply_ok != cabinet.power_supply_ok:
             events.append(
                 _event(
@@ -144,6 +161,8 @@ def diff_snapshots(previous: FieldSnapshot | None, current: FieldSnapshot) -> li
                 )
             )
 
+    # Real collectors attach per-device probe findings (probe_stage, stream_ok, rssi, mqtt_status).
+    details = current.metadata.get("device_details") or {}
     for device in current.devices:
         before = prev_devices.get(device.device_id)
         if before is not None and before.up != device.up:
@@ -154,15 +173,23 @@ def diff_snapshots(previous: FieldSnapshot | None, current: FieldSnapshot) -> li
                     event="device_up" if device.up else "device_unreachable",
                     message=(
                         f"{device.device_type.capitalize()} {device.device_id} "
-                        f"{'reachable again' if device.up else 'unreachable (RTSP/ping timeout)'}"
+                        f"{'reachable again' if device.up else _unreachable_reason(details.get(device.device_id))}"
                     ),
                     site=device.site,
                     cabinet_id=device.cabinet_id,
                     device_id=device.device_id,
                     poe_watts=device.poe_watts,
+                    **(details.get(device.device_id) or {}),
                 )
             )
     return events
+
+
+def _unreachable_reason(detail: dict[str, Any] | None) -> str:
+    stage = (detail or {}).get("probe_stage")
+    if not stage:
+        return "unreachable (RTSP/ping timeout)"
+    return f"unreachable (probe_stage={stage}, mqtt_status={(detail or {}).get('mqtt_status', 'n/a')})"
 
 
 def _stdout_sink(line: str) -> None:

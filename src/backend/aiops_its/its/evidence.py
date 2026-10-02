@@ -122,6 +122,9 @@ class ItsTopologyEvidenceProvider:
                 if item.kind == "device" and live.value(item.id, "its_device_up") == 0
             )
             metadata["down_devices"] = down_devices
+            metadata["failing_nodes"] = {
+                item.id: reason for item in site_nodes if (reason := live.is_failing(self.topology, item.id))
+            }
             lines.extend(await self._health_lines(site_nodes, live, metadata))
         else:
             lines.append("LIVE FIELD STATE: UNAVAILABLE (Prometheus query failed)")

@@ -1,8 +1,10 @@
 import { Link } from 'react-router-dom';
-import { BrainCircuit, ArrowUpRight, TrendingUp } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { BrainCircuit, ArrowUpRight, TrendingUp, Network } from 'lucide-react';
+import { fetchItsNodeAssessment, itsQueryKeys } from './api';
 import { StatusBadge, type StatusBadgeTone } from '../../components/StatusBadge';
-import { FORECAST_LABEL, GRADE_LABEL, HEALTH_LABEL, KIND_LABEL, metricRows, type MapNode } from './model';
-import type { ItsHealth, ItsIncident, ItsRootAnalysis } from './types';
+import { FORECAST_LABEL, GRADE_LABEL, HEALTH_LABEL, kindLabel, metricRows, type MapNode } from './model';
+import type { ItsHealth, ItsIncident, ItsNodeAssessment, ItsRootAnalysis } from './types';
 
 export function healthTone(health: ItsHealth): StatusBadgeTone {
   if (health === 'online') return 'success';
@@ -95,6 +97,70 @@ export function HealthScore({ node }: { node: MapNode }) {
   );
 }
 
+const ASSESSED_HEALTH = new Set<ItsHealth>(['degraded', 'critical', 'offline']);
+
+function recommendationText(assessment: ItsNodeAssessment): string | null {
+  const action = assessment.recommended_action;
+  if (!action) return null;
+  if (action.tool === 'its_reset_poe_port') {
+    const port = action.switch_id && action.switch_port ? ` cổng ${action.switch_port} · ${action.switch_id}` : '';
+    return `Reset PoE${port} cho ${action.device_id} (cần phê duyệt)`;
+  }
+  return `Phiếu sửa chữa cho ${action.node_id}${action.category ? ` (${action.category})` : ''}`;
+}
+
+/** Patient-0 and blast radius exactly as the agent's topology tool concluded. */
+export function AgentAssessment({ nodeId }: { nodeId: string }) {
+  const query = useQuery({
+    queryKey: itsQueryKeys.assessment(nodeId),
+    queryFn: () => fetchItsNodeAssessment(nodeId),
+    staleTime: 5000,
+    refetchInterval: 10000,
+    retry: false,
+  });
+  if (query.isPending) {
+    return <p className="livemap-ai-text muted">Agent đang truy vết topology…</p>;
+  }
+  const assessment = query.data;
+  if (!assessment || !assessment.available) {
+    return <p className="livemap-ai-text muted">Không truy vết được: telemetry thiết bị không khả dụng.</p>;
+  }
+  const root = assessment.suspected_root;
+  if (!root) {
+    return <p className="livemap-ai-text">Không thấy lỗi trên đường phụ thuộc của {nodeId}.</p>;
+  }
+  const isSelf = root.node_id === nodeId;
+  const devices = assessment.blast_radius?.devices.length ?? 0;
+  const recommendation = recommendationText(assessment);
+  return (
+    <dl className="livemap-assessment" data-testid={`assessment-${nodeId}`}>
+      <div>
+        <dt>Patient-0</dt>
+        <dd>
+          <span className="mono">{root.node_id}</span> · {root.reason}
+          {isSelf ? ' (chính thiết bị này)' : ` — ${nodeId} chỉ là triệu chứng`}
+        </dd>
+      </div>
+      {assessment.healthy_upstream.length > 0 ? (
+        <div>
+          <dt>Phía trên vẫn tốt</dt>
+          <dd className="mono">{assessment.healthy_upstream.join(', ')}</dd>
+        </div>
+      ) : null}
+      <div>
+        <dt>Vùng ảnh hưởng</dt>
+        <dd>{devices} thiết bị</dd>
+      </div>
+      {recommendation ? (
+        <div>
+          <dt>Đề xuất</dt>
+          <dd>{recommendation}</dd>
+        </div>
+      ) : null}
+    </dl>
+  );
+}
+
 export function NodePopup({ node, incidents }: { node: MapNode; incidents: ItsIncident[] }) {
   const incident = node.incident ? incidents.find((item) => item.incident_id === node.incident?.incidentId) : undefined;
   const attributes = [
@@ -109,7 +175,10 @@ export function NodePopup({ node, incidents }: { node: MapNode; incidents: ItsIn
     <div className="livemap-node-card" data-testid={`node-popup-${node.id}`}>
       <header className="livemap-node-head">
         <div>
-          <span className="livemap-node-kind">{KIND_LABEL[node.kind]} · {node.siteName}</span>
+          <span className="livemap-node-kind">
+            {kindLabel(node)} · {node.siteName}
+            {node.realTelemetry ? <span className="livemap-real-badge">Thiết bị thật</span> : null}
+          </span>
           <h3 className="mono">{node.id}</h3>
         </div>
         <StatusBadge tone={healthTone(node.health)}>{HEALTH_LABEL[node.health]}</StatusBadge>
@@ -143,6 +212,16 @@ export function NodePopup({ node, incidents }: { node: MapNode; incidents: ItsIn
             </div>
           ))}
         </dl>
+      ) : null}
+
+      {ASSESSED_HEALTH.has(node.health) ? (
+        <section className="livemap-ai" data-role="assessment" aria-label="Agent đánh giá">
+          <div className="livemap-ai-head">
+            <Network size={14} aria-hidden="true" />
+            <span>Agent đánh giá (truy vết topology)</span>
+          </div>
+          <AgentAssessment nodeId={node.id} />
+        </section>
       ) : null}
 
       {node.incident ? (

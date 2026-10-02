@@ -25,6 +25,8 @@ from aiops_its.its.live import (
     FRAME_DROP_DEGRADED_RATIO,
     TEMPERATURE_CRITICAL_C,
     LiveFieldState,
+    device_metric_key,
+    format_value,
 )
 from aiops_its.its.topology import Topology
 from aiops_its.platform_kernel.observability import get_logger
@@ -277,6 +279,22 @@ def score_node(
                     "frames", "Khung hình", _ramp(drop, FRAME_DROP_GOOD_RATIO, FRAME_DROP_DEGRADED_RATIO), 0.15, f"Rớt {drop * 100:.1f}%"
                 )
             )
+        measured = [
+            (metric, get(device_metric_key(metric.key)))
+            for metric in (node.type_spec.metrics if node.type_spec is not None else ())
+        ]
+        measured = [(metric, value) for metric, value in measured if value is not None]
+        for metric, value in measured:
+            components.append(
+                ScoreComponent(
+                    f"metric:{metric.key}",
+                    metric.label_vi,
+                    _ramp(value, metric.warning, metric.critical),
+                    0.45 / len(measured),
+                    f"{format_value(value)}{metric.unit}",
+                )
+            )
+
         if bitrate is not None:
             degraded = baseline and bitrate <= BITRATE_DEGRADED_RATIO * baseline
             breached = f"bitrate ≤ {BITRATE_DEGRADED_RATIO * 100:.0f}% chuẩn" if degraded else None

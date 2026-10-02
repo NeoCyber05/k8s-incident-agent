@@ -24,14 +24,18 @@ class CallbackKind(str, Enum):
     TARGET = "target"
     INCIDENT = "incident"
     PENDING = "pending"
+    ITS = "its"
     UNKNOWN = "unknown"
 
 
 _ACTION_CALLBACK = re.compile(r"^ac:[A-Za-z0-9_-]{22}$")
-_MENU_CALLBACKS = frozenset({"menu:targets", "menu:incidents", "menu:pending", "menu:new"})
+_MENU_CALLBACKS = frozenset(
+    {"menu:center", "menu:targets", "menu:incidents", "menu:pending", "menu:new", "menu:its"}
+)
 _TARGET_CALLBACK = re.compile(r"^nav:target:[0-9a-f]{16}$")
 _INCIDENT_CALLBACK = re.compile(r"^nav:incident:[0-9a-f-]{36}$")
 _PENDING_CALLBACK = re.compile(r"^nav:action:[0-9a-f-]{36}$")
+_ITS_CALLBACK = re.compile(r"^nav:its(?:ask)?:[A-Za-z0-9][A-Za-z0-9_.-]{0,47}$")
 
 
 def classify_callback(data: str) -> CallbackKind:
@@ -41,6 +45,8 @@ def classify_callback(data: str) -> CallbackKind:
         return CallbackKind.MENU
     if _TARGET_CALLBACK.match(data):
         return CallbackKind.TARGET
+    if _ITS_CALLBACK.match(data):
+        return CallbackKind.ITS
     if _INCIDENT_CALLBACK.match(data):
         try:
             UUID(data[len("nav:incident:") :])

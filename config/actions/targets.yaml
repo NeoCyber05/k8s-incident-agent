@@ -34,8 +34,8 @@ targets:
       - submit_benchmark_mitigation
   - id: its-field
     cluster: its-field
-    namespaces: [nga-tu-so, nga-tu-vong]
-    resource_kinds: [Cabinet, Switch, Uplink, Camera, Sensor, Controller]
+    namespaces: [nga-tu-so, nga-tu-vong, lab-vdt]
+    resource_kinds: [Cabinet, Switch, Uplink, Camera, Sensor, Controller, FieldDevice]
     actions:
       - its_reset_poe_port
       - its_reboot_device

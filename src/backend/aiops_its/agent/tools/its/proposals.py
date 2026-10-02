@@ -14,7 +14,7 @@ import httpx
 from pydantic import Field
 
 from aiops_its.actions.domain import ActionProposalSource, TargetRef
-from aiops_its.actions.executors.its import FIELD_CLUSTER, target_kind_for
+from aiops_its.actions.executors.its import FIELD_ACTION_BY_NAME, FIELD_CLUSTER, action_allowed, target_kind_for
 from aiops_its.agent.tools.base import ToolResult
 from aiops_its.agent.tools.its.base import NODE_ID_FIELD, ItsLiveTool, StrictArgs, logger
 from aiops_its.its.evidence import most_upstream_failure
@@ -113,8 +113,15 @@ class _ProposeItsDeviceActionTool(_ItsProposalTool):
         device_id: str = kwargs["device_id"]
         node = self.topology.get(device_id)
         if node is None or node.kind != "device":
+            return _refusal("NotAFieldDevice", f"{device_id} is not an ITS field device.")
+        field_action = FIELD_ACTION_BY_NAME[self.action_name]
+        if not action_allowed(node, field_action):
+            spec = node.type_spec
+            allowed = ", ".join(spec.allowed_actions) if spec and spec.allowed_actions else "none"
             return _refusal(
-                "NotAFieldDevice", f"{device_id} is not an ITS field device (camera, sensor or controller)."
+                "ActionNotAllowed",
+                f"{self.action_name} is not allowed for {node.id} ({node.device_type}); allowed field actions: {allowed}. "
+                "Propose its_create_field_work_order instead if a remote action cannot help.",
             )
 
         field_state, refusal = await self._assess(node)
@@ -177,7 +184,7 @@ class ProposeItsRebootTool(_ProposeItsDeviceActionTool):
     name = "its_reboot_device"
     action_name = "its_reboot_device"
     description = (
-        "Propose rebooting one field device (camera, sensor or controller); its data is lost while it "
+        "Propose rebooting one field device whose type allows it; its data is lost while it "
         "restarts. Use when a PoE reset did not help or the device is degraded but reachable. Creates an "
         "approval request; refused when an upstream dependency failed or the device is healthy."
     )
