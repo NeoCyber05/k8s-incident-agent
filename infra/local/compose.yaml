@@ -30,6 +30,7 @@ services:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./prometheus/rules.yml:/etc/prometheus/rules.yml:ro
       - ./prometheus/its_rules.yml:/etc/prometheus/its_rules.yml:ro
+      - ./prometheus/targets:/etc/prometheus/targets:ro
 
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
@@ -56,6 +57,17 @@ services:
       - ./loki/loki.yml:/etc/loki/local-config.yaml:ro
     command: -config.file=/etc/loki/local-config.yaml
 
+  tempo:
+    image: grafana/tempo:2.4.1
+    container_name: aiops-its-tempo
+    # Local dev: run as root so Tempo can write its WAL inside the container.
+    user: "0"
+    command: ["-config.file=/etc/tempo/tempo.yml"]
+    ports:
+      - "3200:3200"
+    volumes:
+      - ./tempo/tempo.yml:/etc/tempo/tempo.yml:ro
+
   alloy:
     image: grafana/alloy:v1.0.0
     container_name: aiops-its-alloy
@@ -73,6 +85,7 @@ services:
       - "/etc/alloy/config.alloy"
     depends_on:
       - loki
+      - tempo
 
   # ITS field-device simulator + embedded collector (Prometheus :9105,
   # control API :9106). Start with: docker compose --profile its up -d
@@ -89,6 +102,7 @@ services:
       - "9106:9106"
     environment:
       - ITS_SIMULATOR_TOKEN=${ITS_SIMULATOR_TOKEN:-}
+      - ITS_INVENTORY_URL=${ITS_INVENTORY_URL:-http://aiops-its-api:8000}
     labels:
       aiops_its_service: its-collector
       aiops_its_environment: development
@@ -98,6 +112,59 @@ services:
       - ../../config:/app/config:ro
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:9106/healthz')\""]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # Real lab cabinet (plan_its_iot_production_integration.md). Start with:
+  #   docker compose --profile its --profile field up -d
+  # Needs infra/local/mosquitto/passwd and ../../.env.field (see .env.field.example).
+  mosquitto:
+    profiles: ["field"]
+    image: eclipse-mosquitto:2
+    container_name: aiops-its-mosquitto
+    restart: unless-stopped
+    ports:
+      - "1883:1883"
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./mosquitto/acl:/mosquitto/config/acl:ro
+      - ./mosquitto/passwd:/mosquitto/config/passwd:ro
+      - mosquitto_data:/mosquitto/data
+
+  # Collector + control API for telemetry_source: real sites (metrics :9107,
+  # API :9108); the simulator skips those sites, so series never overlap.
+  its-field-gateway:
+    profiles: ["field"]
+    build:
+      context: ../..
+      dockerfile: infra/local/Dockerfile.backend
+    container_name: aiops-its-field-gateway
+    command: ["python", "-m", "aiops_its.its.gateway", "--port", "9108", "--metrics-port", "9107"]
+    restart: unless-stopped
+    depends_on:
+      - mosquitto
+    ports:
+      - "9107:9107"
+      - "9108:9108"
+    env_file:
+      - path: ../../.env.field
+        required: false
+    environment:
+      - ITS_FIELD_GATEWAY_TOKEN=${ITS_FIELD_GATEWAY_TOKEN:-}
+      - ITS_INVENTORY_URL=${ITS_INVENTORY_URL:-http://aiops-its-api:8000}
+      - MQTT_HOST=mosquitto
+      - ITS_FIELD_WORK_ORDERS_PATH=/data/work_orders.json
+    labels:
+      aiops_its_service: its-collector
+      aiops_its_environment: development
+      aiops_its_log_type: its_device_json
+    volumes:
+      - ../../src/backend:/app/src/backend
+      - ../../config:/app/config:ro
+      - field_gateway_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:9108/healthz')\""]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -152,6 +219,8 @@ services:
       - PROVIDER_RUNNER_TOKEN=${PROVIDER_RUNNER_TOKEN:-local-provider-runner-token}
       - ACTIONS_OPERATOR_TOKEN=${ACTIONS_OPERATOR_TOKEN:-aiops-its-actions-operator-local}
       - ITS_MODULE_ENABLED=${ITS_MODULE_ENABLED:-false}
+      - ITS_INVENTORY_BACKEND=${ITS_INVENTORY_BACKEND:-db}
+      - ITS_INVENTORY_ADMIN_TOKEN=${ITS_INVENTORY_ADMIN_TOKEN:-aiops-its-inventory-admin-local}
       - ITS_SYMPTOM_PROMOTION_GRACE_SECONDS=${ITS_SYMPTOM_PROMOTION_GRACE_SECONDS:-60}
       - INCIDENT_CLOSE_GRACE_SECONDS=${INCIDENT_CLOSE_GRACE_SECONDS:-600}
     healthcheck:
@@ -177,8 +246,11 @@ services:
       - ACTION_TARGETS_PATH=/app/config/actions/targets.yaml
       - KUBECONFIG=/kube/config
       - ITS_MODULE_ENABLED=${ITS_MODULE_ENABLED:-false}
+      - ITS_INVENTORY_BACKEND=${ITS_INVENTORY_BACKEND:-db}
       - ITS_SIMULATOR_URL=${ITS_SIMULATOR_URL:-http://its-simulator:9106}
       - ITS_SIMULATOR_TOKEN=${ITS_SIMULATOR_TOKEN:-}
+      - ITS_FIELD_GATEWAY_URL=${ITS_FIELD_GATEWAY_URL:-http://its-field-gateway:9108}
+      - ITS_FIELD_GATEWAY_TOKEN=${ITS_FIELD_GATEWAY_TOKEN:-}
     volumes:
       - ../../src/backend:/app/src/backend
       - ../../config:/app/config:ro
@@ -203,6 +275,13 @@ services:
       - ACTION_RUNNER_URL=${ACTION_RUNNER_URL:-http://aiops-its-action-runner:8020}
       - ACTION_RUNNER_TOKEN=${ACTION_RUNNER_TOKEN:-aiops-its-action-runner-local}
       - ACTION_TARGETS_PATH=/app/config/actions/targets.yaml
+      - PROMETHEUS_URL=http://prometheus:9090
+      - ITS_MODULE_ENABLED=${ITS_MODULE_ENABLED:-false}
+      - ITS_INVENTORY_BACKEND=${ITS_INVENTORY_BACKEND:-db}
+      - ITS_SIMULATOR_URL=${ITS_SIMULATOR_URL:-http://its-simulator:9106}
+      - ITS_SIMULATOR_TOKEN=${ITS_SIMULATOR_TOKEN:-}
+      - ITS_FIELD_GATEWAY_URL=${ITS_FIELD_GATEWAY_URL:-http://its-field-gateway:9108}
+      - ITS_FIELD_GATEWAY_TOKEN=${ITS_FIELD_GATEWAY_TOKEN:-}
     volumes:
       - ../../src/backend:/app/src/backend
       - ../../config:/app/config:ro
@@ -287,6 +366,9 @@ services:
       - RCA_LEASE_SECONDS=${RCA_LEASE_SECONDS:-300}
       - RCA_METRICS_PORT=${RCA_METRICS_PORT:-9101}
       - ITS_MODULE_ENABLED=${ITS_MODULE_ENABLED:-false}
+      - ITS_INVENTORY_BACKEND=${ITS_INVENTORY_BACKEND:-db}
+      - TEMPO_URL=http://tempo:3200
+      - TRACE_EVIDENCE_ENABLED=${TRACE_EVIDENCE_ENABLED:-true}
     volumes:
       - ../../src/backend:/app/src/backend
       - ../../config:/app/config
@@ -365,6 +447,7 @@ services:
       - NOTIFICATION_LEASE_SECONDS=${NOTIFICATION_LEASE_SECONDS:-60}
       - NOTIFICATION_METRICS_PORT=${NOTIFICATION_METRICS_PORT:-9102}
       - ITS_MODULE_ENABLED=${ITS_MODULE_ENABLED:-false}
+      - ITS_INVENTORY_BACKEND=${ITS_INVENTORY_BACKEND:-db}
     volumes:
       - ../../src/backend:/app/src/backend
       - ../../config:/app/config:ro
@@ -384,6 +467,8 @@ services:
     ports:
       - "9103:9103"
     environment:
+      - ITS_MODULE_ENABLED=${ITS_MODULE_ENABLED:-false}
+      - ITS_INVENTORY_BACKEND=${ITS_INVENTORY_BACKEND:-db}
       - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
       - PROMETHEUS_URL=http://prometheus:9090
       - LOKI_URL=http://loki:3100
@@ -424,6 +509,8 @@ services:
     command: python -m aiops_its.apps.chat_session_worker
     restart: unless-stopped
     environment:
+      - ITS_MODULE_ENABLED=${ITS_MODULE_ENABLED:-false}
+      - ITS_INVENTORY_BACKEND=${ITS_INVENTORY_BACKEND:-db}
       - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
       - LLM_API_KEY=${LLM_API_KEY:-fake-key}
       - LLM_MODEL=${LLM_MODEL:-gemini/gemini-2.0-flash}
@@ -456,6 +543,47 @@ services:
       aiops-its-api:
         condition: service_healthy
 
+  # Public HTTPS tunnel for the Telegram webhook (profile "tunnel").
+  # Enable with COMPOSE_PROFILES=tunnel (or its,tunnel) in infra/local/.env and set
+  # NGROK_AUTHTOKEN, NGROK_DOMAIN and TELEGRAM_WEBHOOK_URL there. Inspector: http://localhost:4040
+  ngrok:
+    profiles: ["tunnel"]
+    image: ngrok/ngrok:latest
+    container_name: aiops-its-ngrok
+    command: ["http", "aiops-its-api:8000", "--url=${NGROK_DOMAIN:-}"]
+    restart: unless-stopped
+    environment:
+      - NGROK_AUTHTOKEN=${NGROK_AUTHTOKEN:-}
+    ports:
+      - "4040:4040"
+    depends_on:
+      aiops-its-api:
+        condition: service_healthy
+
+  # One-shot: register TELEGRAM_WEBHOOK_URL with Telegram once the tunnel is up.
+  telegram-webhook-setup:
+    profiles: ["tunnel"]
+    build:
+      context: ../..
+      dockerfile: infra/local/Dockerfile.backend
+    container_name: aiops-its-telegram-webhook-setup
+    command: ["python", "-m", "aiops_its.apps.telegram_webhook", "setup"]
+    # Retry: the first call can race the new container's DNS on a cold start.
+    restart: "on-failure:5"
+    environment:
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-fake-bot-token}
+      - TELEGRAM_WEBHOOK_URL=${TELEGRAM_WEBHOOK_URL:-}
+      - TELEGRAM_WEBHOOK_SECRET=${TELEGRAM_WEBHOOK_SECRET:-}
+      - TELEGRAM_ALLOWED_CHAT_IDS=${TELEGRAM_ALLOWED_CHAT_IDS:-}
+      - TELEGRAM_ALLOWED_USER_IDS=${TELEGRAM_ALLOWED_USER_IDS:-}
+    volumes:
+      - ../../src/backend:/app/src/backend
+    depends_on:
+      ngrok:
+        condition: service_started
+
 volumes:
   postgres_data:
   provider_plugins:
+  mosquitto_data:
+  field_gateway_data:
