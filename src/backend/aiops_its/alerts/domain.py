@@ -252,3 +252,8 @@ class AlertRecord:
             should_start_rca=False,
             should_enqueue_resolved=True,
         )
+
+
+def is_predictive(alert: "AlertRecord") -> bool:
+    """Trend-based early warning (Prometheus predict_linear rules), not an outage yet."""
+    return str((alert.labels or {}).get("predictive", "")).strip().lower() == "true"

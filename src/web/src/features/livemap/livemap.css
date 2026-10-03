@@ -187,6 +187,7 @@
 
 .livemap-node-card { display: grid; gap: 11px; font-size: 12px; }
 .livemap-node-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding-right: 14px; }
+.livemap-real-badge { margin-left: 6px; padding: 1px 5px; border: 1px solid currentColor; border-radius: 3px; color: var(--token-accent, #2563eb); }
 .livemap-node-kind { color: var(--token-muted); font: 650 10px/1.2 var(--token-mono); letter-spacing: 0.06em; text-transform: uppercase; }
 .livemap-node-head h3 { margin: 4px 0 0; font-size: 17px; letter-spacing: -0.01em; }
 .livemap-reasons { display: grid; gap: 3px; margin: 0; padding: 0 0 0 14px; color: var(--map-degraded); }
@@ -200,6 +201,11 @@
 
 .livemap-ai { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--token-line); border-left: 2px solid var(--token-accent); border-radius: var(--token-radius); background: var(--token-surface-soft); }
 .livemap-ai[data-role="root"] { border-left-color: var(--map-offline); }
+.livemap-ai[data-role="assessment"] { border-left-color: var(--map-degraded); }
+.livemap-assessment { display: grid; gap: 4px; margin: 0; font-size: 12px; line-height: 1.45; }
+.livemap-assessment div { display: grid; grid-template-columns: 96px 1fr; gap: 6px; }
+.livemap-assessment dt { color: var(--token-muted); }
+.livemap-assessment dd { margin: 0; color: var(--token-text); }
 .livemap-ai-head { display: flex; align-items: center; gap: 6px; color: var(--token-accent); font: 700 10px/1.2 var(--token-mono); letter-spacing: 0.05em; text-transform: uppercase; }
 .livemap-ai-incident { margin: 0; font-weight: 650; }
 .livemap-ai-body { display: grid; gap: 5px; }
@@ -236,6 +242,7 @@
 .livemap-legend-item[data-health="offline"] i { border-color: var(--map-offline); background: color-mix(in srgb, var(--map-offline) 30%, transparent); }
 .livemap-legend-forecast i { width: 8px; height: 8px; border: 0; background: var(--map-degraded); }
 .livemap-legend-zone i { width: 13px; height: 13px; border: 1px dashed var(--map-offline); background: color-mix(in srgb, var(--map-offline) 12%, transparent); }
+.livemap-legend-corridor i { width: 18px; height: 4px; border-radius: 2px; background: #5fae8a; }
 
 /* Side panel */
 .livemap-side { display: grid; align-content: start; gap: 12px; min-height: 0; overflow-y: auto; padding-right: 2px; }
@@ -265,6 +272,16 @@
 .livemap-incident-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .livemap-incident-time { color: var(--token-muted); font-size: 11px; }
 .livemap-incident-title { margin: 0; font-size: 13px; font-weight: 650; line-height: 1.35; }
+.livemap-badge-predictive {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #1a1206;
+  background: #e8a33d;
+}
 .livemap-incident-facts { display: grid; gap: 6px; margin: 0; }
 .livemap-incident-facts dt { color: var(--token-muted); font: 650 9px/1.2 var(--token-mono); letter-spacing: 0.05em; text-transform: uppercase; }
 .livemap-incident-facts dd { margin: 3px 0 0; font-size: 12px; }

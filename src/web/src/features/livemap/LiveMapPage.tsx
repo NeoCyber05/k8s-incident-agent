@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowUpRight, Cable, Cctv, Crosshair, Radio, RefreshCw, ServerCog, TrendingUp, TriangleAlert, type LucideIcon } from 'lucide-react';
+import { ArrowUpRight, Cable, Crosshair, Flame, RefreshCw, TrendingUp, TriangleAlert } from 'lucide-react';
 import { PageHeader } from '../../components/PageHeader';
 import { StatePanel } from '../../components/StatePanel';
 import { StatusBadge } from '../../components/StatusBadge';
@@ -9,27 +9,35 @@ import { StatusSummary } from '../../components/StatusSummary';
 import {
   ItsModuleDisabledError,
   fetchItsActiveIncidents,
+  fetchItsCorridors,
   fetchItsFieldState,
+  fetchItsHeatmap,
   fetchItsTopology,
   itsQueryKeys,
 } from './api';
 import { FieldMap, type MapFocus } from './FieldMap';
-import { buildMapModel, FORECAST_LABEL, formatEta, HEALTH_LABEL, isImpacting, type MapNodeKind } from './model';
+import {
+  buildCorridorLines,
+  buildMapModel,
+  FORECAST_LABEL,
+  formatEta,
+  HEALTH_LABEL,
+  isImpacting,
+  mapLayers,
+  type MapNodeKind,
+} from './model';
 import { AiSummary, analysisFor, healthTone } from './NodePopup';
+import { iconForKind } from './catalog';
 import type { ItsIncident } from './types';
 import './livemap.css';
-
-const LAYERS: { kind: MapNodeKind; label: string; icon: LucideIcon }[] = [
-  { kind: 'cabinet', label: 'Tủ kỹ thuật', icon: ServerCog },
-  { kind: 'camera', label: 'Camera', icon: Cctv },
-  { kind: 'sensor', label: 'Cảm biến', icon: Radio },
-];
 
 const INCIDENT_STATUS_LABEL: Record<ItsIncident['status'], string> = {
   OPEN: 'Đang mở',
   RECOVERY_PENDING: 'Đã phục hồi',
   CLOSED: 'Đã đóng',
 };
+
+const NO_INCIDENTS: ItsIncident[] = [];
 
 function formatClock(iso: string | undefined): string {
   if (!iso) return '—';
@@ -43,13 +51,19 @@ function rootLabel(incident: ItsIncident): string {
 }
 
 export const LiveMapPage: React.FC = () => {
-  const [visibleKinds, setVisibleKinds] = useState<Set<MapNodeKind>>(
-    () => new Set<MapNodeKind>(['cabinet', 'camera', 'sensor', 'controller']),
-  );
+  const [hiddenKinds, setHiddenKinds] = useState<Set<MapNodeKind>>(() => new Set());
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [focus, setFocus] = useState<MapFocus>(null);
+  const [showHeat, setShowHeat] = useState(false);
 
-  const topologyQuery = useQuery({ queryKey: itsQueryKeys.topology, queryFn: fetchItsTopology, staleTime: Infinity, retry: false });
+  // Topology is editable via inventory; poll for changes.
+  const topologyQuery = useQuery({
+    queryKey: itsQueryKeys.topology,
+    queryFn: fetchItsTopology,
+    staleTime: 10_000,
+    refetchInterval: 15_000,
+    retry: false,
+  });
   const enabled = topologyQuery.isSuccess;
   const stateQuery = useQuery({ queryKey: itsQueryKeys.state, queryFn: fetchItsFieldState, refetchInterval: 5000, enabled });
   const incidentsQuery = useQuery({
@@ -58,14 +72,35 @@ export const LiveMapPage: React.FC = () => {
     refetchInterval: 10000,
     enabled,
   });
+  const corridorsQuery = useQuery({
+    queryKey: itsQueryKeys.corridors,
+    queryFn: fetchItsCorridors,
+    staleTime: 60_000,
+    enabled,
+  });
+  const heatQuery = useQuery({
+    queryKey: itsQueryKeys.heatmap(168),
+    queryFn: () => fetchItsHeatmap(168),
+    refetchInterval: 60_000,
+    enabled: enabled && showHeat,
+  });
 
   const [searchParams] = useSearchParams();
   const deepLinkApplied = useRef(false);
 
-  const incidents = incidentsQuery.data?.incidents ?? [];
+  const incidents = incidentsQuery.data?.incidents ?? NO_INCIDENTS;
   const model = useMemo(
     () => buildMapModel(topologyQuery.data?.nodes ?? [], stateQuery.data, incidents),
     [topologyQuery.data, stateQuery.data, incidents],
+  );
+  const layers = useMemo(() => mapLayers(model), [model]);
+  const corridorLines = useMemo(
+    () => buildCorridorLines(corridorsQuery.data?.corridors ?? [], model.sites),
+    [corridorsQuery.data, model.sites],
+  );
+  const visibleKinds = useMemo(
+    () => new Set(layers.map((layer) => layer.kind).filter((kind) => !hiddenKinds.has(kind))),
+    [layers, hiddenKinds],
   );
 
   const refresh = () => {
@@ -73,7 +108,7 @@ export const LiveMapPage: React.FC = () => {
     void incidentsQuery.refetch();
   };
   const toggleKind = (kind: MapNodeKind) =>
-    setVisibleKinds((current) => {
+    setHiddenKinds((current) => {
       const next = new Set(current);
       if (next.has(kind)) next.delete(kind);
       else next.add(kind);
@@ -112,7 +147,7 @@ export const LiveMapPage: React.FC = () => {
       className="livemap-header"
       eyebrow="AIOps-ITS · Field Operations"
       title="Bản đồ hạ tầng giao thông"
-      description="Trạng thái trực tiếp của tủ kỹ thuật, camera và cảm biến tại các nút giao; vùng ảnh hưởng được tính từ topology phụ thuộc, không suy đoán."
+      description="Trạng thái trực tiếp của tủ kỹ thuật, thiết bị tại các nút giao; vùng ảnh hưởng được tính từ topology phụ thuộc, không suy đoán."
       actions={
         enabled ? (
           <>
@@ -196,6 +231,9 @@ export const LiveMapPage: React.FC = () => {
             focus={focus}
             onSelectNode={(id) => selectNode(id)}
             onSelectSite={(id) => focusSite(id)}
+            corridors={corridorLines}
+            heatPoints={heatQuery.data?.points ?? []}
+            showHeat={showHeat}
           />
           <div className="livemap-legend" aria-label="Chú giải">
             {(['online', 'degraded', 'offline', 'unknown'] as const).map((health) => (
@@ -212,6 +250,10 @@ export const LiveMapPage: React.FC = () => {
               <i aria-hidden="true" />
               Có dự báo sự cố
             </span>
+            <span className="livemap-legend-item livemap-legend-corridor">
+              <i aria-hidden="true" />
+              Tuyến giao thông
+            </span>
           </div>
         </section>
 
@@ -219,18 +261,30 @@ export const LiveMapPage: React.FC = () => {
           <section className="livemap-panel">
             <h2 className="livemap-panel-title">Lớp hiển thị</h2>
             <div className="livemap-layer-toggles" role="group" aria-label="Lớp hiển thị">
-              {LAYERS.map(({ kind, label, icon: Icon }) => (
-                <button
-                  key={kind}
-                  type="button"
-                  className="livemap-toggle"
-                  aria-pressed={visibleKinds.has(kind)}
-                  onClick={() => toggleKind(kind)}
-                >
-                  <Icon size={14} />
-                  {label}
-                </button>
-              ))}
+              {layers.map(({ kind, label, icon }) => {
+                const Icon = iconForKind(kind, icon);
+                return (
+                  <button
+                    key={kind}
+                    type="button"
+                    className="livemap-toggle"
+                    aria-pressed={visibleKinds.has(kind)}
+                    onClick={() => toggleKind(kind)}
+                  >
+                    <Icon size={14} />
+                    {label}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                className="livemap-toggle"
+                aria-pressed={showHeat}
+                onClick={() => setShowHeat((v) => !v)}
+              >
+                <Flame size={14} />
+                Tần suất sự cố (7 ngày)
+              </button>
             </div>
           </section>
 
@@ -311,7 +365,10 @@ export const LiveMapPage: React.FC = () => {
                       </StatusBadge>
                       <span className="livemap-incident-time mono">{formatClock(incident.opened_at ?? undefined)}</span>
                     </div>
-                    <p className="livemap-incident-title">{incident.title}</p>
+                    <p className="livemap-incident-title">
+                      {incident.predictive ? <span className="livemap-badge-predictive">Cảnh báo sớm</span> : null}
+                      {incident.title}
+                    </p>
                     {!isImpacting(incident) ? (
                       <p className="livemap-incident-recovered">
                         Mọi cảnh báo đã hết, thiết bị hoạt động trở lại. Sự cố tự đóng lúc{' '}

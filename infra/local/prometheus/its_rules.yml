@@ -8,6 +8,7 @@
 #
 # Prod-like profile: scrape 15-30s; for 1-2m on availability rules; lens
 # prediction over avg_over_time(...[1h])[6h] with a 7-day horizon.
+# Predictive rules MUST end in "Predicted" and set predictive: "true".
 groups:
   - name: its-infrastructure
     rules:
@@ -27,6 +28,26 @@ groups:
           summary: "Tủ kỹ thuật {{ $labels.cabinet_id }} ({{ $labels.site }}) mất nguồn lưới"
           description: "Mains supply lost; cabinet is on UPS until the battery is exhausted."
           runbook_hint: check_cabinet_circuit_breaker
+
+      - alert: ITSCabinetTelemetryLost
+        # The cabinet monitor (ESP32) went silent: MQTT LWT "offline" or stale
+        # telemetry. Not a power failure — power/heat series are withheld while
+        # this is 0, so the cabinet's power state is unknown, not "lost".
+        expr: its_cabinet_telemetry_up == 0
+        for: 30s
+        labels:
+          severity: warning
+          domain: its
+          application_id: its-traffic-network
+          service: "{{ $labels.cabinet_id }}"
+          environment: development
+          scope_type: cabinet
+          signal_family: its_collector
+          log_type: its_device_json
+        annotations:
+          summary: "Mất telemetry bộ giám sát tủ {{ $labels.cabinet_id }} ({{ $labels.site }}) — trạng thái nguồn/nhiệt không xác định"
+          description: "Cabinet monitor stopped reporting (MQTT LWT offline or stale telemetry); power and temperature are unknown, not failed."
+          runbook_hint: check_cabinet_monitor_link
 
       - alert: ITSUplinkDown
         expr: its_uplink_up == 0
@@ -76,8 +97,9 @@ groups:
           summary: "Camera {{ $labels.device_id }} mất tín hiệu RTSP/Ping"
           runbook_hint: check_camera_poe_and_cable
 
-      - alert: ITSSensorOffline
-        expr: its_device_up{device_type="sensor"} == 0
+      - alert: ITSDeviceOffline
+        # Every non-camera device type (cameras keep their own rule and runbook).
+        expr: its_device_up{device_type!="camera"} == 0
         for: 30s
         labels:
           severity: warning
@@ -85,12 +107,12 @@ groups:
           application_id: its-traffic-network
           service: "{{ $labels.device_id }}"
           environment: development
-          scope_type: sensor
+          scope_type: device
           signal_family: its_camera_availability
           log_type: its_device_json
         annotations:
-          summary: "Cảm biến {{ $labels.device_id }} không phản hồi"
-          runbook_hint: check_sensor_poe_and_cable
+          summary: "Thiết bị {{ $labels.device_id }} ({{ $labels.device_type }}) không phản hồi"
+          runbook_hint: check_device_poe_and_cable
 
       - alert: ITSCameraFrameDrop
         expr: its_camera_frame_drop_ratio > 0.1
@@ -107,6 +129,58 @@ groups:
         annotations:
           summary: "Camera {{ $labels.device_id }} rớt khung hình {{ $value | humanizePercentage }}"
           runbook_hint: check_camera_stream_quality
+
+      # Catalog metrics: thresholds come from its_device_metric_threshold, so new
+      # device types and edited thresholds never require a rule change.
+      - alert: ITSDeviceMetricCritical
+        expr: >
+          (its_device_metric > on(device_id, metric) group_left(label_vi, unit)
+             its_device_metric_threshold{level="critical", direction="above"})
+          or
+          (its_device_metric < on(device_id, metric) group_left(label_vi, unit)
+             its_device_metric_threshold{level="critical", direction="below"})
+        for: 30s
+        labels:
+          severity: critical
+          domain: its
+          application_id: its-traffic-network
+          service: "{{ $labels.device_id }}"
+          environment: development
+          scope_type: device
+          signal_family: its_device_metric
+          log_type: its_device_json
+        annotations:
+          summary: "{{ $labels.device_id }}: {{ $labels.label_vi }} {{ $value | printf \"%.1f\" }}{{ $labels.unit }} vượt ngưỡng nghiêm trọng"
+          runbook_hint: check_device_metric_threshold
+
+      - alert: ITSDeviceMetricWarning
+        expr: >
+          (
+            (its_device_metric > on(device_id, metric) group_left(label_vi, unit)
+               its_device_metric_threshold{level="warning", direction="above"})
+            or
+            (its_device_metric < on(device_id, metric) group_left(label_vi, unit)
+               its_device_metric_threshold{level="warning", direction="below"})
+          )
+          unless on(device_id, metric)
+          (
+            (its_device_metric > on(device_id, metric) its_device_metric_threshold{level="critical", direction="above"})
+            or
+            (its_device_metric < on(device_id, metric) its_device_metric_threshold{level="critical", direction="below"})
+          )
+        for: 1m
+        labels:
+          severity: warning
+          domain: its
+          application_id: its-traffic-network
+          service: "{{ $labels.device_id }}"
+          environment: development
+          scope_type: device
+          signal_family: its_device_metric
+          log_type: its_device_json
+        annotations:
+          summary: "{{ $labels.device_id }}: {{ $labels.label_vi }} {{ $value | printf \"%.1f\" }}{{ $labels.unit }} vượt ngưỡng cảnh báo"
+          runbook_hint: check_device_metric_threshold
 
       - alert: ITSCabinetOverheating
         expr: its_cabinet_temperature_celsius > 55
@@ -201,11 +275,34 @@ groups:
           summary: "Camera {{ $labels.device_id }} dự báo suy giảm chất lượng hình ảnh (bẩn/mờ ống kính)"
           runbook_hint: schedule_lens_cleaning
 
+      - alert: ITSCabinetUpsExhaustionPredicted
+        # Demo profile: mains lost and the 3m battery trend reaches empty
+        # within 10 minutes (same model as aiops_its.its.health ups_exhaustion).
+        # Prod-like: [30m] fit, 2h horizon.
+        expr: >
+          (its_cabinet_power_supply_ok == 0)
+          and on(cabinet_id) (its_cabinet_ups_battery_ratio > 0)
+          and on(cabinet_id) (predict_linear(its_cabinet_ups_battery_ratio[3m], 600) <= 0)
+        for: 30s
+        labels:
+          severity: critical
+          domain: its
+          application_id: its-traffic-network
+          service: "{{ $labels.cabinet_id }}"
+          environment: development
+          scope_type: cabinet
+          signal_family: its_power
+          log_type: its_device_json
+          predictive: "true"
+        annotations:
+          summary: "Tủ {{ $labels.cabinet_id }} đang chạy UPS, dự báo cạn pin trong 10 phút — thiết bị phía sau sẽ mất nguồn"
+          runbook_hint: check_cabinet_circuit_breaker
+
       - alert: ITSCollectorDown
         # Aggregate per job so swapping/adding collector targets never pages for
         # a single idle target; down only when no target of the job is up.
         expr: >
-          max by (job) (up{job="its-devices"}) == 0
+          max by (job) (up{job=~"its-devices|its-field-lab"}) == 0
           or (time() - max by (job) (its_collector_last_poll_timestamp_seconds)) > 60
         for: 30s
         labels:

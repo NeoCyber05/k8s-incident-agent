@@ -1,5 +1,25 @@
 export type ItsNodeKind = 'site' | 'uplink' | 'cabinet' | 'switch' | 'device';
-export type ItsDeviceType = 'camera' | 'sensor' | 'controller';
+export type ItsDeviceType = string;
+
+export interface ItsMetricSpec {
+  key: string;
+  label_vi: string;
+  unit: string;
+  direction: 'above' | 'below';
+  warning: number;
+  critical: number;
+  sim?: { normal?: [number, number]; fault?: [number, number] };
+}
+
+export interface ItsDeviceTypeInfo {
+  code: string;
+  builtin: boolean;
+  label_vi: string;
+  icon: string;
+  poe_watts: number;
+  allowed_actions: string[];
+  metrics: ItsMetricSpec[];
+}
 export type ItsHealth = 'online' | 'degraded' | 'critical' | 'offline' | 'unknown';
 
 export interface GeoPoint {
@@ -16,6 +36,8 @@ export interface ItsTopologyNode {
   device_type: ItsDeviceType | null;
   geo: GeoPoint | null;
   attributes: Record<string, string>;
+  /** Device-type catalog entry; present on device nodes only. */
+  type?: ItsDeviceTypeInfo;
 }
 
 export interface ItsTopologyResponse {
@@ -91,6 +113,7 @@ export interface ItsRootAlert {
   alert_name: string | null;
   node_id: string | null;
   analysis: ItsRootAnalysis | null;
+  predictive?: boolean;
 }
 
 export interface ItsIncident {
@@ -107,8 +130,55 @@ export interface ItsIncident {
   root_alerts: ItsRootAlert[];
   blast_radius: ItsBlastRadius | null;
   updated_at: string | null;
+  predictive?: boolean;
 }
 
 export interface ItsIncidentListResponse {
   incidents: ItsIncident[];
+}
+
+export interface ItsCorridor {
+  id: string;
+  name: string;
+  sites: string[];
+}
+
+export interface ItsCorridorResponse {
+  corridors: ItsCorridor[];
+}
+
+export interface ItsHeatPoint {
+  node_id: string;
+  lat: number;
+  lon: number;
+  count: number;
+  weight: number;
+}
+
+export interface ItsHeatmapResponse {
+  window_hours: number;
+  points: ItsHeatPoint[];
+}
+
+export interface ItsRecommendedAction {
+  tool: 'its_reset_poe_port' | 'its_create_field_work_order' | string;
+  device_id?: string;
+  switch_id?: string | null;
+  switch_port?: string | null;
+  node_id?: string;
+  category?: string;
+  priority?: string;
+}
+
+/** The agent's topology verdict (locate_its_upstream_failure) for one node. */
+export interface ItsNodeAssessment {
+  node_id: string;
+  available: boolean;
+  summary: string;
+  suspected_root: { node_id: string; reason: string } | null;
+  root_kind: ItsNodeKind | null;
+  remote_remediation_applicable: boolean;
+  healthy_upstream: string[];
+  recommended_action: ItsRecommendedAction | null;
+  blast_radius: ItsBlastRadius | null;
 }

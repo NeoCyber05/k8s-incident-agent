@@ -4,9 +4,22 @@ import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { LiveMapPage } from './LiveMapPage';
 import { NodePopup } from './NodePopup';
-import { ItsModuleDisabledError, fetchItsActiveIncidents, fetchItsFieldState, fetchItsTopology } from './api';
+import {
+  ItsModuleDisabledError,
+  fetchItsActiveIncidents,
+  fetchItsFieldState,
+  fetchItsNodeAssessment,
+  fetchItsTopology,
+} from './api';
 import { buildMapModel } from './model';
-import { forecastState, powerOutageIncident, powerOutageState, topologyFixture } from './fixtures';
+import {
+  cameraHangAssessment,
+  forecastState,
+  powerOutageAssessment,
+  powerOutageIncident,
+  powerOutageState,
+  topologyFixture,
+} from './fixtures';
 import type { FieldMapProps } from './FieldMap';
 
 vi.mock('./api', async (importOriginal) => {
@@ -16,6 +29,7 @@ vi.mock('./api', async (importOriginal) => {
     fetchItsTopology: vi.fn(),
     fetchItsFieldState: vi.fn(),
     fetchItsActiveIncidents: vi.fn(),
+    fetchItsNodeAssessment: vi.fn(),
   };
 });
 
@@ -66,6 +80,12 @@ describe('LiveMapPage', () => {
     expect(screen.getByText('marker-CAM-01')).toHaveAttribute('data-health', 'offline');
   });
 
+  it('describes the page in terms of generic devices', async () => {
+    renderPage();
+    expect(await screen.findByText(/thiết bị tại các nút giao/)).toBeInTheDocument();
+    expect(screen.queryByText(/camera và cảm biến/)).not.toBeInTheDocument();
+  });
+
   it('lists the incident with root cause, impact and AI summary', async () => {
     renderPage();
     const card = await screen.findByTestId('its-incident-inc-1');
@@ -73,6 +93,15 @@ describe('LiveMapPage', () => {
     expect(within(card).getByText('3 thiết bị · 3 cảnh báo gộp')).toBeInTheDocument();
     expect(within(card).getByText(/Tủ CB-01 mất nguồn lưới, UPS cạn/)).toBeInTheDocument();
     expect(within(card).getByRole('link', { name: /Chi tiết/ })).toHaveAttribute('href', '/incidents/inc-1');
+  });
+
+  it('shows a predictive badge for incidents raised from an early-warning alert', async () => {
+    vi.mocked(fetchItsActiveIncidents).mockResolvedValue({
+      incidents: [{ ...powerOutageIncident, predictive: true }],
+    });
+    renderPage();
+    const card = await screen.findByTestId('its-incident-inc-1');
+    expect(within(card).getByText('Cảnh báo sớm')).toBeInTheDocument();
   });
 
   it('toggles map layers', async () => {
@@ -141,10 +170,47 @@ describe('NodePopup', () => {
   const model = buildMapModel(topologyFixture, powerOutageState, [powerOutageIncident]);
   const renderPopup = (id: string, incidents = [powerOutageIncident]) =>
     render(
-      <MemoryRouter>
-        <NodePopup node={model.nodes.find((node) => node.id === id)!} incidents={incidents} />
-      </MemoryRouter>,
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <NodePopup node={model.nodes.find((node) => node.id === id)!} incidents={incidents} />
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
+
+  beforeEach(() => {
+    vi.mocked(fetchItsNodeAssessment).mockReset().mockResolvedValue(powerOutageAssessment);
+  });
+
+  it("shows the agent's Patient-0 verdict for a symptom device", async () => {
+    renderPopup('CAM-01');
+    const assessment = await screen.findByTestId('assessment-CAM-01');
+    expect(fetchItsNodeAssessment).toHaveBeenCalledWith('CAM-01');
+    expect(assessment).toHaveTextContent('CB-01 · mains lost, UPS exhausted — CAM-01 chỉ là triệu chứng');
+    expect(assessment).toHaveTextContent('3 thiết bị');
+    expect(assessment).toHaveTextContent('Phiếu sửa chữa cho CB-01 (power)');
+  });
+
+  it('offers a PoE reset when the agent blames the device itself', async () => {
+    vi.mocked(fetchItsNodeAssessment).mockResolvedValue(cameraHangAssessment);
+    renderPopup('CAM-01');
+    const assessment = await screen.findByTestId('assessment-CAM-01');
+    expect(assessment).toHaveTextContent('(chính thiết bị này)');
+    expect(assessment).toHaveTextContent('SW-01, CB-01, FIBER-NTS-01');
+    expect(assessment).toHaveTextContent('Reset PoE cổng 1 · SW-01 cho CAM-01 (cần phê duyệt)');
+  });
+
+  it('does not ask the agent about healthy nodes', () => {
+    const healthy = { ...model.nodes.find((node) => node.id === 'CAM-03')!, health: 'online' as const };
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <NodePopup node={healthy} incidents={[]} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByLabelText('Agent đánh giá')).not.toBeInTheDocument();
+    expect(fetchItsNodeAssessment).not.toHaveBeenCalled();
+  });
 
   it('shows root-cause context, causal chain and incident link for the root cabinet', () => {
     renderPopup('CB-01');
@@ -165,9 +231,11 @@ describe('NodePopup', () => {
   it('shows the health score breakdown and forecast for a heating cabinet', () => {
     const forecastModel = buildMapModel(topologyFixture, forecastState, []);
     render(
-      <MemoryRouter>
-        <NodePopup node={forecastModel.nodes.find((node) => node.id === 'CB-02')!} incidents={[]} />
-      </MemoryRouter>,
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <NodePopup node={forecastModel.nodes.find((node) => node.id === 'CB-02')!} incidents={[]} />
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
     const score = screen.getByRole('region', { name: 'Điểm sức khỏe' });
     expect(within(score).getByText('66')).toBeInTheDocument();

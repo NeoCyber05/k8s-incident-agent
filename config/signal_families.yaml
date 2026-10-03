@@ -21,7 +21,7 @@ signal_families:
   # ITS field-device families. Alert rules set signal_family explicitly; the
   # alert-name aliases below only cover payloads that omit it.
   its_power:
-    alerts: [ITSCabinetPowerFailure]
+    alerts: [ITSCabinetPowerFailure, ITSCabinetUpsExhaustionPredicted]
     metric_templates: [its_cabinet_power, its_cabinet_ups, its_cabinet_temperature]
     log_templates: [its_device_events]
     dependency_depth: 1
@@ -31,8 +31,13 @@ signal_families:
     log_templates: [its_device_events]
     dependency_depth: 1
   its_camera_availability:
-    alerts: [ITSCameraOffline, ITSSensorOffline]
+    alerts: [ITSCameraOffline, ITSDeviceOffline]
     metric_templates: [its_device_availability, its_device_poe, its_camera_bitrate]
+    log_templates: [its_device_events]
+    dependency_depth: 1
+  its_device_metric:
+    alerts: [ITSDeviceMetricWarning, ITSDeviceMetricCritical]
+    metric_templates: [its_device_availability, its_device_metric_all]
     log_templates: [its_device_events]
     dependency_depth: 1
   its_video_quality:
@@ -46,7 +51,7 @@ signal_families:
     log_templates: [its_device_events]
     dependency_depth: 1
   its_collector:
-    alerts: [ITSCollectorDown]
+    alerts: [ITSCollectorDown, ITSCabinetTelemetryLost]
     metric_templates: [its_collector_freshness]
     log_templates: [its_device_events]
     dependency_depth: 0

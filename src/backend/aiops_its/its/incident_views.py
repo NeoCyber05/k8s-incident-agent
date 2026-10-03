@@ -34,6 +34,15 @@ def _topology_state(incident: IncidentCaseModel) -> dict[str, Any]:
     return (incident.context_snapshot or {}).get(SNAPSHOT_KEY) or {}
 
 
+def _is_predictive_name(alert_name: object) -> bool:
+    """Predictive alert rules follow the "...Predicted" naming convention.
+
+    Role dicts carry ``alert_name`` but not the raw Prometheus labels, so we
+    cannot reuse the ``predictive`` label here; see ``its_rules.yml``.
+    """
+    return str(alert_name or "").endswith("Predicted")
+
+
 async def latest_analysis(db: AsyncSession, alert_id: str) -> dict[str, Any] | None:
     """Summary of the newest RCA run for one alert, or ``None`` if never analysed."""
     run = await db.scalar(
@@ -96,9 +105,12 @@ async def list_topology_incidents(
                         "alert_name": role.get("alert_name"),
                         "node_id": role.get("node_id"),
                         "analysis": await latest_analysis(db, alert_id),
+                        "predictive": _is_predictive_name(role.get("alert_name")),
                     }
                     for alert_id, role in root_roles
                 ],
+                "predictive": bool(root_roles)
+                and all(_is_predictive_name(role.get("alert_name")) for _, role in root_roles),
                 "blast_radius": state.get("blast_radius"),
                 "updated_at": state.get("updated_at"),
             }

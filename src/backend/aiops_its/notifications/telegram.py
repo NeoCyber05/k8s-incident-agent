@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from typing import Any, Optional
 import httpx
 
-from aiops_its.alerts.domain import AlertRecord
+from aiops_its.alerts.domain import AlertRecord, is_predictive
 from aiops_its.platform_kernel.config import settings
 from aiops_its.platform_kernel.observability import get_logger
 from aiops_its.rca.domain import RcaReport
@@ -18,18 +18,44 @@ class TelegramDeliveryReceipt:
     retry_after: Optional[float] = None
 
 
+def _status_line(alert: AlertRecord) -> str:
+    if is_predictive(alert) and alert.status.value == "FIRING":
+        return f"🟠 CẢNH BÁO SỚM — {alert.alert_name}"
+    icon = "🔴" if alert.status.value == "FIRING" else "🟢"
+    return f"{icon} {alert.status.value} — {alert.alert_name}"
+
+
 def format_initial_message(alert: AlertRecord, ui_base_url: Optional[str] = None) -> str:
     base_url = (ui_base_url or settings.UI_BASE_URL).rstrip("/")
-    status_icon = "🔴" if alert.status.value == "FIRING" else "🟢"
+    lines = [
+        _status_line(alert),
+        f"Service: {alert.service} / {alert.environment}",
+        f"Severity: {alert.severity}",
+    ]
+    if is_predictive(alert):
+        lines.append("Chưa có sự cố — xu hướng cho thấy sẽ vượt ngưỡng nếu không xử lý.")
+        summary = (alert.annotations or {}).get("summary")
+        if summary:
+            lines.append(f"Dự báo: {summary}")
+    lines += ["", "Status: RCA in progress...", "", f"Details: {base_url}/alerts/{alert.id}"]
+    return "\n".join(lines).strip()
 
-    msg = f"""{status_icon} {alert.status.value} — {alert.alert_name}
-Service: {alert.service} / {alert.environment}
-Severity: {alert.severity}
 
-Status: RCA in progress...
-
-Details: {base_url}/alerts/{alert.id}"""
-    return msg.strip()
+def _symptom_explanation(root_id: str, root_kind: str, radius: Any) -> str | None:
+    """Why the downstream devices are down, derived from the topology only."""
+    devices = [device for device in radius.devices if device != root_id]
+    if not devices:
+        return None
+    switches = ", ".join(radius.switches) or "the PoE switch"
+    listed = ", ".join(devices[:8]) + (f" +{len(devices) - 8}" if len(devices) > 8 else "")
+    mechanism = {
+        "cabinet": f"{switches} lost power with cabinet {root_id}, so PoE to {listed} dropped",
+        "switch": f"{listed} get PoE power and data from {root_id}",
+        "uplink": f"{listed} are powered but unreachable: {root_id} carries the backhaul of {switches}",
+    }.get(root_kind)
+    if mechanism is None:
+        return None
+    return f"Why: {mechanism}. They are symptoms of {root_id}, not separate faults."
 
 
 def _its_context_lines(alert: AlertRecord, top_cause: Optional[dict[str, Any]]) -> list[str]:
@@ -56,6 +82,8 @@ def _its_context_lines(alert: AlertRecord, top_cause: Optional[dict[str, Any]]) 
                 f"Blast radius ({node.id}): {len(radius.devices)} device(s) [{devices}{more}] · "
                 f"site {', '.join(radius.sites)}"
             )
+            if why := _symptom_explanation(node.id, node.kind, radius):
+                lines.append(why)
     except Exception as exc:
         logger.warning(f"ITS blast radius unavailable for notification: {exc}")
     return lines
@@ -63,7 +91,6 @@ def _its_context_lines(alert: AlertRecord, top_cause: Optional[dict[str, Any]]) 
 
 def format_enrichment_message(alert: AlertRecord, report: RcaReport, ui_base_url: Optional[str] = None) -> str:
     base_url = (ui_base_url or settings.UI_BASE_URL).rstrip("/")
-    status_icon = "🔴" if alert.status.value == "FIRING" else "🟢"
 
     top_cause = report.root_causes[0] if report.root_causes else None
     cause_text = f"{top_cause['title']} ({int(top_cause['confidence'] * 100)}%)" if top_cause else "Undetermined"
@@ -76,7 +103,7 @@ def format_enrichment_message(alert: AlertRecord, report: RcaReport, ui_base_url
     its_lines = _its_context_lines(alert, top_cause)
     its_text = ("\n".join(its_lines) + "\n\n") if its_lines else ""
 
-    msg = f"""{status_icon} {alert.status.value} — {alert.alert_name}
+    msg = f"""{_status_line(alert)}
 Service: {alert.service} / {alert.environment}
 Severity: {alert.severity}
 
@@ -145,7 +172,7 @@ class TelegramClient:
             async with httpx.AsyncClient(timeout=self.timeout, transport=self.transport) as client:
                 response = await client.post(url, json=payload)
         except Exception as exc:
-            error = self._redact(str(exc))
+            error = self._redact(str(exc)) or type(exc).__name__
             logger.error(f"Telegram network error: {error}")
             return TelegramDeliveryReceipt(
                 message_id=None,
@@ -266,7 +293,7 @@ class TelegramClient:
             async with httpx.AsyncClient(timeout=req_timeout, transport=self.transport) as client:
                 response = await client.post(f"{self.base_url}/{method}", json=payload)
         except Exception as exc:
-            raise RuntimeError(f"Telegram network error: {self._redact(str(exc))}") from exc
+            raise RuntimeError(f"Telegram network error: {self._redact(str(exc)) or type(exc).__name__}") from exc
         try:
             data = response.json()
         except ValueError as exc:

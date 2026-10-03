@@ -73,7 +73,7 @@ tests:
               summary: "Camera CAM-01 mất tín hiệu RTSP/Ping"
               runbook_hint: check_camera_poe_and_cable
       - eval_time: 40s
-        alertname: ITSSensorOffline
+        alertname: ITSDeviceOffline
         exp_alerts: []
 
   - name: overheating warning then critical
@@ -223,6 +223,68 @@ tests:
         alertname: ITSCameraLensDegradationPredicted
         exp_alerts: []
 
+  - name: silent cabinet monitor raises telemetry lost, not power failure
+    interval: 5s
+    input_series:
+      - series: 'its_cabinet_telemetry_up{cabinet_id="CB-LAB-01",site="lab-vdt",job="its-field-lab",instance="its-field-gateway:9107"}'
+        values: '1 1 0x10'
+    alert_rule_test:
+      - eval_time: 20s
+        alertname: ITSCabinetTelemetryLost
+        exp_alerts: []
+      - eval_time: 45s
+        alertname: ITSCabinetTelemetryLost
+        exp_alerts:
+          - exp_labels:
+              alertname: ITSCabinetTelemetryLost
+              severity: warning
+              domain: its
+              application_id: its-traffic-network
+              service: CB-LAB-01
+              environment: development
+              scope_type: cabinet
+              signal_family: its_collector
+              log_type: its_device_json
+              cabinet_id: CB-LAB-01
+              site: lab-vdt
+              job: its-field-lab
+              instance: its-field-gateway:9107
+            exp_annotations:
+              summary: "Mất telemetry bộ giám sát tủ CB-LAB-01 (lab-vdt) — trạng thái nguồn/nhiệt không xác định"
+              description: "Cabinet monitor stopped reporting (MQTT LWT offline or stale telemetry); power and temperature are unknown, not failed."
+              runbook_hint: check_cabinet_monitor_link
+      - eval_time: 45s
+        alertname: ITSCabinetPowerFailure
+        exp_alerts: []
+
+  - name: field gateway down pages for its own job only
+    interval: 5s
+    input_series:
+      - series: 'up{job="its-devices",instance="its-simulator:9105"}'
+        values: '1x20'
+      - series: 'its_collector_last_poll_timestamp_seconds{source="simulator",job="its-devices",instance="its-simulator:9105"}'
+        values: '0+5x20'
+      - series: 'up{job="its-field-lab",instance="its-field-gateway:9107"}'
+        values: '1 1 0x18'
+    alert_rule_test:
+      - eval_time: 60s
+        alertname: ITSCollectorDown
+        exp_alerts:
+          - exp_labels:
+              alertname: ITSCollectorDown
+              severity: critical
+              domain: its
+              application_id: its-traffic-network
+              service: its-collector
+              environment: development
+              scope_type: collector
+              signal_family: its_collector
+              log_type: its_device_json
+              job: its-field-lab
+            exp_annotations:
+              summary: "ITS collector không thu được telemetry — mọi cảnh báo thiết bị ITS có thể bị mù"
+              runbook_hint: check_its_collector
+
   - name: collector down only when every target of the job is down
     interval: 5s
     input_series:
@@ -282,3 +344,146 @@ tests:
             exp_annotations:
               summary: "ITS collector không thu được telemetry — mọi cảnh báo thiết bị ITS có thể bị mù"
               runbook_hint: check_its_collector
+
+  - name: device metric above critical threshold fires critical, not warning
+    interval: 5s
+    input_series:
+      - series: 'its_device_metric{device_id="VMS-1",device_type="vms",site="s1",cabinet_id="CB-1",metric="pixel_fault_pct",job="its-devices",instance="sim:9105"}'
+        values: '1 1 25x30'
+      - series: 'its_device_metric_threshold{device_id="VMS-1",device_type="vms",site="s1",metric="pixel_fault_pct",label_vi="Điểm ảnh lỗi",unit="%",level="warning",direction="above",job="its-devices",instance="sim:9105"}'
+        values: '5x32'
+      - series: 'its_device_metric_threshold{device_id="VMS-1",device_type="vms",site="s1",metric="pixel_fault_pct",label_vi="Điểm ảnh lỗi",unit="%",level="critical",direction="above",job="its-devices",instance="sim:9105"}'
+        values: '15x32'
+    alert_rule_test:
+      - eval_time: 60s
+        alertname: ITSDeviceMetricWarning
+        exp_alerts: []
+      - eval_time: 60s
+        alertname: ITSDeviceMetricCritical
+        exp_alerts:
+          - exp_labels:
+              alertname: ITSDeviceMetricCritical
+              severity: critical
+              domain: its
+              application_id: its-traffic-network
+              service: VMS-1
+              environment: development
+              scope_type: device
+              signal_family: its_device_metric
+              log_type: its_device_json
+              device_id: VMS-1
+              device_type: vms
+              site: s1
+              cabinet_id: CB-1
+              metric: pixel_fault_pct
+              label_vi: "Điểm ảnh lỗi"
+              unit: "%"
+              job: its-devices
+              instance: sim:9105
+            exp_annotations:
+              summary: "VMS-1: Điểm ảnh lỗi 25.0% vượt ngưỡng nghiêm trọng"
+              runbook_hint: check_device_metric_threshold
+
+  - name: device metric between thresholds fires warning only
+    interval: 5s
+    input_series:
+      - series: 'its_device_metric{device_id="VMS-1",device_type="vms",site="s1",cabinet_id="CB-1",metric="pixel_fault_pct",job="its-devices",instance="sim:9105"}'
+        values: '8x30'
+      - series: 'its_device_metric_threshold{device_id="VMS-1",device_type="vms",site="s1",metric="pixel_fault_pct",label_vi="Điểm ảnh lỗi",unit="%",level="warning",direction="above",job="its-devices",instance="sim:9105"}'
+        values: '5x30'
+      - series: 'its_device_metric_threshold{device_id="VMS-1",device_type="vms",site="s1",metric="pixel_fault_pct",label_vi="Điểm ảnh lỗi",unit="%",level="critical",direction="above",job="its-devices",instance="sim:9105"}'
+        values: '15x30'
+    alert_rule_test:
+      - eval_time: 90s
+        alertname: ITSDeviceMetricCritical
+        exp_alerts: []
+      - eval_time: 90s
+        alertname: ITSDeviceMetricWarning
+        exp_alerts:
+          - exp_labels:
+              alertname: ITSDeviceMetricWarning
+              severity: warning
+              domain: its
+              application_id: its-traffic-network
+              service: VMS-1
+              environment: development
+              scope_type: device
+              signal_family: its_device_metric
+              log_type: its_device_json
+              device_id: VMS-1
+              device_type: vms
+              site: s1
+              cabinet_id: CB-1
+              metric: pixel_fault_pct
+              label_vi: "Điểm ảnh lỗi"
+              unit: "%"
+              job: its-devices
+              instance: sim:9105
+            exp_annotations:
+              summary: "VMS-1: Điểm ảnh lỗi 8.0% vượt ngưỡng cảnh báo"
+              runbook_hint: check_device_metric_threshold
+
+  - name: below-direction metric fires when the value drops under critical
+    interval: 5s
+    input_series:
+      - series: 'its_device_metric{device_id="WX-1",device_type="weather_station",site="s1",cabinet_id="CB-1",metric="visibility_m",job="its-devices",instance="sim:9105"}'
+        values: '900 900 50x30'
+      - series: 'its_device_metric_threshold{device_id="WX-1",device_type="weather_station",site="s1",metric="visibility_m",label_vi="Tầm nhìn",unit="m",level="critical",direction="below",job="its-devices",instance="sim:9105"}'
+        values: '80x32'
+    alert_rule_test:
+      - eval_time: 60s
+        alertname: ITSDeviceMetricCritical
+        exp_alerts:
+          - exp_labels:
+              alertname: ITSDeviceMetricCritical
+              severity: critical
+              domain: its
+              application_id: its-traffic-network
+              service: WX-1
+              environment: development
+              scope_type: device
+              signal_family: its_device_metric
+              log_type: its_device_json
+              device_id: WX-1
+              device_type: weather_station
+              site: s1
+              cabinet_id: CB-1
+              metric: visibility_m
+              label_vi: "Tầm nhìn"
+              unit: "m"
+              job: its-devices
+              instance: sim:9105
+            exp_annotations:
+              summary: "WX-1: Tầm nhìn 50.0m vượt ngưỡng nghiêm trọng"
+              runbook_hint: check_device_metric_threshold
+
+  - name: ups exhaustion predicted while on battery
+    interval: 5s
+    input_series:
+      - series: 'its_cabinet_power_supply_ok{cabinet_id="CB-01",site="nga-tu-so",job="its-devices",instance="its-simulator:9105"}'
+        values: '0x60'
+      # 1.0 -> drains 0.01 per 5s: empty in ~8 minutes, inside the 10m horizon
+      - series: 'its_cabinet_ups_battery_ratio{cabinet_id="CB-01",site="nga-tu-so",job="its-devices",instance="its-simulator:9105"}'
+        values: '1-0.01x60'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: ITSCabinetUpsExhaustionPredicted
+        exp_alerts:
+          - exp_labels:
+              alertname: ITSCabinetUpsExhaustionPredicted
+              severity: critical
+              domain: its
+              application_id: its-traffic-network
+              service: CB-01
+              environment: development
+              scope_type: cabinet
+              signal_family: its_power
+              log_type: its_device_json
+              predictive: "true"
+              cabinet_id: CB-01
+              site: nga-tu-so
+              job: its-devices
+              instance: its-simulator:9105
+            exp_annotations:
+              summary: "Tủ CB-01 đang chạy UPS, dự báo cạn pin trong 10 phút — thiết bị phía sau sẽ mất nguồn"
+              runbook_hint: check_cabinet_circuit_breaker
