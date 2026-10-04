@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import L from 'leaflet';
-import { Circle, MapContainer, Marker, Polyline, Popup, TileLayer, useMap, useMapEvents } from 'react-leaflet';
-import { Cctv, Radio, ServerCog, Cpu, type LucideIcon } from 'lucide-react';
+import { Circle, MapContainer, Marker, Polyline, Popup, TileLayer, Tooltip, useMap, useMapEvents } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
-import type { BlastZone, MapEdge, MapModel, MapNode, MapNodeKind, SiteSummary } from './model';
-import type { ItsIncident } from './types';
+import type { BlastZone, CorridorLine, MapEdge, MapModel, MapNode, MapNodeKind, SiteSummary } from './model';
+import type { ItsHeatPoint, ItsIncident, ItsNodeKind } from './types';
 import { NodePopup } from './NodePopup';
+import { BASEMAP } from './basemap';
+import { iconForKind } from './catalog';
 
 /** A request to move the viewport; `instant` skips the fly animation (deep links on load). */
 export type MapFocus =
@@ -29,23 +30,10 @@ export interface FieldMapProps {
   onSelectNode: (id: string) => void;
   onSelectSite: (id: string) => void;
   initialZoom?: number;
+  corridors?: CorridorLine[];
+  heatPoints?: ItsHeatPoint[];
+  showHeat?: boolean;
 }
-
-// Full-colour street basemap (roads, water, parks, street names baked in) so
-// operators can place a node against the real junction. Esri World Street Map
-// needs no API key; deployments (or an offline tile server) override it with
-// VITE_ITS_TILE_URL, and may add a separate label layer via VITE_ITS_TILE_LABELS_URL.
-const env = import.meta.env as Record<string, string | undefined>;
-const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services';
-export const BASEMAP = {
-  url: env.VITE_ITS_TILE_URL || `${ESRI}/World_Street_Map/MapServer/tile/{z}/{y}/{x}`,
-  labelsUrl: env.VITE_ITS_TILE_LABELS_URL || null,
-  attribution:
-    env.VITE_ITS_TILE_ATTRIBUTION ||
-    'Tiles &copy; Esri &mdash; Esri, HERE, Garmin, &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-  // Street tiles are reliable to z18 everywhere; Leaflet upscales beyond that.
-  maxNativeZoom: Number(env.VITE_ITS_TILE_MAX_NATIVE_ZOOM || 18),
-};
 
 // Keeps node markers and their labels clear of the map edge, zoom control and legend.
 const FIT_OPTIONS: L.FitBoundsOptions = { paddingTopLeft: [80, 72], paddingBottomRight: [80, 96], maxZoom: 16 };
@@ -56,13 +44,6 @@ const HEALTH_COLOR: Record<string, string> = {
   critical: '#e0705f',
   offline: '#d9606e',
   unknown: '#6b7785',
-};
-
-const GLYPH: Record<MapNodeKind, LucideIcon> = {
-  cabinet: ServerCog,
-  camera: Cctv,
-  sensor: Radio,
-  controller: Cpu,
 };
 
 const iconCache = new Map<string, L.DivIcon>();
@@ -111,10 +92,10 @@ function siteIcon(site: SiteSummary): L.DivIcon {
 function markerIcon(node: MapNode, selected: boolean): L.DivIcon {
   const role = node.incident?.role ?? 'none';
   const forecast = node.forecasts.length > 0;
-  const key = `${node.kind}|${node.health}|${role}|${selected}|${forecast}|${node.id}`;
+  const key = `${node.kind}|${node.typeInfo?.icon ?? ''}|${node.health}|${role}|${selected}|${forecast}|${node.id}`;
   const cached = iconCache.get(key);
   if (cached) return cached;
-  const Glyph = GLYPH[node.kind];
+  const Glyph = iconForKind(node.kind, node.typeInfo?.icon);
   const size = node.kind === 'cabinet' ? 30 : 26;
   const glyph = renderToStaticMarkup(<Glyph size={node.kind === 'cabinet' ? 15 : 13} strokeWidth={2} />);
   const html =
@@ -233,8 +214,14 @@ function ZoomTracker({ onZoom }: { onZoom: (zoom: number) => void }) {
   return null;
 }
 
+const INFRA_ROOT_KINDS = new Set<ItsNodeKind>(['cabinet', 'switch', 'uplink']);
+const OUTAGE_ZONE_COLOR = '#e5484d';
+
 function ZoneLayer({ zone, showLabel }: { zone: BlastZone; showLabel: boolean }) {
   const color = zone.tone === 'danger' ? HEALTH_COLOR.offline : HEALTH_COLOR.degraded;
+  // Power, switch and fibre outages drop every device behind them: draw that
+  // blast radius as a solid red ring, single-device faults stay dashed.
+  const outage = zone.tone === 'danger' && zone.rootKind !== null && INFRA_ROOT_KINDS.has(zone.rootKind);
   // The label sits on the circle's northern edge so it never covers devices.
   const labelLat = zone.center.lat + zone.radiusMeters / METERS_PER_DEGREE_LAT;
   const icon = useMemo(() => zoneLabelIcon(zone), [zone]);
@@ -243,8 +230,12 @@ function ZoneLayer({ zone, showLabel }: { zone: BlastZone; showLabel: boolean })
       <Circle
         center={[zone.center.lat, zone.center.lon]}
         radius={zone.radiusMeters}
-        pathOptions={{ color, weight: 1.5, dashArray: '6 6', fillColor: color, fillOpacity: 0.1 }}
-        className="livemap-zone"
+        pathOptions={
+          outage
+            ? { color: OUTAGE_ZONE_COLOR, weight: 2.5, fillColor: OUTAGE_ZONE_COLOR, fillOpacity: 0.16 }
+            : { color, weight: 1.5, dashArray: '6 6', fillColor: color, fillOpacity: 0.1 }
+        }
+        className={outage ? 'livemap-zone livemap-zone-outage' : 'livemap-zone'}
         interactive={false}
       />
       {showLabel ? (
@@ -269,6 +260,40 @@ function EdgeLayer({ edge }: { edge: MapEdge }) {
   );
 }
 
+function CorridorLayer({ line }: { line: CorridorLine }) {
+  const color = HEALTH_COLOR[line.health] ?? HEALTH_COLOR.unknown;
+  return (
+    <Polyline
+      positions={line.path.map((point) => [point.lat, point.lon] as [number, number])}
+      pathOptions={{ color, weight: 5, opacity: 0.55, lineCap: 'round' }}
+      className="livemap-corridor"
+    >
+      <Tooltip sticky>{line.name}</Tooltip>
+    </Polyline>
+  );
+}
+
+function HeatLayer({ points }: { points: ItsHeatPoint[] }) {
+  return (
+    <>
+      {points.map((point) => (
+        <Circle
+          key={`heat-${point.node_id}`}
+          center={[point.lat, point.lon]}
+          radius={60 + 140 * point.weight}
+          pathOptions={{
+            stroke: false,
+            fillColor: point.weight > 0.66 ? '#e5484d' : point.weight > 0.33 ? '#f08c3a' : '#f5c84b',
+            fillOpacity: 0.18 + 0.32 * point.weight,
+          }}
+          className="livemap-heat"
+          interactive={false}
+        />
+      ))}
+    </>
+  );
+}
+
 export function FieldMap({
   model,
   incidents,
@@ -278,6 +303,9 @@ export function FieldMap({
   onSelectNode,
   onSelectSite,
   initialZoom = 14,
+  corridors = [],
+  heatPoints = [],
+  showHeat = false,
 }: FieldMapProps) {
   const [zoom, setZoom] = useState(initialZoom);
   const detail = zoom >= DETAIL_ZOOM;
@@ -331,6 +359,8 @@ export function FieldMap({
       ) : null}
       <ZoomTracker onZoom={setZoom} />
       <ViewportController model={model} focus={focus} openNodePopup={openNodePopup} />
+      {!detail && corridors.map((line) => <CorridorLayer key={line.id} line={line} />)}
+      {showHeat ? <HeatLayer points={heatPoints} /> : null}
       {model.zones.map((zone) => (
         <ZoneLayer key={zone.incidentId} zone={zone} showLabel={detail} />
       ))}

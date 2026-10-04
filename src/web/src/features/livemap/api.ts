@@ -1,4 +1,11 @@
-import type { ItsFieldStateResponse, ItsIncidentListResponse, ItsTopologyResponse } from './types';
+import type {
+  ItsCorridorResponse,
+  ItsFieldStateResponse,
+  ItsHeatmapResponse,
+  ItsIncidentListResponse,
+  ItsNodeAssessment,
+  ItsTopologyResponse,
+} from './types';
 
 const API_BASE = '/api/v1/its';
 
@@ -19,9 +26,16 @@ async function getJson<T>(path: string): Promise<T> {
 export const fetchItsTopology = () => getJson<ItsTopologyResponse>('/topology');
 export const fetchItsFieldState = () => getJson<ItsFieldStateResponse>('/state');
 export const fetchItsActiveIncidents = () => getJson<ItsIncidentListResponse>('/incidents?status=ACTIVE&limit=50');
+export const fetchItsNodeAssessment = (nodeId: string) =>
+  getJson<ItsNodeAssessment>(`/nodes/${encodeURIComponent(nodeId)}/assessment`);
+export const fetchItsCorridors = () => getJson<ItsCorridorResponse>('/corridors');
+export const fetchItsHeatmap = (hours = 168) => getJson<ItsHeatmapResponse>(`/heatmap?hours=${hours}`);
 
 export const itsQueryKeys = {
   topology: ['its', 'topology'] as const,
   state: ['its', 'state'] as const,
   incidents: ['its', 'incidents', 'active'] as const,
+  assessment: (nodeId: string) => ['its', 'assessment', nodeId] as const,
+  corridors: ['its', 'corridors'] as const,
+  heatmap: (hours: number) => ['its', 'heatmap', hours] as const,
 };

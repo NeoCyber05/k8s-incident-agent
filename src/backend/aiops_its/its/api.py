@@ -31,9 +31,9 @@ def _require_enabled() -> None:
 @its_router.get("/topology")
 async def get_topology() -> dict[str, Any]:
     _require_enabled()
-    from aiops_its.its.topology import load_configured_topology
+    from aiops_its.its.topology import get_configured_topology
 
-    topology = load_configured_topology()
+    topology = await get_configured_topology()
     return {"nodes": [node.as_public_dict() for node in topology.nodes()]}
 
 
@@ -46,9 +46,9 @@ async def get_field_state() -> dict[str, Any]:
 
     from aiops_its.its.health import FieldTrends, query_trends, score_node
     from aiops_its.its.live import query_live_state
-    from aiops_its.its.topology import load_configured_topology
+    from aiops_its.its.topology import get_configured_topology
 
-    topology = load_configured_topology()
+    topology = await get_configured_topology()
     observed_at = datetime.now(timezone.utc).isoformat()
     live_result, trends_result = await asyncio.gather(
         query_live_state(settings.PROMETHEUS_URL),
@@ -73,6 +73,58 @@ async def get_field_state() -> dict[str, Any]:
             **score_node(topology, live, trends, node.id).as_dict(),
         }
     return {"observed_at": observed_at, "available": True, "nodes": nodes}
+
+
+@its_router.get("/nodes/{node_id}/assessment")
+async def get_node_assessment(node_id: str) -> dict[str, Any]:
+    """The agent's topology verdict for one node: Patient-0, healthy upstream, blast radius.
+
+    Runs the same ``locate_its_upstream_failure`` tool the incident and chat
+    agents call, so the map shows exactly what the agent concluded.
+    """
+    _require_enabled()
+    from aiops_its.agent.tools.its import LocateItsUpstreamFailureTool
+    from aiops_its.its.topology import get_configured_topology
+
+    topology = await get_configured_topology()
+    if node_id not in topology or topology.node(node_id).kind == "site":
+        raise HTTPException(status_code=404, detail="unknown ITS field node")
+    result = await LocateItsUpstreamFailureTool(topology=topology).safe_execute(node_id=node_id)
+    data = dict(result.data or {})
+    data.pop("excerpt", None)
+    return {
+        "node_id": node_id,
+        "available": result.status == "success",
+        "summary": result.summary,
+        "suspected_root": data.get("suspected_root"),
+        "root_kind": data.get("root_kind"),
+        "remote_remediation_applicable": bool(data.get("remote_remediation_applicable")),
+        "healthy_upstream": data.get("healthy_upstream") or [],
+        "recommended_action": data.get("recommended_action"),
+        "blast_radius": data.get("blast_radius"),
+    }
+
+
+@its_router.get("/corridors")
+async def get_corridors() -> dict[str, Any]:
+    _require_enabled()
+    from aiops_its.its.corridors import load_corridors
+    from aiops_its.its.topology import get_configured_topology
+
+    return {"corridors": load_corridors(await get_configured_topology())}
+
+
+@its_router.get("/heatmap")
+async def get_failure_heatmap(
+    hours: int = Query(168, ge=1, le=24 * 30),
+    db: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Alert frequency per node over the last ``hours`` (deduplicated alert records)."""
+    _require_enabled()
+    from aiops_its.its.heatmap import failure_heatmap
+    from aiops_its.its.topology import get_configured_topology
+
+    return await failure_heatmap(db, await get_configured_topology(), hours=hours)
 
 
 @its_router.get("/incidents")

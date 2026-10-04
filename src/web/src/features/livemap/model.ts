@@ -1,16 +1,20 @@
 import type {
   GeoPoint,
+  ItsCorridor,
+  ItsDeviceTypeInfo,
   ItsFieldStateResponse,
   ItsForecast,
   ItsGrade,
   ItsHealth,
   ItsIncident,
+  ItsNodeKind,
   ItsNodeState,
   ItsScoreComponent,
   ItsTopologyNode,
 } from './types';
+import { deviceMetricKey, metricLevel } from './catalog';
 
-export type MapNodeKind = 'cabinet' | 'camera' | 'sensor' | 'controller';
+export type MapNodeKind = string; // 'cabinet' or a device-type code
 export type ZoneTone = 'danger' | 'warning';
 
 export interface NodeIncidentLink {
@@ -22,8 +26,11 @@ export interface NodeIncidentLink {
 export interface MapNode {
   id: string;
   kind: MapNodeKind;
+  typeInfo: ItsDeviceTypeInfo | null;
   site: string;
   siteName: string;
+  /** Site telemetry comes from physical devices via the field gateway, not the simulator. */
+  realTelemetry: boolean;
   geo: GeoPoint;
   health: ItsHealth;
   reasons: string[];
@@ -61,6 +68,8 @@ export interface BlastZone {
   center: GeoPoint;
   radiusMeters: number;
   tone: ZoneTone;
+  /** Kind of the failed root; cabinet/switch/uplink outages take a whole group down. */
+  rootKind: ItsNodeKind | null;
 }
 
 export interface NetworkLink {
@@ -188,9 +197,11 @@ export function buildMapModel(
     const live = stateFor(state, node.id);
     nodes.push({
       id: node.id,
-      kind: node.kind === 'cabinet' ? 'cabinet' : (node.device_type ?? 'camera'),
+      kind: node.kind === 'cabinet' ? 'cabinet' : (node.device_type ?? 'device'),
+      typeInfo: node.type ?? null,
       site: node.site,
       siteName: siteName(node.site),
+      realTelemetry: byId.get(node.site)?.attributes.telemetry_source === 'real',
       geo: node.geo,
       health: live.health,
       reasons: live.reasons,
@@ -238,6 +249,7 @@ export function buildMapModel(
       center: zone.center,
       radiusMeters: zone.radiusMeters,
       tone: rootHealth === 'degraded' ? 'warning' : 'danger',
+      rootKind: radius.root_kind ?? null,
     });
   }
 
@@ -291,6 +303,29 @@ export function buildMapModel(
   };
 }
 
+export interface CorridorLine {
+  id: string;
+  name: string;
+  health: ItsHealth;
+  path: GeoPoint[];
+}
+
+const HEALTH_RANK: Record<string, number> = { online: 0, unknown: 1, degraded: 2, critical: 3, offline: 4 };
+
+/** Corridors with fewer than two resolved sites have no line to draw and are dropped. */
+export function buildCorridorLines(corridors: ItsCorridor[], sites: SiteSummary[]): CorridorLine[] {
+  const byId = new Map(sites.map((site) => [site.id, site]));
+  return corridors.flatMap((corridor) => {
+    const members = corridor.sites.map((id) => byId.get(id)).filter((site): site is SiteSummary => Boolean(site));
+    if (members.length < 2) return [];
+    const health = members.reduce<ItsHealth>(
+      (worst, site) => ((HEALTH_RANK[site.health] ?? 0) > (HEALTH_RANK[worst] ?? 0) ? site.health : worst),
+      'online',
+    );
+    return [{ id: corridor.id, name: corridor.name, health, path: members.map((site) => site.geo) }];
+  });
+}
+
 function boundsOf(points: GeoPoint[]): [[number, number], [number, number]] | null {
   if (points.length === 0) return null;
   return [
@@ -329,12 +364,35 @@ export function formatEta(seconds: number): string {
   return `${round1(seconds / 86400)} ngày`;
 }
 
-export const KIND_LABEL: Record<MapNodeKind, string> = {
+const LEGACY_KIND_LABEL: Record<string, string> = {
   cabinet: 'Tủ kỹ thuật',
   camera: 'Camera',
   sensor: 'Cảm biến',
   controller: 'Bộ điều khiển',
 };
+
+export function kindLabel(node: Pick<MapNode, 'kind' | 'typeInfo'>): string {
+  if (node.kind === 'cabinet') return LEGACY_KIND_LABEL.cabinet;
+  return node.typeInfo?.label_vi ?? LEGACY_KIND_LABEL[node.kind] ?? node.kind;
+}
+
+export interface MapLayer {
+  kind: MapNodeKind;
+  label: string;
+  icon: string | null;
+}
+
+/** Layer toggles for the kinds actually on the map: cabinets first, then device types by label. */
+export function mapLayers(model: MapModel): MapLayer[] {
+  const byKind = new Map<string, MapLayer>();
+  for (const node of model.nodes) {
+    if (!byKind.has(node.kind)) byKind.set(node.kind, { kind: node.kind, label: kindLabel(node), icon: node.typeInfo?.icon ?? null });
+  }
+  const cabinet = byKind.get('cabinet');
+  byKind.delete('cabinet');
+  const devices = [...byKind.values()].sort((a, b) => a.label.localeCompare(b.label, 'vi'));
+  return cabinet ? [cabinet, ...devices] : devices;
+}
 
 export interface MetricRow {
   label: string;
@@ -387,6 +445,15 @@ export function metricRows(node: MapNode): MetricRow[] {
         tone: (m.its_camera_frame_drop_ratio ?? 0) > 0.1 ? 'warning' : undefined,
       },
     );
+  }
+  for (const spec of node.typeInfo?.metrics ?? []) {
+    const value = m[deviceMetricKey(spec.key)];
+    const level = value === undefined ? 'ok' : metricLevel(spec, value);
+    rows.push({
+      label: spec.label_vi,
+      value: fmt(value, 1, spec.unit),
+      tone: level === 'critical' ? 'danger' : level === 'warning' ? 'warning' : undefined,
+    });
   }
   return rows;
 }

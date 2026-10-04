@@ -10,13 +10,16 @@ vi.hoisted(() => {
 });
 import { render } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { FieldMap } from './FieldMap';
-import { buildMapModel } from './model';
+import { FieldMap, type FieldMapProps } from './FieldMap';
+import { buildCorridorLines, buildMapModel } from './model';
 import { powerOutageIncident, powerOutageState, topologyFixture } from './fixtures';
 
 const model = buildMapModel(topologyFixture, powerOutageState, [powerOutageIncident]);
 
-function renderMap(initialZoom: number) {
+function renderMap(
+  initialZoom: number,
+  overrides: Partial<Pick<FieldMapProps, 'corridors' | 'heatPoints' | 'showHeat'>> = {},
+) {
   return render(
     <MemoryRouter>
       <div style={{ width: 800, height: 600 }}>
@@ -29,6 +32,7 @@ function renderMap(initialZoom: number) {
           onSelectNode={() => undefined}
           onSelectSite={() => undefined}
           initialZoom={initialZoom}
+          {...overrides}
         />
       </div>
     </MemoryRouter>,
@@ -48,6 +52,10 @@ describe('FieldMap (Leaflet in jsdom)', () => {
     expect(container.textContent).toContain('Vùng ảnh hưởng · CB-01');
     expect(container.textContent).toContain('3 thiết bị');
     expect(container.querySelector('.livemap-site')).toBeNull();
+    // Cabinet power loss takes the whole group down: solid red ring, not dashed.
+    const zone = container.querySelector('path.livemap-zone-outage');
+    expect(zone?.getAttribute('stroke')).toBe('#e5484d');
+    expect(zone?.getAttribute('stroke-dasharray')).toBeNull();
   });
 
   it('collapses devices into one marker per intersection at overview zoom', () => {
@@ -57,5 +65,15 @@ describe('FieldMap (Leaflet in jsdom)', () => {
     expect(sites.map((site) => site.textContent)).toEqual(['Ngã Tư Sở0/3', 'Ngã Tư Vọng0/1']);
     expect(sites[0].getAttribute('data-incident')).toBe('true');
     expect(sites[0].getAttribute('data-health')).toBe('offline');
+  });
+
+  it('draws corridors at overview zoom and the heat layer when enabled', () => {
+    const { container } = renderMap(14, {
+      corridors: buildCorridorLines([{ id: 'c1', name: 'Test', sites: ['nga-tu-so', 'nga-tu-vong'] }], model.sites),
+      heatPoints: [{ node_id: 'CAM-01', lat: 21.003, lon: 105.82, count: 4, weight: 1 }],
+      showHeat: true,
+    });
+    expect(container.querySelectorAll('path.livemap-corridor')).toHaveLength(1);
+    expect(container.querySelectorAll('path.livemap-heat')).toHaveLength(1);
   });
 });
