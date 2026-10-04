@@ -7,7 +7,17 @@ otelcol.receiver.otlp "default" {
   }
 
   output {
-    logs = [otelcol.processor.attributes.otlp_logs.input]
+    logs   = [otelcol.processor.attributes.otlp_logs.input]
+    traces = [otelcol.exporter.otlp.tempo.input]
+  }
+}
+
+otelcol.exporter.otlp "tempo" {
+  client {
+    endpoint = "tempo:4317"
+    tls {
+      insecure = true
+    }
   }
 }
 

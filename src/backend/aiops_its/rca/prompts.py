@@ -14,6 +14,7 @@ CRITICAL INSTRUCTIONS AND SAFETY RULES:
 7. LANGUAGE REQUIREMENT: You MUST answer strictly in Vietnamese (Tiếng Việt) for all narrative text fields (`summary`, `root_causes.title`, `root_causes.explanation`, `suggested_actions.action`, `suggested_actions.reason`, and `missing_data`). Technical identifiers, service names, error types (e.g. 5xx, DBConnectionPoolTimeout), and metric names may remain in English where standard.
 8. RUNBOOK GROUNDING: If the Evidence Bundle contains RUNBOOK items, prioritize using the verified mitigation procedures and steps described in the Runbook to ground your `suggested_actions`.
 9. PATTERN NOVELTY & SPIKE GROUNDING: When analyzing LOG evidence, give highest priority to log items or templates tagged with `[NEW_PATTERN]` (novel anomalies) and `[SPIKE]` (frequency anomalies). Treat `[NORMAL]` patterns as operational background noise unless explicitly correlated with firing alert symptoms.
+10. TRACE GROUNDING: TRACE evidence lists spans of one request. A span tagged `[ROOT-ERROR]` is where the error originated; prefer it over its callers as the root cause and cite its `ev-trace-...` id. `[SLOW]` spans explain latency alerts: name the slowest downstream hop and its duration.
 """
 
 

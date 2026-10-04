@@ -82,6 +82,17 @@ def _build_agent_thoughts_and_tools(
                     "summary": f"Query Loki log stream '{t_id}' (profile: {log_type}) for service '{service}'.",
                 })
 
+        elif t_type == "TRACE":
+            key = f"trace:{params.get('trace_id')}"
+            if key not in seen_keys:
+                seen_keys.add(key)
+                tool_calls.append({
+                    "tool": "query_tempo_traces",
+                    "args": {"service": service, "trace_id": params.get("trace_id")},
+                    "status": "success",
+                    "summary": f"Query Tempo for error/slow traces of '{service}'.",
+                })
+
         elif t_type == "RUNBOOK":
             key = f"runbook:{service}"
             if key not in seen_keys:
