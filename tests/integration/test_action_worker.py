@@ -15,7 +15,12 @@ from aiops_its.actions.executors.base import ExecutorResult
 from aiops_its.actions.models import ActionRequestModel
 from aiops_its.actions.repository import ActionRepository
 from aiops_its.actions.service import ActionService, PreconditionGateway
-from aiops_its.actions.worker import ActionWorker, VerificationResult
+from aiops_its.actions.worker import (
+    ActionWorker,
+    ObservedChangeVerifier,
+    RoutingVerifier,
+    VerificationResult,
+)
 from aiops_its.platform_kernel.database import Base
 
 import aiops_its.actions.models  # noqa: F401
@@ -162,3 +167,37 @@ async def test_worker_uses_transition_recorder(session_factory, runner):
     assert ActionState.EXECUTING in recorded_states
     assert ActionState.VERIFYING in recorded_states
     assert ActionState.SUCCEEDED in recorded_states
+
+
+@pytest.mark.asyncio
+async def test_routing_verifier_uses_route_then_default(runner):
+    routed = AsyncMock()
+    routed.verify = AsyncMock(return_value=VerificationResult(conclusive=True, succeeded=False, evidence=["x"]))
+    verifier = RoutingVerifier({"scale_workload": routed}, default=ObservedChangeVerifier())
+
+    class Req:
+        action_name = "scale_workload"
+        id = "r1"
+
+    result = await verifier.verify(Req(), ExecutorResult(changed=True))
+    assert result.evidence == ["x"]
+    Req.action_name = "other"
+    result = await verifier.verify(Req(), ExecutorResult(changed=True, identity={"name": "api"}))
+    assert result.succeeded and result.evidence == ["api"]
+
+
+@pytest.mark.asyncio
+async def test_worker_persists_verification_evidence(session_factory, runner):
+    request = await approved_request(session_factory)
+    verifier = AsyncMock()
+    verifier.verify = AsyncMock(
+        return_value=VerificationResult(conclusive=True, succeeded=False, evidence=["api: still 0/3 ready"])
+    )
+    worker = ActionWorker(session_factory, runner=runner, verifier=verifier)
+    await worker.run_once()
+    async with session_factory() as session:
+        loaded = await ActionRepository(session).get(request.id)
+    assert loaded.state is ActionState.FAILED
+    assert loaded.failure_code == ActionFailureCode.VERIFICATION_FAILED
+    assert loaded.execution.verification_evidence_refs == ("api: still 0/3 ready",)
+    assert loaded.execution.completed_at is not None

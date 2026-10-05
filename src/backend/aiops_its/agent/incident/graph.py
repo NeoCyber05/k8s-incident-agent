@@ -30,6 +30,49 @@ from aiops_its.rca.trace import (
     TraceRecorder,
 )
 
+ITS_UPSTREAM_TOOL = "locate_its_upstream_failure"
+
+# Alert label keys naming an ITS topology node, most specific first.
+_ITS_NODE_LABEL_KEYS = ("device_id", "switch_id", "uplink_id", "cabinet_id")
+
+# Runbook keywords for the kind of node that turned out to be Patient-0.
+_ITS_RUNBOOK_QUERY_BY_KIND = {
+    "cabinet": "ITSCabinetPowerFailure cabinet power UPS",
+    "uplink": "ITSUplinkDown uplink fiber switch",
+    "switch": "ITSSwitchDown switch uplink",
+    "device": "ITSCameraOffline device offline PoE",
+}
+
+
+def is_its_alert(alert: Any) -> bool:
+    """ITS field alerts carry ``domain``/``subsystem: its`` or an ``ITS*`` name."""
+    labels = getattr(alert, "labels", None) or {}
+    if any(str(labels.get(key, "")).strip().lower() == "its" for key in ("domain", "subsystem")):
+        return True
+    return str(getattr(alert, "alert_name", "") or "").upper().startswith("ITS")
+
+
+def its_alert_node(alert: Any) -> str | None:
+    """Topology node an ITS alert names; None for non-field alerts such as ITSCollectorDown."""
+    labels = getattr(alert, "labels", None) or {}
+    candidates = [str(labels.get(key) or "").strip() for key in _ITS_NODE_LABEL_KEYS]
+    candidates.append(str(getattr(alert, "service", "") or "").strip())
+    try:
+        from aiops_its.its.topology import load_configured_topology
+
+        topology = load_configured_topology()
+    except Exception:  # pragma: no cover - missing or invalid topology file
+        return next((candidate for candidate in candidates if candidate), None)
+    return next((candidate for candidate in candidates if candidate in topology), None)
+
+
+def _its_runbook_query(alert: Any, upstream: dict[str, Any] | None) -> str:
+    suspected = (upstream or {}).get("suspected_root") or {}
+    root_kind = (upstream or {}).get("root_kind")
+    if suspected and root_kind in _ITS_RUNBOOK_QUERY_BY_KIND:
+        return f"{_ITS_RUNBOOK_QUERY_BY_KIND[root_kind]} {suspected.get('reason', '')}".strip()
+    return f"{alert.alert_name} {alert.service}"
+
 
 def _record_trace(state: IncidentGraphState, draft: TraceEventDraft) -> None:
     recorder = state.get("trace_recorder")
@@ -179,6 +222,8 @@ def build_incident_graph(
             "max_iterations": max_investigation_iterations,
             "pending_tool_calls": [],
             "agent_thoughts": [],
+            "executed_tools": [],
+            "its_upstream": None,
             "status": "investigation_prepared",
         }
 
@@ -211,13 +256,63 @@ def build_incident_graph(
                 "status": "reasoning_completed",
             }
 
+        alert = state["alert"]
+        executed = set(state.get("executed_tools", []))
         # Check if we have already retrieved runbook knowledge
         has_runbook = any(item.type == "RUNBOOK" for item in bundle.items)
 
-        # In iteration 0: if no runbook in evidence yet, trigger search_runbooks
-        if iteration == 0 and not has_runbook and resolved_tool_registry.get("search_runbooks"):
-            alert = state["alert"]
-            query_terms = f"{alert.alert_name} {alert.service}"
+        # ITS field alert: trace the topology upstream to find Patient-0 before
+        # anything else, so a symptom device is never blamed for a cabinet,
+        # switch or uplink fault. The runbook search then targets Patient-0.
+        its_node = its_alert_node(alert) if is_its_alert(alert) else None
+        its_pending = bool(
+            its_node
+            and ITS_UPSTREAM_TOOL not in executed
+            and resolved_tool_registry.get(ITS_UPSTREAM_TOOL)
+        )
+        if its_pending:
+            pending_calls.append({"tool": ITS_UPSTREAM_TOOL, "args": {"node_id": its_node}})
+            thoughts.append(
+                f"Step {iteration + 1}: ITS field alert on {its_node}; tracing topology upstream "
+                "(switch, cabinet power, uplink) to find Patient-0..."
+            )
+            _record_trace(
+                state,
+                TraceEventDraft(
+                    phase="investigation",
+                    kind=TraceEventKind.RATIONALE,
+                    status=TraceEventStatus.COMPLETED,
+                    rationale_summary=(
+                        f"ITS field alert on {its_node}: locate the most upstream failed dependency "
+                        "before attributing the fault to the alerting device."
+                    ),
+                ),
+            )
+        elif its_node and ITS_UPSTREAM_TOOL in executed:
+            upstream = state.get("its_upstream") or {}
+            suspected = upstream.get("suspected_root")
+            if suspected and "search_runbooks" not in executed:
+                role = (
+                    "the alerting node itself"
+                    if suspected.get("node_id") == its_node
+                    else f"upstream of {its_node}, which is only a symptom"
+                )
+                thoughts.append(
+                    f"Patient-0 is {suspected.get('node_id')} ({suspected.get('reason')}), {role}; "
+                    f"{len((upstream.get('blast_radius') or {}).get('devices', []))} device(s) in the blast radius."
+                )
+
+        if (
+            not its_pending
+            and not has_runbook
+            and "search_runbooks" not in executed
+            and resolved_tool_registry.get("search_runbooks")
+        ):
+            query_terms = (
+                _its_runbook_query(alert, state.get("its_upstream"))
+                if its_node
+                else f"{alert.alert_name} {alert.service}"
+            )
             pending_calls.append(
                 {
                     "tool": "search_runbooks",
@@ -277,10 +372,13 @@ def build_incident_graph(
         iteration = int(state.get("iteration", 0))
 
         existing_ids = {item.id for item in bundle.items}
+        executed = list(state.get("executed_tools", []))
+        its_upstream = state.get("its_upstream")
 
         for call in pending_calls:
             tool_name = call["tool"]
             args = call.get("args", {})
+            executed.append(tool_name)
             _record_trace(
                 state,
                 TraceEventDraft(
@@ -310,9 +408,25 @@ def build_incident_graph(
                 ),
             )
 
+            if tool_name == ITS_UPSTREAM_TOOL and result.status == "success":
+                its_upstream = {
+                    key: (result.data or {}).get(key)
+                    for key in (
+                        "node_id",
+                        "suspected_root",
+                        "root_kind",
+                        "remote_remediation_applicable",
+                        "healthy_upstream",
+                        "blast_radius",
+                    )
+                }
+
             if result.evidence_items:
                 for item in result.evidence_items:
-                    if item.id not in existing_ids:
+                    if item.id in existing_ids:
+                        # The tool re-reads live state; keep the freshest copy.
+                        bundle.items = [item if existing.id == item.id else existing for existing in bundle.items]
+                    else:
                         bundle.items.append(item)
                         existing_ids.add(item.id)
 
@@ -330,6 +444,8 @@ def build_incident_graph(
             "bundle": bundle,
             "findings": findings,
             "pending_tool_calls": [],
+            "executed_tools": executed,
+            "its_upstream": its_upstream,
             "iteration": iteration + 1,
             "status": "tools_executed",
         }

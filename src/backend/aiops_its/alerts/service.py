@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from sqlalchemy.exc import IntegrityError, OperationalError
 
-from aiops_its.alerts.domain import AlertRecord
+from aiops_its.alerts.domain import AlertRecord, AlertStatus
 from aiops_its.alerts.repository import AlertRepository
 from aiops_its.alerts.schemas import WebhookIngestionResponse
 from aiops_its.chat_sessions.correlation import CorrelationInput, IncidentCorrelationPolicy
@@ -125,6 +125,71 @@ class AlertService:
         self.incident_repo = IncidentRepository(session)
         self.incident_policy = IncidentCorrelationPolicy(
             use_alertmanager_group_key=settings.INCIDENT_USE_ALERTMANAGER_GROUP_KEY
+        )
+        self._its_coordinator = None
+
+    def _its(self):
+        """Topology-aware ITS coordinator, only when the module is enabled."""
+        if not settings.ITS_MODULE_ENABLED:
+            return None
+        if self._its_coordinator is None:
+            # Local import keeps the generic ingestion path free of ITS config loading.
+            from aiops_its.its.incidents import ItsIncidentCoordinator
+
+            self._its_coordinator = ItsIncidentCoordinator(self.session)
+        return self._its_coordinator
+
+    def _correlate(self, alert: AlertRecord, group_key: Optional[str]) -> tuple[str, str]:
+        """Return (correlation_key, incident_title) for an alert."""
+        coordinator = self._its()
+        context = coordinator.context_for(alert.labels) if coordinator is not None else None
+        correlation_key = self.incident_policy.key_for(
+            CorrelationInput(
+                fingerprint=alert.fingerprint,
+                target_id=alert.labels.get("application_id") or alert.service,
+                labels=alert.labels,
+                alertmanager_group_key=group_key,
+                topology_scope=context.scope if context is not None else None,
+            )
+        )
+        title = f"{alert.service} · {alert.alert_name}"
+        if context is not None:
+            site = coordinator.topology.node(context.site_id)
+            title = f"{site.display_name or site.id} · {title}"
+        return correlation_key, title
+
+    async def _reconcile_its(
+        self,
+        alert: AlertRecord,
+        incident_id: Optional[str],
+        wake_kinds: Set[WorkKind],
+        *,
+        rca_already_started: bool = False,
+    ):
+        coordinator = self._its()
+        if coordinator is None or incident_id is None or coordinator.context_for(alert.labels) is None:
+            return None
+        result = await coordinator.reconcile(incident_id, alert.last_seen_at)
+        for promoted_id in result.promoted:
+            if rca_already_started and promoted_id == alert.id:
+                continue
+            await self._start_promoted_rca(promoted_id, wake_kinds)
+        return result
+
+    async def _start_promoted_rca(self, alert_id: str, wake_kinds: Set[WorkKind]) -> None:
+        """A former ITS symptom outlived its cause: analyse and notify it on its own."""
+        alert = await self.repo.get_by_id(alert_id)
+        if alert is None or alert.status != AlertStatus.FIRING:
+            return
+        next_version = await self.rca_repo.get_next_analysis_version(alert.id)
+        run = RcaRun.create(alert_id=alert.id, analysis_version=next_version)
+        await self.rca_repo.save_run(run)
+        wake_kinds.add(WorkKind.RCA)
+        await self._enqueue_notification(
+            alert=alert,
+            run_id=run.id,
+            phase=NotificationPhase.INITIAL,
+            wake_kinds=wake_kinds,
         )
 
     async def ingest_alertmanager_payload(self, payload: Dict[str, Any]) -> WebhookIngestionResponse:
@@ -248,6 +313,8 @@ class AlertService:
                         )
                         if incident is not None and incident.status == IncidentStatus.RECOVERY_PENDING:
                             wake_kinds.add(WorkKind.CHAT_SESSION)
+                        if incident is not None:
+                            await self._reconcile_its(existing_alert, incident.id, wake_kinds)
                         resolved += 1
                         if transition.should_enqueue_resolved:
                             latest_run = await self.rca_repo.get_latest_run_for_alert(
@@ -284,26 +351,31 @@ class AlertService:
                     # Always persist last_seen_at / content snapshot updates.
                     await self.repo.save(existing_alert)
 
-                    correlation_key = self.incident_policy.key_for(
-                        CorrelationInput(
-                            fingerprint=existing_alert.fingerprint,
-                            target_id=existing_alert.labels.get("application_id") or existing_alert.service,
-                            labels=existing_alert.labels,
-                            alertmanager_group_key=norm.alertmanager_group_key,
-                        )
-                    )
+                    correlation_key, title = self._correlate(existing_alert, norm.alertmanager_group_key)
                     attachment = await self.incident_repo.attach_alert(
                         alert=existing_alert,
                         correlation_key=correlation_key,
-                        title=f"{existing_alert.service} · {existing_alert.alert_name}",
+                        title=title,
                         now=existing_alert.last_seen_at,
                     )
                     if attachment.created:
                         wake_kinds.add(WorkKind.CHAT_SESSION)
+                    its_result = await self._reconcile_its(
+                        existing_alert,
+                        attachment.incident.id,
+                        wake_kinds,
+                        rca_already_started=transition.should_start_rca,
+                    )
 
                     if transition.should_start_rca and await self._held_by_manual_lab_run(
                         existing_alert.labels
                     ):
+                        accepted += 1
+                    elif transition.should_start_rca and its_result is not None and its_result.is_symptom(
+                        existing_alert.id
+                    ):
+                        # Downstream symptom of an upstream ITS cause: attached as
+                        # evidence, without its own RCA run or notification.
                         accepted += 1
                     elif transition.should_start_rca:
                         next_version = await self.rca_repo.get_next_analysis_version(
@@ -340,24 +412,19 @@ class AlertService:
                     )
                     await self.repo.save(new_alert)
 
-                    correlation_key = self.incident_policy.key_for(
-                        CorrelationInput(
-                            fingerprint=new_alert.fingerprint,
-                            target_id=new_alert.labels.get("application_id") or new_alert.service,
-                            labels=new_alert.labels,
-                            alertmanager_group_key=norm.alertmanager_group_key,
-                        )
-                    )
+                    correlation_key, title = self._correlate(new_alert, norm.alertmanager_group_key)
                     attachment = await self.incident_repo.attach_alert(
                         alert=new_alert,
                         correlation_key=correlation_key,
-                        title=f"{new_alert.service} · {new_alert.alert_name}",
+                        title=title,
                         now=new_alert.last_seen_at,
                     )
                     if attachment.created:
                         wake_kinds.add(WorkKind.CHAT_SESSION)
+                    its_result = await self._reconcile_its(new_alert, attachment.incident.id, wake_kinds)
+                    is_its_symptom = its_result is not None and its_result.is_symptom(new_alert.id)
 
-                    if not await self._held_by_manual_lab_run(new_alert.labels):
+                    if not is_its_symptom and not await self._held_by_manual_lab_run(new_alert.labels):
                         new_run = RcaRun.create(alert_id=new_alert.id, analysis_version=1)
                         await self.rca_repo.save_run(new_run)
                         await self._enqueue_notification(

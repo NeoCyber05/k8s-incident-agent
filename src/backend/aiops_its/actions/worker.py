@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Protocol
@@ -50,6 +51,17 @@ class ObservedChangeVerifier:
             return VerificationResult(conclusive=True, succeeded=False, evidence=[])
         evidence = [str(result.identity.get("name") or request.id)]
         return VerificationResult(conclusive=True, succeeded=True, evidence=evidence)
+
+
+class RoutingVerifier:
+    """Pick a verifier per action name; everything else uses ``default``."""
+
+    def __init__(self, routes: Mapping[str, ActionVerifier], default: ActionVerifier) -> None:
+        self.routes = dict(routes)
+        self.default = default
+
+    async def verify(self, request: ActionRequest, result: ExecutorResult) -> VerificationResult:
+        return await self.routes.get(request.action_name, self.default).verify(request, result)
 
 
 class ActionWorker:
@@ -182,5 +194,11 @@ class ActionWorker:
         else:
             request.failure_code = ActionFailureCode.VERIFICATION_FAILED
             request.transition_to(ActionState.FAILED)
+        await repo.complete_execution(
+            request.id,
+            completed_at=datetime.now(timezone.utc),
+            evidence=verification.evidence,
+            failure_code=request.failure_code,
+        )
         request.claimed_at = None
         return await repo.save(request)

@@ -1,11 +1,11 @@
 import time
-from prometheus_client import CollectorRegistry, Counter, Histogram, REGISTRY, generate_latest, CONTENT_TYPE_LATEST
+from prometheus_client import CollectorRegistry, Counter, Histogram, generate_latest, CONTENT_TYPE_LATEST
 
 
 class MetricsTracker:
     def __init__(self, service_name: str = "sample-service", registry: CollectorRegistry | None = None):
         self.service_name = service_name
-        self.registry = registry if registry is not None else REGISTRY
+        self.registry = registry if registry is not None else CollectorRegistry()
 
         self.requests_total = Counter(
             "http_requests_total",

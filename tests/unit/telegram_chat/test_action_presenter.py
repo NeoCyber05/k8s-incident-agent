@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import pytest
 
 from aiops_its.actions.domain import (
+    ActionExecution,
     ActionProposalSource,
     ActionRequest,
     ActionRisk,
@@ -94,6 +95,20 @@ def test_action_card_contains_safety_context_and_only_allowed_controls():
     ] == [
         "Xem bằng chứng & thay đổi dự kiến",
         "Tiếp tục duyệt",
+        "Từ chối",
+    ]
+
+
+def test_its_field_action_card_names_the_change_on_the_approve_button():
+    request = _action_request(action_name="its_reset_poe_port", state=ActionState.AWAITING_APPROVAL)
+    view = render_action_card(
+        request,
+        ActionCardCallbacks(approve_begin="ac:approve", reject_begin="ac:reject"),
+        now=request.created_at,
+    )
+    assert "Reset cổng PoE thiết bị ITS" in view.text
+    assert [button["text"] for row in view.reply_markup["inline_keyboard"] for button in row] == [
+        "✅ Approve Reset PoE",
         "Từ chối",
     ]
 
@@ -198,6 +213,16 @@ def test_escape_markup_and_no_secrets():
     assert "<script>" not in view.text
     assert "&lt;script&gt;" in view.text or "<" not in view.text
     assert "SUPER_SECRET_VALUE" not in view.text
+
+
+def test_terminal_card_lists_verification_evidence():
+    request = _action_request(state=ActionState.FAILED)
+    request.execution = ActionExecution(
+        attempts=1, executor="its", verification_evidence_refs=("CAM-01: vẫn offline sau 45s",)
+    )
+    view = render_action_card(request, callbacks=ActionCardCallbacks(), now=UTC_NOW)
+    assert "Kết quả kiểm chứng" in view.text
+    assert "CAM-01: vẫn offline sau 45s" in view.text
 
 
 def test_render_approval_confirmation():

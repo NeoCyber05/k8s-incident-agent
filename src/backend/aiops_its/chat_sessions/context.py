@@ -9,6 +9,7 @@ from typing import Any, Optional
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from aiops_its.agent.chat.graph import is_its_request
 from aiops_its.agent.tools import (
     ToolRegistry,
     build_system_tool_registry,
@@ -22,6 +23,7 @@ from aiops_its.chat_sessions.domain import (
 )
 from aiops_its.chat_sessions.persistence import IncidentAlertModel
 from aiops_its.chat_sessions.repository import IncidentRepository
+from aiops_its.platform_kernel.config import settings
 from aiops_its.rca.repository import RcaRepository
 from aiops_its.targets.models import OperationalTargetContext
 from aiops_its.targets.resolver import OperationalTargetResolver
@@ -145,6 +147,10 @@ class SessionContextBuilder:
         action_service: Any | None = None,
     ) -> ResolvedSessionContext:
         target = await self._resolve_exact_target(session, message)
+        if target is not None and settings.ITS_MODULE_ENABLED and is_its_request(message):
+            # Field devices are not operational targets: a target-scoped registry has
+            # no ITS tools, so answer field questions from system scope instead.
+            target = None
         registry = (
             build_target_tool_registry(
                 target,
@@ -161,6 +167,7 @@ class SessionContextBuilder:
                 target_resolver=self.target_resolver,
                 runbooks_dir=self.runbooks_dir,
                 alert_client=self.alert_client,
+                action_service=action_service,
             )
         )
         return ResolvedSessionContext(

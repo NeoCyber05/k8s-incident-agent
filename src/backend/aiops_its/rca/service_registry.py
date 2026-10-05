@@ -57,7 +57,9 @@ def _safe_id(value: str) -> str:
 
 _METRIC_TEMPLATE_ID_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _METRIC_PLACEHOLDER_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
-_METRIC_QUERY_PARAMS = frozenset({"service", "environment", "application", "host", "region"})
+_METRIC_QUERY_PARAMS = frozenset(
+    {"service", "environment", "application", "host", "region", "metric_key"}
+)
 
 
 @dataclass(frozen=True)

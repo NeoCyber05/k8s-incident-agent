@@ -5,10 +5,13 @@ from typing import Literal
 from fastapi import FastAPI, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response as PlainResponse
+from opentelemetry import trace
+from opentelemetry.trace import SpanKind, Status, StatusCode
 from pydantic import BaseModel, Field
 
 from sample_service.metrics import MetricsTracker
 from sample_service.logging import setup_logger
+from sample_service.tracing import setup_tracing
 
 logger = setup_logger()
 
@@ -34,7 +37,9 @@ def create_app(
     service_name: str = "sample-service",
     environment: str = "development",
     metrics_tracker: MetricsTracker | None = None,
+    tracer: trace.Tracer | None = None,
 ) -> FastAPI:
+    tracer = tracer or setup_tracing(service_name, environment)
     app = FastAPI(title=service_name, version="0.1.0")
 
     tracker = metrics_tracker if metrics_tracker is not None else MetricsTracker(service_name=service_name)
@@ -61,12 +66,23 @@ def create_app(
 
         request.state.request_id = request_id
 
-        response = await call_next(request)
-        duration = time.time() - start_time
-        duration_ms = round(duration * 1000, 2)
+        if request.url.path in ("/metrics", "/health", "/demo/failure-mode"):
+            return await call_next(request)
 
-        # Skip recording metrics for internal telemetry & control endpoints
-        if request.url.path not in ("/metrics", "/health", "/demo/failure-mode"):
+        with tracer.start_as_current_span(
+            f"{request.method} {request.url.path}", kind=SpanKind.SERVER
+        ) as span:
+            span.set_attribute("http.method", request.method)
+            span.set_attribute("http.route", request.url.path)
+            span.set_attribute("request.id", request_id)
+            response = await call_next(request)
+            span.set_attribute("http.status_code", response.status_code)
+            if response.status_code >= 500:
+                span.set_status(Status(StatusCode.ERROR, f"HTTP {response.status_code}"))
+
+            duration = time.time() - start_time
+            duration_ms = round(duration * 1000, 2)
+
             tracker.record_request(response.status_code, duration)
             logger.info(
                 f"{request.method} {request.url.path} -> {response.status_code} ({duration_ms}ms)",
@@ -128,36 +144,51 @@ def create_app(
     async def do_work(request: Request):
         req_id = getattr(request.state, "request_id", "unknown")
 
-        if state.current_mode == "high_error":
-            logger.error(
-                "Database connection pool exhausted: timeout waiting for connection after 3000ms",
-                extra={
-                    "request_id": req_id,
-                    "error_type": "DBConnectionPoolTimeout",
-                    "path": "/work",
-                    "status_code": 500,
-                },
-            )
-            return JSONResponse(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                content={
-                    "type": "https://errors.aiops.dev/db-connection-pool-timeout",
-                    "title": "Internal Server Error",
-                    "status": 500,
-                    "detail": "Database connection pool exhausted: timeout waiting for connection after 3000ms",
-                    "instance": "/work",
-                    "error": "DBConnectionPoolTimeout",
-                },
-            )
+        with tracer.start_as_current_span("db.query", kind=SpanKind.CLIENT) as db_span:
+            db_span.set_attribute("db.system", "postgresql")
 
-        if state.current_mode == "high_latency":
-            # Sleep 1.2s to trigger latency histogram quantile threshold (> 1s)
-            await asyncio.sleep(1.2)
-            return {"status": "completed", "mode": "high_latency", "message": "Work processed with high latency"}
+            if state.current_mode == "high_error":
+                logger.error(
+                    "Database connection pool exhausted: timeout waiting for connection after 3000ms",
+                    extra={
+                        "request_id": req_id,
+                        "error_type": "DBConnectionPoolTimeout",
+                        "path": "/work",
+                        "status_code": 500,
+                    },
+                )
+                db_span.add_event(
+                    "exception",
+                    {
+                        "exception.type": "DBConnectionPoolTimeout",
+                        "exception.message": "timeout waiting for connection after 3000ms",
+                    },
+                )
+                db_span.set_status(Status(StatusCode.ERROR, "DBConnectionPoolTimeout"))
+                return JSONResponse(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    content={
+                        "type": "https://errors.aiops.dev/db-connection-pool-timeout",
+                        "title": "Internal Server Error",
+                        "status": 500,
+                        "detail": "Database connection pool exhausted: timeout waiting for connection after 3000ms",
+                        "instance": "/work",
+                        "error": "DBConnectionPoolTimeout",
+                    },
+                )
 
-        # Normal mode
-        await asyncio.sleep(0.01)
-        return {"status": "completed", "mode": "normal", "message": "Work processed successfully"}
+            if state.current_mode == "high_latency":
+                # Sleep 1.2s to trigger latency histogram quantile threshold (> 1s)
+                await asyncio.sleep(1.2)
+                return {
+                    "status": "completed",
+                    "mode": "high_latency",
+                    "message": "Work processed with high latency",
+                }
+
+            # Normal mode
+            await asyncio.sleep(0.01)
+            return {"status": "completed", "mode": "normal", "message": "Work processed successfully"}
 
     return app
 

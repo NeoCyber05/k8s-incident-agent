@@ -32,6 +32,19 @@ skills:
     requires_all: [scale_workload]
     optional: []
 
+  triage-its-field-incident:
+    personas: [chat, rca]
+    effect: read-only
+    requires_all: [locate_its_upstream_failure, inspect_its_field_state]
+    optional: [inspect_its_topology, compute_its_blast_radius, query_its_metric_history, query_its_device_events, list_its_incidents, inspect_its_incident, search_runbooks]
+
+  propose-its-field-action:
+    personas: [chat]
+    effect: may-propose
+    requires_all: [locate_its_upstream_failure]
+    requires_any: [its_reset_poe_port, its_reboot_device, its_create_field_work_order]
+    optional: []
+
   aiopslab-observe:
     personas: [benchmark]
     effect: read-only

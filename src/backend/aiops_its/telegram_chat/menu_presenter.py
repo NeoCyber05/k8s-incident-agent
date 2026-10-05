@@ -35,6 +35,8 @@ def render_command_center(
     current_target: OperationalTargetSummary | None,
     incident_count: int,
     pending_count: int,
+    *,
+    its_enabled: bool = False,
 ) -> TelegramView:
     """Render the main Guided Command Center dashboard."""
     if current_target is not None:
@@ -47,7 +49,8 @@ def render_command_center(
         f"{target_line}\n"
         f"🚨 Sự cố đang mở: <b>{incident_count}</b>\n"
         f"⏳ Hành động chờ duyệt: <b>{pending_count}</b>\n\n"
-        "Chọn một tác vụ bên dưới để điều hướng:"
+        + ("📡 Tình trạng ITS: camera, cảm biến, tủ, switch, uplink\n\n" if its_enabled else "")
+        + "Chọn một tác vụ bên dưới để điều hướng:"
     )
 
     reply_markup = {
@@ -62,6 +65,8 @@ def render_command_center(
             ],
         ]
     }
+    if its_enabled:
+        reply_markup["inline_keyboard"].append([{"text": "📡 Tình trạng ITS", "callback_data": "menu:its"}])
     return TelegramView(text=text, reply_markup=reply_markup)
 
 

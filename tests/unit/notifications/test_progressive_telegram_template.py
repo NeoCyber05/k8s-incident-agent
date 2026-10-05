@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 import pytest
 
-from aiops_its.alerts.domain import AlertRecord
+from aiops_its.alerts.domain import AlertRecord, is_predictive
 from aiops_its.notifications.telegram import (
     format_enrichment_message,
     format_initial_message,
@@ -21,6 +21,35 @@ def sample_alert():
         severity="critical",
         starts_at=datetime(2026, 9, 12, 10, 0, 0, tzinfo=timezone.utc),
     )
+
+
+def _predictive_alert():
+    return AlertRecord.raise_alert(
+        fingerprint="fp-pred",
+        alert_name="ITSCabinetOverheatPredicted",
+        service="CB-01",
+        environment="development",
+        severity="warning",
+        starts_at=datetime(2026, 10, 4, 10, 0, tzinfo=timezone.utc),
+        labels={"domain": "its", "predictive": "true", "cabinet_id": "CB-01"},
+        annotations={"summary": "Tủ CB-01 dự báo quá nhiệt: đạt 66°C sau 10 phút nếu giữ xu hướng"},
+    )
+
+
+def test_is_predictive_reads_label(sample_alert):
+    assert is_predictive(_predictive_alert())
+    assert not is_predictive(sample_alert)
+
+
+def test_initial_message_marks_early_warning():
+    msg = format_initial_message(_predictive_alert(), ui_base_url="https://aiops.internal")
+    assert msg.startswith("🟠 CẢNH BÁO SỚM")
+    assert "Chưa có sự cố" in msg
+    assert "dự báo quá nhiệt" in msg
+
+
+def test_initial_message_for_outage_unchanged(sample_alert):
+    assert format_initial_message(sample_alert).startswith("🔴 FIRING")
 
 
 @pytest.fixture

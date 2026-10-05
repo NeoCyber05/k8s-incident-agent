@@ -1,0 +1,19 @@
+{
+  "batches": [
+    {
+      "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "sample-service"}}]},
+      "scopeSpans": [
+        {
+          "spans": [
+            {"traceId": "AAAAAAAAAAAAAAAAAAAAAQ==", "spanId": "AAAAAAAAAAE=", "name": "GET /work", "kind": "SPAN_KIND_SERVER",
+             "startTimeUnixNano": "1759550400000000000", "endTimeUnixNano": "1759550403100000000",
+             "status": {"code": "STATUS_CODE_ERROR", "message": "HTTP 500"}},
+            {"traceId": "AAAAAAAAAAAAAAAAAAAAAQ==", "spanId": "AAAAAAAAAAI=", "parentSpanId": "AAAAAAAAAAE=", "name": "db.query",
+             "kind": "SPAN_KIND_CLIENT", "startTimeUnixNano": "1759550400050000000", "endTimeUnixNano": "1759550403050000000",
+             "status": {"code": "STATUS_CODE_ERROR", "message": "DBConnectionPoolTimeout"}}
+          ]
+        }
+      ]
+    }
+  ]
+}

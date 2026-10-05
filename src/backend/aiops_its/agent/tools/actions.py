@@ -120,7 +120,8 @@ def build_action_proposal_tools(
     registry = build_default_action_registry()
     tools: list[AgentTool] = [ProposeScaleWorkloadTool(action_service, context=context)]
     for definition in registry.list():
-        if definition.name == "scale_workload":
+        # ITS field actions target devices, not workloads: see agent/tools/its.py.
+        if definition.name == "scale_workload" or definition.executor_kind == "its":
             continue
 
         class _Generated(ActionProposalTool):

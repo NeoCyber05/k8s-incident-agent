@@ -585,7 +585,11 @@ class EvidenceCollector:
         pattern_analyzer: Optional[LogPatternAnalyzer] = None,
         evidence_gateway: Optional[Any] = None,
         trace_sink: Optional[Callable[[TraceEventDraft], None]] = None,
+        its_evidence_provider: Optional[Any] = None,
+        trace_client: Optional[Any] = None,
     ):
+        self.its_evidence_provider = its_evidence_provider
+        self.trace_client = trace_client
         self.prom_client = prom_client or PrometheusEvidenceClient()
         self.registry = registry or load_configured_log_profiles()
         self.service_defaults = dict(service_defaults or {})
@@ -891,6 +895,68 @@ class EvidenceCollector:
                     status=TraceEventStatus.FAILED,
                     tool=tool,
                     summary=f"Loki query '{t_id}' failed.",
+                )
+
+        # IT services: error/slow spans in the window locate the failing hop.
+        # ITS field devices emit no spans, so their alerts skip this source.
+        if getattr(settings, "TRACE_EVIDENCE_ENABLED", False) and str(
+            alert.labels.get("domain", "")
+        ).lower() != "its":
+            tool = "tempo.search"
+            emit(
+                kind=TraceEventKind.TOOL_ACTION,
+                status=TraceEventStatus.RUNNING,
+                tool=tool,
+                args={"service": alert.service, "window": window},
+            )
+            try:
+                if self.trace_client is None:
+                    from aiops_its.rca.traces import TempoEvidenceClient
+
+                    self.trace_client = TempoEvidenceClient()
+                items = await self.trace_client.collect(alert.service, start_time, end_time)
+                bundle.items.extend(items)
+                observe(tool, items)
+            except Exception as ex:
+                logger.warning(f"Tempo trace evidence failed: {ex}")
+                if "TEMPO" not in bundle.unavailable_sources:
+                    bundle.unavailable_sources.append("TEMPO")
+                emit(
+                    kind=TraceEventKind.OBSERVATION,
+                    status=TraceEventStatus.FAILED,
+                    tool=tool,
+                    summary="Tempo trace query failed.",
+                )
+
+        # ITS field alerts carry a deterministic topology/live-state item that
+        # the model can cite for Patient-0 and blast-radius reasoning.
+        if getattr(settings, "ITS_MODULE_ENABLED", False) and str(
+            alert.labels.get("domain", "")
+        ).lower() == "its":
+            tool = "its_topology_context"
+            emit(
+                kind=TraceEventKind.TOOL_ACTION,
+                status=TraceEventStatus.RUNNING,
+                tool=tool,
+                args={"service": alert.service, "site": alert.labels.get("site"), "window": window},
+            )
+            try:
+                if self.its_evidence_provider is None:
+                    from aiops_its.its.evidence import ItsTopologyEvidenceProvider
+
+                    self.its_evidence_provider = ItsTopologyEvidenceProvider()
+                items = await self.its_evidence_provider.collect(alert.labels, window)
+                bundle.items.extend(items)
+                observe(tool, items)
+            except Exception as ex:
+                logger.warning(f"ITS topology evidence failed: {ex}")
+                if "ITS_TOPOLOGY" not in bundle.unavailable_sources:
+                    bundle.unavailable_sources.append("ITS_TOPOLOGY")
+                emit(
+                    kind=TraceEventKind.OBSERVATION,
+                    status=TraceEventStatus.FAILED,
+                    tool=tool,
+                    summary="ITS topology context collection failed.",
                 )
 
         # If live Loki logs were collected, prefer real log streams over static benchmark fixtures

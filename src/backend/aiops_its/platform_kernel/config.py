@@ -83,6 +83,8 @@ class Settings(BaseSettings):
 
     PROMETHEUS_URL: str = "http://localhost:9090"
     LOKI_URL: str = "http://localhost:3100"
+    TEMPO_URL: str = "http://localhost:3200"
+    TRACE_EVIDENCE_ENABLED: bool = False
     LOG_PROFILES_PATH: str | None = None
     LOG_PATTERNS_PATH: str | None = None
     LAB_SUITES_PATH: str | None = None
@@ -217,6 +219,26 @@ class Settings(BaseSettings):
     ONCALL_ENABLED: bool = False
     ONCALL_WEBHOOK_URL: str | None = None
     ONCALL_TIMEOUT_SECONDS: float = 5.0
+
+    # ITS / IoT field-device module. Opt-in so the generic alert-to-RCA flow is
+    # unchanged unless the topology-aware correlation is explicitly enabled.
+    ITS_MODULE_ENABLED: bool = False
+    ITS_TOPOLOGY_PATH: str | None = None
+    ITS_CORRIDORS_PATH: str | None = None
+    ITS_INHIBITION_RULES_PATH: str | None = None
+    ITS_SYMPTOM_PROMOTION_GRACE_SECONDS: int = Field(default=60, ge=0, le=86400)
+    ITS_SIMULATOR_URL: str = "http://its-simulator:9106"
+    # Field gateway for sites with telemetry_source: real (same API as the simulator).
+    ITS_FIELD_GATEWAY_URL: str = "http://its-field-gateway:9108"
+    # "yaml": topology comes from ITS_TOPOLOGY_PATH only (tests, offline tools).
+    # "db": topology comes from the its_inventory table, editable via the API.
+    ITS_INVENTORY_BACKEND: Literal["yaml", "db"] = "yaml"
+    # Bearer token for inventory writes; empty disables all writes.
+    ITS_INVENTORY_ADMIN_TOKEN: str = ""
+    # Closed-loop verification of ITS field actions. Must stay below the
+    # 60s execution lease in ActionWorker so a slow verify is never re-claimed.
+    ITS_ACTION_VERIFY_TIMEOUT_SECONDS: float = Field(default=45.0, gt=0, le=55)
+    ITS_ACTION_VERIFY_INTERVAL_SECONDS: float = Field(default=5.0, gt=0, le=30)
 
     # UI Settings
     UI_BASE_URL: str = "http://localhost:3000"

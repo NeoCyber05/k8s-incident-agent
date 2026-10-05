@@ -92,6 +92,20 @@ class SubmitMitigationArgs(_StrictArgs):
     pass
 
 
+_ITS_NODE_ID = r"^[A-Za-z0-9][A-Za-z0-9_.-]*$"
+
+
+class ItsDeviceActionArgs(_StrictArgs):
+    device_id: str = Field(min_length=1, max_length=64, pattern=_ITS_NODE_ID)
+
+
+class ItsWorkOrderArgs(_StrictArgs):
+    node_id: str = Field(min_length=1, max_length=64, pattern=_ITS_NODE_ID)
+    category: Literal["power", "cooling", "network", "device_hardware", "optics", "other"]
+    priority: Literal["P1", "P2", "P3"]
+    summary: str = Field(min_length=1, max_length=512)
+
+
 class ActionNotRegistered(KeyError):
     """Raised when an action name or version is not registered."""
 
@@ -161,6 +175,10 @@ def _write(
 
 
 _WORKLOAD_KINDS = {"resource_kinds": ["Deployment", "StatefulSet"]}
+_ITS_DEVICE_KINDS = {"resource_kinds": ["Camera", "Sensor", "Controller", "FieldDevice"]}
+_ITS_FIELD_NODE_KINDS = {
+    "resource_kinds": ["Cabinet", "Switch", "Uplink", "Camera", "Sensor", "Controller", "FieldDevice"]
+}
 
 
 def build_default_action_registry() -> ActionRegistry:
@@ -318,6 +336,36 @@ def build_default_action_registry() -> ActionRegistry:
             executor_kind="aiopslab",
             required_capability="aiopslab.runtime.submit",
             verification_kind="benchmark_submission",
+        ),
+        _write(
+            name="its_reset_poe_port",
+            arguments_schema=ItsDeviceActionArgs,
+            risk=ActionRisk.LOW,
+            risk_explanation="Power-cycles one switch PoE port; the attached field device reboots (about 1 minute outage).",
+            executor_kind="its",
+            required_capability="its.field.poe_reset",
+            verification_kind="its_device_up",
+            target_constraints=_ITS_DEVICE_KINDS,
+        ),
+        _write(
+            name="its_reboot_device",
+            arguments_schema=ItsDeviceActionArgs,
+            risk=ActionRisk.MEDIUM,
+            risk_explanation="Reboots a field camera or sensor; its video or counting data is lost while it restarts.",
+            executor_kind="its",
+            required_capability="its.field.reboot",
+            verification_kind="its_device_up",
+            target_constraints=_ITS_DEVICE_KINDS,
+        ),
+        _write(
+            name="its_create_field_work_order",
+            arguments_schema=ItsWorkOrderArgs,
+            risk=ActionRisk.LOW,
+            risk_explanation="Opens a field maintenance work order; nothing in the field changes until a crew is dispatched.",
+            executor_kind="its",
+            required_capability="its.field.work_order",
+            verification_kind="its_work_order_created",
+            target_constraints=_ITS_FIELD_NODE_KINDS,
         ),
     ):
         registry.register(definition)

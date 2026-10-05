@@ -131,6 +131,7 @@ describe('live incident and RCA events', () => {
   it('maps incident.updated to incident queries', () => {
     expect(queryKeysForSseEvent('incident.updated', { incident_id: 'i-1' })).toEqual([
       { queryKey: ['incidents'] },
+      { queryKey: ['its', 'incidents'] },
     ]);
   });
 

@@ -13,7 +13,7 @@ try:
 except ImportError:  # pragma: no cover
     END = START = StateGraph = None  # type: ignore[assignment]
 
-from aiops_its.agent.chat.schemas import ChatDecision
+from aiops_its.agent.chat.schemas import ChatDecision, ChatToolCall
 from aiops_its.agent.chat.state import ChatGraphState
 from aiops_its.agent.tools.base import ToolResult
 
@@ -64,6 +64,29 @@ _OPERATIONAL_TERMS = (
 )
 
 _REMEDIATION_TERMS = ("xu ly", "khoi phuc", "sua loi", "fix", "remediat", "recover")
+
+# ITS field-device vocabulary. Matched as whole words on the accent-folded text;
+# short words that collide once accents are dropped ("tủ" vs "từ"/"tự") are
+# matched on the accented text instead.
+_ITS_TERMS_FOLDED = re.compile(
+    r"\b(?:cameras?|cam bien|sensors?|switch(?:es)?|poe|nga tu|nga-tu-\w+|nhiet do|temperature|"
+    r"mat dien|mat nguon|power outage|ups|bitrate|fps|khung hinh|ong kinh|lens|cap quang|fiber|fibre|"
+    r"uplink|tu ky thuat|tu dien|cabinets?|den giao thong|traffic light|iot)\b"
+)
+_ITS_TERMS_RAW = re.compile(r"(?<!\w)(?:tủ|quạt)(?!\w)")
+_ITS_NODE_ID = re.compile(r"\b(?:cam|iot|cb|sw|fiber)-[a-z0-9]+(?:-[a-z0-9]+)*\b")
+_ITS_ALERT_NAME = re.compile(r"\bITS[A-Z]\w+")
+
+_ITS_WHY_TERMS = (
+    "tai sao", "vi sao", "why", "nguyen nhan", "root cause", "patient", "chet", "hong", "offline",
+    "down", "mat ket noi", "mat tin hieu", "khong len", "reset", "reboot", "khoi dong lai",
+)
+_ITS_INCIDENT_TERMS = ("su co", "incident")
+_ITS_IMPACT_TERMS = ("blast radius", "anh huong", "impact", "neu", "what if")
+_ITS_HISTORY_TERMS = ("lich su", "history", "xu huong", "trend", "bao lau", "chap chon", "flap")
+ITS_UPSTREAM_TOOL = "locate_its_upstream_failure"
+ITS_POE_RESET_TOOL = "its_reset_poe_port"
+_ITS_PROPOSAL_TOOLS = frozenset({"its_reset_poe_port", "its_reboot_device", "its_create_field_work_order"})
 
 # Some models echo the decision schema ("kind: respond\nmessage: ...\ntool_calls: []")
 # into the streamed answer; the operator must only see the message text.
@@ -122,15 +145,48 @@ def _fold_text(value: str) -> str:
     )
 
 
+def is_its_request(message: str) -> bool:
+    """Whether the request is about ITS field devices rather than Kubernetes workloads."""
+    folded = _fold_text(message)
+    return bool(
+        _ITS_TERMS_FOLDED.search(folded)
+        or _ITS_NODE_ID.search(folded)
+        or _ITS_TERMS_RAW.search(message.casefold())
+        or _ITS_ALERT_NAME.search(message)
+    )
+
+
 def request_requires_evidence(message: str) -> bool:
     """Return whether the request asks for a claim about live operations."""
     folded = _fold_text(message)
-    return any(term in folded for term in _OPERATIONAL_TERMS)
+    return any(term in folded for term in _OPERATIONAL_TERMS) or is_its_request(message)
+
+
+def _select_its_tool(message: str) -> str:
+    folded = _fold_text(message)
+    names_node = bool(_ITS_NODE_ID.search(folded))
+    if any(term in folded for term in _ITS_HISTORY_TERMS):
+        return "query_its_metric_history" if names_node else "inspect_its_field_state"
+    if names_node and any(term in folded for term in _ITS_WHY_TERMS):
+        return ITS_UPSTREAM_TOOL
+    if any(term in folded for term in _ITS_IMPACT_TERMS):
+        return "compute_its_blast_radius" if names_node else "inspect_its_field_state"
+    if any(term in folded for term in _ITS_INCIDENT_TERMS) or _ITS_ALERT_NAME.search(message):
+        return "list_its_incidents"
+    return "inspect_its_field_state"
 
 
 def select_evidence_tools(message: str, tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Narrow the first grounded check to the most relevant data source."""
     folded = _fold_text(message)
+    its_tools = [tool for tool in tools if "_its_" in f"_{_tool_schema_name(tool)}_"]
+    if its_tools and is_its_request(message):
+        # Field devices live outside Kubernetes: never answer them with pod/metric queries.
+        chosen = _select_its_tool(message)
+        selected = [tool for tool in its_tools if _tool_schema_name(tool) == chosen]
+        if not selected:
+            selected = [tool for tool in its_tools if _tool_schema_name(tool) == "inspect_its_field_state"]
+        return selected or its_tools
     if any(term in folded for term in ("mo phong", "simulation", "lab", "fault injection")):
         chosen = "inspect_lab_runs"
     elif any(term in folded for term in ("trace", "jaeger", "opentelemetry")):
@@ -247,6 +303,53 @@ def _tool_schema_name(tool: dict[str, Any]) -> str:
     return str(tool.get("function", {}).get("name", ""))
 
 
+def its_poe_reset_offer(state: ChatGraphState, tool_registry: Any) -> ChatDecision | None:
+    """Offer an approval-gated PoE reset once topology blamed the device itself.
+
+    ``locate_its_upstream_failure`` already proved the switch, cabinet power and
+    uplink healthy, so the operator gets the approval card with the diagnosis
+    instead of having to ask again. Nothing runs until a human approves it.
+    """
+    if not is_its_request(state["message"]):
+        return None
+    tool = tool_registry.get(ITS_POE_RESET_TOOL)
+    if tool is None or getattr(tool, "mode", "read") != "write":
+        return None
+    observations = _operational_observations(state)
+    if any(item["name"] in _ITS_PROPOSAL_TOOLS for item in observations):
+        return None
+    for item in reversed(observations):
+        data = item.get("data") or {}
+        recommended = data.get("recommended_action") or {}
+        if (
+            item["name"] != ITS_UPSTREAM_TOOL
+            or item["status"] != "success"
+            or not data.get("remote_remediation_applicable")
+            or recommended.get("tool") != ITS_POE_RESET_TOOL
+        ):
+            continue
+        device_id = recommended["device_id"]
+        switch_id, port = recommended.get("switch_id"), recommended.get("switch_port")
+        location = f"cổng {port} của switch {switch_id}" if switch_id and port else "cổng PoE"
+        healthy = ", ".join(data.get("healthy_upstream") or []) or "các thiết bị phía trên"
+        reason = (
+            f"{device_id} unreachable while its upstream dependencies are healthy ({healthy}); "
+            f"suspected PoE/firmware hang. Power-cycle {location}."
+        )
+        return ChatDecision(
+            kind="call_tool",
+            message=f"{healthy} vẫn hoạt động tốt; nghi {device_id} bị treo PoE. Tạo đề xuất reset {location} để bạn phê duyệt.",
+            tool_calls=[
+                ChatToolCall(
+                    id=f"its-offer-{device_id}"[:128],
+                    name=ITS_POE_RESET_TOOL,
+                    arguments={"device_id": device_id, "reason": reason[:512]},
+                )
+            ],
+        )
+    return None
+
+
 def _partition_calls(tool_registry: Any, calls: list[Any]) -> tuple[list[Any], list[Any], list[Any]]:
     activation = [call for call in calls if call.name == "load_skill"]
     write = [
@@ -303,6 +406,15 @@ def build_chat_graph(
                 "status": "decision_ready",
             }
         require_tool = bool(state.get("requires_evidence")) and not _operational_observations(state)
+        offer = None if require_tool else its_poe_reset_offer(state, tool_registry)
+        if offer is not None:
+            _emit(state, "agent_message", {"content": offer.message})
+            return {
+                "decision": offer,
+                "pending_tool_calls": offer.tool_calls,
+                "decision_turns": decision_turns + 1,
+                "status": "decision_ready",
+            }
         available_tools = list(tool_registry.to_llm_tools())
         load_schemas = [tool for tool in available_tools if _tool_schema_name(tool) == "load_skill"]
         domain_schemas = [tool for tool in available_tools if _tool_schema_name(tool) != "load_skill"]

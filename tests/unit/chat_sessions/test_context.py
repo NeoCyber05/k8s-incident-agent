@@ -21,6 +21,7 @@ from aiops_its.chat_sessions.persistence import (
     IncidentAlertModel,
     IncidentCaseModel,
 )
+from aiops_its.platform_kernel.config import settings
 from aiops_its.platform_kernel.database import Base
 from aiops_its.rca.domain import RcaReport, RcaRun, RcaState
 from aiops_its.rca.repository import RcaRepository
@@ -79,6 +80,18 @@ async def test_system_scope_exposes_discovery_without_deep_tools(session_factory
     assert resolved.tool_registry.get("list_operational_targets") is not None
     assert resolved.tool_registry.get("inspect_target_health") is not None
     assert resolved.tool_registry.get("query_target_logs") is None
+
+
+@pytest.mark.asyncio
+async def test_system_scope_can_propose_its_field_actions(session_factory, mock_target_resolver, monkeypatch):
+    monkeypatch.setattr(settings, "ITS_MODULE_ENABLED", True)
+    builder = SessionContextBuilder(session_factory, target_resolver=mock_target_resolver)
+    system_session = ChatSession.new_adhoc("web-operator", NOW, SessionScope(type=ScopeType.SYSTEM))
+
+    resolved = await builder.build(system_session, "CAM-02 mất hình", action_service=AsyncMock())
+    assert resolved.tool_registry.get("locate_its_upstream_failure") is not None
+    assert resolved.tool_registry.get("its_reset_poe_port") is not None
+    assert resolved.tool_registry.get("scale_workload") is None
 
 
 @pytest.mark.asyncio

@@ -29,7 +29,19 @@ ACTION_LOCALIZED_TITLES: dict[str, str] = {
     "submit_benchmark_localization": "Nộp kết quả định vị nguyên nhân",
     "submit_benchmark_analysis": "Nộp kết quả phân tích sự cố",
     "submit_benchmark_mitigation": "Nộp kết quả khắc phục sự cố",
+    "its_reset_poe_port": "Reset cổng PoE thiết bị ITS",
+    "its_reboot_device": "Khởi động lại thiết bị ITS",
+    "its_create_field_work_order": "Tạo phiếu sửa chữa",
 }
+
+# Field actions name the change on the button itself so a phone operator knows
+# what they approve; the second confirmation step still applies.
+APPROVE_BUTTON_LABELS: dict[str, str] = {
+    "its_reset_poe_port": "✅ Approve Reset PoE",
+    "its_reboot_device": "✅ Approve Reboot",
+    "its_create_field_work_order": "✅ Approve Work Order",
+}
+DEFAULT_APPROVE_BUTTON_LABEL = "Tiếp tục duyệt"
 
 RISK_BADGES: dict[ActionRisk, str] = {
     ActionRisk.LOW: "THẤP",
@@ -140,6 +152,11 @@ def render_action_card(
     if request.rollback_guidance:
         lines.append(f"🔄 <b>Rollback:</b> {_sanitize_and_escape(request.rollback_guidance)}")
 
+    evidence = request.execution.verification_evidence_refs if request.execution else ()
+    if evidence and request.state in (ActionState.SUCCEEDED, ActionState.FAILED, ActionState.INCONCLUSIVE):
+        lines.append("\n🔬 <b>Kết quả kiểm chứng:</b>")
+        lines.extend(f"  • {_sanitize_and_escape(item)}" for item in evidence[:5])
+
     lines.append(f"\n🔑 Mã xác thực (Fingerprint): <code>{short_fp}</code>")
 
     raw_text = "\n".join(lines)
@@ -155,7 +172,8 @@ def render_action_card(
             ])
         decision_row: list[dict[str, str]] = []
         if callbacks.approve_begin:
-            decision_row.append({"text": "Tiếp tục duyệt", "callback_data": callbacks.approve_begin})
+            label = APPROVE_BUTTON_LABELS.get(request.action_name, DEFAULT_APPROVE_BUTTON_LABEL)
+            decision_row.append({"text": label, "callback_data": callbacks.approve_begin})
         if callbacks.reject_begin:
             decision_row.append({"text": "Từ chối", "callback_data": callbacks.reject_begin})
         if decision_row:

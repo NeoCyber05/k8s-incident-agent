@@ -1,0 +1,226 @@
+# ITS field topology: the single source of truth for simulator devices,
+# topology-aware incident correlation, blast radius and RCA context.
+#
+# Dependency model (child -> parent):
+#   device  -> switch   (PoE power + data)
+#   switch  -> cabinet  (power)
+#   switch  -> uplink   (backhaul network)
+#   cabinet -> site, uplink -> site
+# IDs are global across all node kinds.
+version: 1
+
+# Device-type catalog. Metrics declared here drive health, alerts and the
+# live map for every device of that type (see docs/operations/its-inventory.md).
+device_types:
+  camera:
+    label_vi: "Camera giám sát"
+    icon: cctv
+    poe_watts: 9.5
+    allowed_actions: [reboot_device, reset_poe_port]
+    metrics: []          # built-in rules: bitrate vs baseline, frame drop, lens forecast
+  anpr_camera:
+    label_vi: "Camera nhận dạng biển số"
+    icon: scan-line
+    poe_watts: 12.0
+    allowed_actions: [reboot_device, reset_poe_port]
+    metrics:
+      - {key: plate_read_rate_pct, label_vi: "Tỉ lệ đọc biển số", unit: "%", direction: below, warning: 90, critical: 75, sim: {normal: [93, 99], fault: [55, 70]}}
+      - {key: fps, label_vi: "Khung hình/giây", unit: " fps", direction: below, warning: 20, critical: 10, sim: {normal: [24, 25], fault: [5, 9]}}
+  sensor:
+    label_vi: "Bộ đếm lưu lượng"
+    icon: radio
+    poe_watts: 3.5
+    allowed_actions: [reboot_device, reset_poe_port]
+    metrics:
+      - {key: vehicles_per_min, label_vi: "Lưu lượng", unit: " xe/phút", direction: below, warning: 2, critical: 0.5, sim: {normal: [8, 40], fault: [0, 0]}}
+      - {key: occupancy_pct, label_vi: "Độ chiếm làn", unit: "%", direction: above, warning: 85, critical: 95, sim: {normal: [10, 60], fault: [96, 100]}}
+  controller:
+    label_vi: "Bộ điều khiển đèn tín hiệu"
+    icon: traffic-cone
+    poe_watts: 15.0
+    allowed_actions: [reboot_device]
+    metrics:
+      - {key: phase_faults, label_vi: "Lỗi pha đèn", unit: "", direction: above, warning: 0, critical: 2, sim: {normal: [0, 0], fault: [3, 6]}}
+      - {key: temperature_c, label_vi: "Nhiệt độ bộ điều khiển", unit: "°C", direction: above, warning: 60, critical: 75, sim: {normal: [38, 50], fault: [76, 85]}}
+  vms:
+    label_vi: "Biển báo điện tử VMS"
+    icon: signpost
+    poe_watts: 25.0
+    allowed_actions: [reboot_device]
+    metrics:
+      - {key: pixel_fault_pct, label_vi: "Điểm ảnh lỗi", unit: "%", direction: above, warning: 5, critical: 15, sim: {normal: [0, 2], fault: [20, 40]}}
+      - {key: brightness_pct, label_vi: "Độ sáng", unit: "%", direction: below, warning: 40, critical: 20, sim: {normal: [70, 95], fault: [5, 15]}}
+  weather_station:
+    label_vi: "Trạm khí tượng đường"
+    icon: cloud-sun
+    poe_watts: 6.0
+    allowed_actions: [reboot_device]
+    metrics:
+      - {key: visibility_m, label_vi: "Tầm nhìn", unit: " m", direction: below, warning: 200, critical: 80, sim: {normal: [800, 2000], fault: [30, 70]}}
+      - {key: road_temp_c, label_vi: "Nhiệt độ mặt đường", unit: "°C", direction: below, warning: 3, critical: 0, sim: {normal: [18, 32], fault: [-2, -0.5]}}
+  speed_radar:
+    label_vi: "Radar đo tốc độ"
+    icon: gauge
+    poe_watts: 10.0
+    allowed_actions: [reboot_device, reset_poe_port]
+    metrics:
+      - {key: capture_rate_pct, label_vi: "Tỉ lệ đo thành công", unit: "%", direction: below, warning: 92, critical: 80, sim: {normal: [95, 99.5], fault: [60, 75]}}
+
+sites:
+  nga-tu-so:
+    display_name: "Ngã Tư Sở"
+    route: "Trường Chinh – Tây Sơn – Nguyễn Trãi"
+    geo: {lat: 21.0030, lon: 105.8200}
+    uplinks:
+      FIBER-NTS-01: {kind: fiber, provider: viettel}
+    cabinets:
+      CB-01:
+        power_feed: EVN-HN-DD-0412
+        ups_capacity_min: 20
+        geo: {lat: 21.00318, lon: 105.81990}
+        switches:
+          SW-01:
+            uplink: FIBER-NTS-01
+            ports:
+              1: CAM-01
+              2: CAM-02
+              3: IOT-01
+
+  nga-tu-vong:
+    display_name: "Ngã Tư Vọng"
+    route: "Giải Phóng – Trường Chinh"
+    geo: {lat: 20.9965, lon: 105.8410}
+    uplinks:
+      FIBER-NTV-01: {kind: fiber, provider: viettel}
+    cabinets:
+      CB-02:
+        power_feed: EVN-HN-HM-0187
+        ups_capacity_min: 15
+        geo: {lat: 20.99672, lon: 105.84082}
+        switches:
+          SW-02:
+            uplink: FIBER-NTV-01
+            ports:
+              1: CAM-03
+              2: CAM-04
+              3: IOT-02
+
+  cau-giay:
+    display_name: "Nút giao Cầu Giấy"
+    route: "Cầu Giấy – Xuân Thủy – Trần Đăng Ninh"
+    geo: {lat: 21.0362, lon: 105.7905}
+    uplinks:
+      FIBER-CG-01: {kind: fiber, provider: vnpt}
+    cabinets:
+      CB-03:
+        power_feed: EVN-HN-CG-0233
+        ups_capacity_min: 20
+        geo: {lat: 21.03632, lon: 105.79035}
+        switches:
+          SW-03:
+            uplink: FIBER-CG-01
+            ports: {1: CAM-05, 2: CAM-06, 3: ANPR-01, 4: ANPR-02, 5: VMS-01, 6: TSC-01, 7: IOT-03, 8: RAD-01}
+
+  kim-lien:
+    display_name: "Ngã Tư Kim Liên"
+    route: "Giải Phóng – Đại Cồ Việt – Kim Liên"
+    geo: {lat: 21.0068, lon: 105.8415}
+    uplinks:
+      FIBER-KL-01: {kind: fiber, provider: viettel}
+    cabinets:
+      CB-04:
+        power_feed: EVN-HN-DD-0561
+        ups_capacity_min: 20
+        geo: {lat: 21.00695, lon: 105.84128}
+        switches:
+          SW-04:
+            uplink: FIBER-KL-01
+            ports: {1: CAM-07, 2: CAM-08, 3: ANPR-03, 4: VMS-02, 5: TSC-02, 6: IOT-04, 7: IOT-05, 8: RAD-02}
+
+  lang-ha-thai-ha:
+    display_name: "Ngã Tư Láng Hạ – Thái Hà"
+    route: "Láng Hạ – Thái Hà – Huỳnh Thúc Kháng"
+    geo: {lat: 21.0139, lon: 105.8148}
+    uplinks:
+      FIBER-LH-01: {kind: fiber, provider: vnpt}
+    cabinets:
+      CB-05:
+        power_feed: EVN-HN-DD-0742
+        ups_capacity_min: 15
+        geo: {lat: 21.01402, lon: 105.81462}
+        switches:
+          SW-05:
+            uplink: FIBER-LH-01
+            ports: {1: CAM-09, 2: CAM-10, 3: ANPR-04, 4: VMS-03, 5: TSC-03, 6: IOT-06, 7: RAD-03, 8: WX-01}
+
+  mai-dich:
+    display_name: "Nút giao Mai Dịch"
+    route: "Phạm Hùng – Hồ Tùng Mậu – Xuân Thủy"
+    geo: {lat: 21.0378, lon: 105.7781}
+    uplinks:
+      FIBER-MD-01: {kind: fiber, provider: viettel}
+      LTE-MD-01: {kind: lte, provider: viettel}
+    cabinets:
+      CB-06:
+        power_feed: EVN-HN-CG-0318
+        ups_capacity_min: 20
+        geo: {lat: 21.03795, lon: 105.77788}
+        switches:
+          SW-06:
+            uplink: FIBER-MD-01
+            ports: {1: CAM-11, 2: CAM-12, 3: TSC-04, 4: VMS-04, 5: WX-02}
+      CB-07:
+        power_feed: EVN-HN-CG-0319
+        ups_capacity_min: 10
+        geo: {lat: 21.03752, lon: 105.77846}
+        switches:
+          SW-07:
+            uplink: LTE-MD-01
+            ports: {1: CAM-13, 2: ANPR-05, 3: IOT-07, 4: RAD-04, 5: WX-03}
+
+devices:
+  CAM-01: {type: camera, model: "Hikvision DS-2CD2T47G2", heading: "Trường Chinh", geo: {lat: 21.00262, lon: 105.82088}, installed_at: "2026-03-01", baseline_bitrate_kbps: 4096}
+  CAM-02: {type: camera, model: "Hikvision DS-2CD2T47G2", heading: "Tây Sơn", geo: {lat: 21.00368, lon: 105.82066}, installed_at: "2026-03-01", baseline_bitrate_kbps: 4096}
+  IOT-01: {type: sensor, model: "Traffic counter TC-200", heading: "Nguyễn Trãi", geo: {lat: 21.00226, lon: 105.81958}, installed_at: "2026-03-15"}
+  CAM-03: {type: camera, model: "Dahua IPC-HFW5442", heading: "Giải Phóng", geo: {lat: 20.99738, lon: 105.84122}, installed_at: "2025-11-20", baseline_bitrate_kbps: 3072}
+  CAM-04: {type: camera, model: "Dahua IPC-HFW5442", heading: "Trường Chinh", geo: {lat: 20.99641, lon: 105.84004}, installed_at: "2025-11-20", baseline_bitrate_kbps: 3072}
+  IOT-02: {type: sensor, model: "Traffic counter TC-200", heading: "Giải Phóng", geo: {lat: 20.99574, lon: 105.84116}, installed_at: "2025-12-01"}
+  # Cầu Giấy
+  CAM-05: {type: camera, model: "Hikvision DS-2CD2T47G2", heading: "Cầu Giấy", geo: {lat: 21.03700, lon: 105.79060}, installed_at: "2026-05-10", baseline_bitrate_kbps: 4096}
+  CAM-06: {type: camera, model: "Hikvision DS-2CD2T47G2", heading: "Xuân Thủy", geo: {lat: 21.03560, lon: 105.79120}, installed_at: "2026-05-10", baseline_bitrate_kbps: 4096}
+  ANPR-01: {type: anpr_camera, model: "Hikvision iDS-TCM403", heading: "Cầu Giấy", geo: {lat: 21.03715, lon: 105.79005}, installed_at: "2026-05-12"}
+  ANPR-02: {type: anpr_camera, model: "Hikvision iDS-TCM403", heading: "Xuân Thủy", geo: {lat: 21.03540, lon: 105.79070}, installed_at: "2026-05-12"}
+  VMS-01: {type: vms, model: "Daktronics VFC-3000", heading: "Cầu Giấy → Kim Mã", geo: {lat: 21.03760, lon: 105.78985}, installed_at: "2026-04-02"}
+  TSC-01: {type: controller, model: "Siemens sX", heading: "Nút giao", geo: {lat: 21.03625, lon: 105.79045}, installed_at: "2025-10-15"}
+  IOT-03: {type: sensor, model: "Traffic counter TC-200", heading: "Trần Đăng Ninh", geo: {lat: 21.03585, lon: 105.78975}, installed_at: "2026-05-15"}
+  RAD-01: {type: speed_radar, model: "Sensys Gatso RT4", heading: "Xuân Thủy", geo: {lat: 21.03520, lon: 105.79160}, installed_at: "2026-06-01"}
+  # Kim Liên
+  CAM-07: {type: camera, model: "Dahua IPC-HFW5442", heading: "Giải Phóng", geo: {lat: 21.00760, lon: 105.84160}, installed_at: "2025-12-20", baseline_bitrate_kbps: 3072}
+  CAM-08: {type: camera, model: "Dahua IPC-HFW5442", heading: "Đại Cồ Việt", geo: {lat: 21.00640, lon: 105.84230}, installed_at: "2025-12-20", baseline_bitrate_kbps: 3072}
+  ANPR-03: {type: anpr_camera, model: "Dahua ITC437", heading: "Kim Liên", geo: {lat: 21.00715, lon: 105.84245}, installed_at: "2026-01-08"}
+  VMS-02: {type: vms, model: "Daktronics VFC-3000", heading: "Giải Phóng → Lê Duẩn", geo: {lat: 21.00795, lon: 105.84110}, installed_at: "2025-11-30"}
+  TSC-02: {type: controller, model: "Siemens sX", heading: "Nút giao", geo: {lat: 21.00685, lon: 105.84145}, installed_at: "2025-09-01"}
+  IOT-04: {type: sensor, model: "Traffic counter TC-200", heading: "Giải Phóng", geo: {lat: 21.00600, lon: 105.84120}, installed_at: "2026-01-10"}
+  IOT-05: {type: sensor, model: "Traffic counter TC-200", heading: "Đại Cồ Việt", geo: {lat: 21.00655, lon: 105.84060}, installed_at: "2026-01-10"}
+  RAD-02: {type: speed_radar, model: "Sensys Gatso RT4", heading: "Giải Phóng", geo: {lat: 21.00560, lon: 105.84135}, installed_at: "2026-02-14"}
+  # Láng Hạ – Thái Hà
+  CAM-09: {type: camera, model: "Axis Q1798-LE", heading: "Láng Hạ", geo: {lat: 21.01460, lon: 105.81500}, installed_at: "2026-02-01", baseline_bitrate_kbps: 6144}
+  CAM-10: {type: camera, model: "Axis Q1798-LE", heading: "Thái Hà", geo: {lat: 21.01330, lon: 105.81430}, installed_at: "2026-02-01", baseline_bitrate_kbps: 6144}
+  ANPR-04: {type: anpr_camera, model: "Hikvision iDS-TCM403", heading: "Thái Hà", geo: {lat: 21.01310, lon: 105.81505}, installed_at: "2026-02-03"}
+  VMS-03: {type: vms, model: "SWARCO VarioSign", heading: "Láng Hạ → Giảng Võ", geo: {lat: 21.01505, lon: 105.81445}, installed_at: "2026-03-20"}
+  TSC-03: {type: controller, model: "SWARCO ITC-3", heading: "Nút giao", geo: {lat: 21.01395, lon: 105.81478}, installed_at: "2025-08-18"}
+  IOT-06: {type: sensor, model: "Traffic counter TC-200", heading: "Huỳnh Thúc Kháng", geo: {lat: 21.01350, lon: 105.81535}, installed_at: "2026-02-05"}
+  RAD-03: {type: speed_radar, model: "Sensys Gatso RT4", heading: "Láng Hạ", geo: {lat: 21.01485, lon: 105.81420}, installed_at: "2026-03-01"}
+  WX-01: {type: weather_station, model: "Vaisala RWS200", heading: "Láng Hạ", geo: {lat: 21.01420, lon: 105.81440}, installed_at: "2026-03-05"}
+  # Mai Dịch — CB-06 (fiber)
+  CAM-11: {type: camera, model: "Hikvision DS-2CD2T47G2", heading: "Phạm Hùng", geo: {lat: 21.03850, lon: 105.77800}, installed_at: "2026-06-10", baseline_bitrate_kbps: 4096}
+  CAM-12: {type: camera, model: "Hikvision DS-2CD2T47G2", heading: "Hồ Tùng Mậu", geo: {lat: 21.03810, lon: 105.77720}, installed_at: "2026-06-10", baseline_bitrate_kbps: 4096}
+  TSC-04: {type: controller, model: "Siemens sX", heading: "Nút giao", geo: {lat: 21.03790, lon: 105.77800}, installed_at: "2026-06-01"}
+  VMS-04: {type: vms, model: "SWARCO VarioSign", heading: "Phạm Hùng → Cầu Giấy", geo: {lat: 21.03900, lon: 105.77830}, installed_at: "2026-06-12"}
+  WX-02: {type: weather_station, model: "Vaisala RWS200", heading: "Cầu vượt Mai Dịch", geo: {lat: 21.03840, lon: 105.77760}, installed_at: "2026-06-15"}
+  # Mai Dịch — CB-07 (4G backhaul)
+  CAM-13: {type: camera, model: "Dahua IPC-HFW5442", heading: "Xuân Thủy", geo: {lat: 21.03720, lon: 105.77880}, installed_at: "2026-06-20", baseline_bitrate_kbps: 3072}
+  ANPR-05: {type: anpr_camera, model: "Dahua ITC437", heading: "Xuân Thủy", geo: {lat: 21.03680, lon: 105.77870}, installed_at: "2026-06-20"}
+  IOT-07: {type: sensor, model: "Traffic counter TC-200", heading: "Hồ Tùng Mậu", geo: {lat: 21.03700, lon: 105.77830}, installed_at: "2026-06-22"}
+  RAD-04: {type: speed_radar, model: "Sensys Gatso RT4", heading: "Phạm Hùng", geo: {lat: 21.03730, lon: 105.77920}, installed_at: "2026-06-25"}
+  WX-03: {type: weather_station, model: "Vaisala RWS200", heading: "Phạm Hùng", geo: {lat: 21.03760, lon: 105.77900}, installed_at: "2026-06-25"}

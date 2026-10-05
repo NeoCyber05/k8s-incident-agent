@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import func, or_, select
@@ -11,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from aiops_its.actions.domain import (
     ActionApproval,
     ActionExecution,
+    ActionFailureCode,
     ActionRequest,
     ActionState,
     _jsonable,
@@ -243,6 +245,28 @@ class ActionRepository:
         except IntegrityError as exc:
             await self.session.rollback()
             raise ActionConflictError("execution attempt already exists") from exc
+
+    async def complete_execution(
+        self,
+        request_id: str,
+        *,
+        completed_at: datetime,
+        evidence: Sequence[str],
+        failure_code: ActionFailureCode | None,
+    ) -> None:
+        """Record the verification outcome on the latest execution attempt."""
+        model = await self.session.scalar(
+            select(ActionExecutionModel)
+            .where(ActionExecutionModel.action_request_id == request_id)
+            .order_by(ActionExecutionModel.attempt.desc())
+            .limit(1)
+        )
+        if model is None:
+            return
+        model.completed_at = completed_at
+        model.verification_evidence = [str(item)[:500] for item in evidence][:10]
+        model.failure_code = failure_code.value if failure_code else None
+        await self.session.commit()
 
     async def _lock_request(self, request_id: str) -> ActionRequestModel:
         statement = (
