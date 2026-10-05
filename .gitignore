@@ -22,6 +22,7 @@ infra/local/logs/*
 *.exe
 *.log
 .tmp-*
+tmp/
 AIOpsLab/
 # Keep only the Jaeger gateway manifest from the ignored AIOpsLab tree.
 !infra/aiopslab/
@@ -52,6 +53,9 @@ benchmark/
 !benchmark/
 benchmark/*
 !benchmark/vietops-agent-current-results.md
+!benchmark/results/
+benchmark/results/*
+!benchmark/results/latest-offline/
 infra/local/kubeconfig.container
 CONTEXT.md
 PROJECT.md

@@ -1,0 +1,135 @@
+# ITS Scientific Benchmark Suite (README §6.1, scripts/run_its_benchmark.py).
+# Named scenarios live in its_scenarios.yaml; this file adds benchmark
+# metadata, generator templates and the hardware (lab-vdt) subset.
+version: 1
+
+defaults:
+  repeats: 3
+  step_seconds: 5
+  horizon_seconds: 900
+  warmup_seconds: 300
+  seed: 2026
+  sample_per_template: 8
+
+pricing:            # USD per 1M tokens, keyed by LiteLLM model id
+  gemini/gemini-2.5-flash: {input: 0.30, output: 2.50}
+  gemini/gemini-2.0-flash: {input: 0.10, output: 0.40}
+
+smoke: [power_fail, camera_fail, uplink_cut, out_of_order, overheat, rtsp_hang]
+
+# Every scenario in its_scenarios.yaml must have an entry here.
+named:
+  power_fail: {category: power, difficulty: medium}
+  lens_degrade: {category: device, difficulty: medium, horizon_s: 1800}
+  overheat: {category: thermal, difficulty: easy}
+  camera_fail:
+    category: device
+    difficulty: easy
+    negative_control: true
+    remediation: {action: reset_poe_port, target: CAM-02}
+  uplink_cut: {category: network, difficulty: medium}
+  out_of_order: {category: timing, difficulty: hard}
+  flapping: {category: negative, difficulty: medium, horizon_s: 300}
+  collector_down: {category: platform, difficulty: easy, horizon_s: 300}
+  vms_pixel_fault: {category: metric, difficulty: easy, negative_control: true}
+  road_fog: {category: metric, difficulty: easy, negative_control: true}
+  signal_controller_fault: {category: metric, difficulty: easy, negative_control: true}
+  cabinet_power_maidich: {category: power, difficulty: medium}
+  ups_drain: {category: power, difficulty: medium, min_duration_s: 360}
+  rtsp_hang:
+    category: device
+    difficulty: easy
+    negative_control: true
+    remediation: {action: reset_poe_port, target: CAM-05}
+
+templates:
+  - cabinet_power_cascade
+  - ups_drain
+  - cabinet_overheat
+  - uplink_cut
+  - switch_fail
+  - device_poe_hang
+  - device_hardware_fault
+  - metric_fault
+  - lens_degrade
+  - out_of_order
+  - concurrent_sites
+  - same_cabinet_independent
+  - same_site_independent
+  - cascade_with_noise
+  - transient_blip
+  - flapping
+  - collector_stall
+
+hardware:
+  lab_inventory: config/inventory/lab-vdt.yaml
+  default_cases: [rtsp_hang, grid_loss, tsc_phase_fault]
+  cases:
+    rtsp_hang:
+      title: "HW — Treo luồng RTSP trên CAM-LAB-02 (ESP32-CAM)"
+      category: device
+      difficulty: easy
+      inject:
+        method: mqtt
+        target: CAM-LAB-02
+        fault: hang
+        instruction: "Tự động gửi lỗi 'hang' tới CAM-LAB-02 qua MQTT."
+        restore: "Relay ngắt nguồn khi lệnh reset PoE được duyệt; nếu chưa phục hồi: uv run python scripts/lab_fault.py recover CAM-LAB-02"
+      twin_steps:
+        - {at: 0, action: device_fail, target: CAM-LAB-02, params: {mode: poe_hang}}
+      expect: {incidents: 1, root_node: CAM-LAB-02, root_alerts: [ITSCameraOffline], symptoms_min: 0}
+      remediation: {action: reset_poe_port, target: CAM-LAB-02}
+      timeout_s: 240
+    grid_loss:
+      title: "HW — Mất điện lưới tủ CB-LAB-01"
+      category: power
+      difficulty: medium
+      inject:
+        method: manual
+        instruction: "Rút adapter 12V của tủ CB-LAB-01, rồi nhấn Enter."
+        restore: "Cắm lại adapter 12V của tủ CB-LAB-01."
+      twin_steps:
+        - {at: 0, action: grid_off, target: CB-LAB-01, params: {ups_remaining_ratio: 0.0}}
+      expect: {incidents: 1, root_node: CB-LAB-01, root_alerts: [ITSCabinetPowerFailure], symptoms_min: 1}
+      timeout_s: 240
+    tsc_phase_fault:
+      title: "HW — Lỗi pha đèn trên TSC-LAB-01 (STM32)"
+      category: metric
+      difficulty: easy
+      inject:
+        method: manual
+        instruction: "Chạm nút [Lỗi pha] trên màn hình DISC1, rồi nhấn Enter."
+        restore: "Chạm lại nút [Lỗi pha] để xóa lỗi."
+      twin_steps:
+        - {at: 0, action: metric_fault, target: TSC-LAB-01, params: {metric: phase_faults}}
+      expect: {incidents: 1, root_node: TSC-LAB-01, root_alerts: [ITSDeviceMetricCritical], symptoms_min: 0}
+      timeout_s: 240
+    tsc_hang:
+      title: "HW — Treo bộ điều khiển TSC-LAB-01"
+      category: device
+      difficulty: medium
+      inject:
+        method: manual
+        instruction: "Chạm nút [Treo] trên màn hình DISC1, rồi nhấn Enter."
+        restore: "Chạm bất kỳ đâu trên màn hình DISC1 để phục hồi."
+      twin_steps:
+        - {at: 0, action: device_fail, target: TSC-LAB-01, params: {mode: hardware}}
+      expect: {incidents: 1, root_node: TSC-LAB-01, root_alerts: [ITSDeviceOffline], symptoms_min: 0}
+      remediation: {action: work_order, target: TSC-LAB-01, approve: false, expect_recovered: false}
+      timeout_s: 240
+    fan_stall:
+      title: "HW — Quạt tủ CB-LAB-01 ngừng (tùy chọn, chậm)"
+      category: thermal
+      difficulty: easy
+      inject:
+        method: manual
+        instruction: "Rút dây quạt tản nhiệt tủ CB-LAB-01, rồi nhấn Enter."
+        restore: "Cắm lại dây quạt tản nhiệt."
+      twin_steps:
+        - {at: 0, action: fan_fail, target: CB-LAB-01}
+      expect:
+        incidents: 1
+        root_node: CB-LAB-01
+        root_alerts: [ITSCabinetOverheating, ITSCabinetOverheatingCritical, ITSCabinetOverheatPredicted]
+        symptoms_min: 0
+      timeout_s: 900

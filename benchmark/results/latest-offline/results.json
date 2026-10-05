@@ -1,0 +1,4802 @@
+{
+  "metadata": {
+    "generated_at": "2026-10-06T04:19:40+00:00",
+    "git_sha": "d3d853b",
+    "mode": "offline",
+    "suite": "named",
+    "seed": 2026,
+    "repeats": 1,
+    "cases": 14,
+    "systems": [
+      "baseline_alertmanager",
+      "rule_correlation",
+      "aiops_its",
+      "aiops_its_llm"
+    ],
+    "model": "gemini/gemini-2.5-flash",
+    "unsupported_rules": [],
+    "dropped_cases": [],
+    "pricing": {
+      "gemini/gemini-2.5-flash": {
+        "input": 0.3,
+        "output": 2.5
+      },
+      "gemini/gemini-2.0-flash": {
+        "input": 0.1,
+        "output": 0.4
+      }
+    }
+  },
+  "aggregates": {
+    "overall": {
+      "baseline_alertmanager": {
+        "cases": 14,
+        "runs": 14,
+        "notifications": 39,
+        "top1": {
+          "value": 0.9166666666666666,
+          "n": 12,
+          "std": null
+        },
+        "top3": {
+          "value": 1.0,
+          "n": 12,
+          "std": null
+        },
+        "root_recall": {
+          "value": 1.0,
+          "n": 12,
+          "std": null
+        },
+        "noise_reduction": {
+          "value": 0.0,
+          "n": 14,
+          "std": null
+        },
+        "incident_accuracy": {
+          "value": 0.5454545454545454,
+          "n": 11,
+          "std": null
+        },
+        "false_root_rate": {
+          "value": 0.0,
+          "n": 6,
+          "std": null
+        },
+        "mttd": {
+          "n": 13,
+          "mean": 75.38461538461539,
+          "p50": 30.0,
+          "p95": 284.00000000000017,
+          "std": 151.8697569528676
+        }
+      },
+      "rule_correlation": {
+        "cases": 14,
+        "runs": 14,
+        "notifications": 19,
+        "top1": {
+          "value": 1.0,
+          "n": 12,
+          "std": null
+        },
+        "top3": {
+          "value": 1.0,
+          "n": 12,
+          "std": null
+        },
+        "root_recall": {
+          "value": 1.0,
+          "n": 12,
+          "std": null
+        },
+        "noise_reduction": {
+          "value": 0.5128205128205128,
+          "n": 14,
+          "std": null
+        },
+        "incident_accuracy": {
+          "value": 1.0,
+          "n": 11,
+          "std": null
+        },
+        "false_root_rate": {
+          "value": 0.0,
+          "n": 6,
+          "std": null
+        },
+        "mttd": {
+          "n": 13,
+          "mean": 75.38461538461539,
+          "p50": 30.0,
+          "p95": 284.00000000000017,
+          "std": 151.8697569528676
+        }
+      },
+      "aiops_its": {
+        "cases": 14,
+        "runs": 14,
+        "notifications": 15,
+        "top1": {
+          "value": 1.0,
+          "n": 12,
+          "std": null
+        },
+        "top3": {
+          "value": 1.0,
+          "n": 12,
+          "std": null
+        },
+        "root_recall": {
+          "value": 1.0,
+          "n": 12,
+          "std": null
+        },
+        "noise_reduction": {
+          "value": 0.6153846153846154,
+          "n": 14,
+          "std": null
+        },
+        "incident_accuracy": {
+          "value": 1.0,
+          "n": 11,
+          "std": null
+        },
+        "false_root_rate": {
+          "value": 0.0,
+          "n": 6,
+          "std": null
+        },
+        "mttd": {
+          "n": 13,
+          "mean": 75.38461538461539,
+          "p50": 30.0,
+          "p95": 284.00000000000017,
+          "std": 151.8697569528676
+        }
+      },
+      "aiops_its_llm": {
+        "cases": 14,
+        "runs": 14,
+        "notifications": 15,
+        "top1": {
+          "value": 1.0,
+          "n": 12,
+          "std": null
+        },
+        "top3": {
+          "value": 1.0,
+          "n": 12,
+          "std": null
+        },
+        "root_recall": {
+          "value": 1.0,
+          "n": 12,
+          "std": null
+        },
+        "noise_reduction": {
+          "value": 0.6153846153846154,
+          "n": 14,
+          "std": null
+        },
+        "incident_accuracy": {
+          "value": 1.0,
+          "n": 11,
+          "std": null
+        },
+        "false_root_rate": {
+          "value": 0.0,
+          "n": 6,
+          "std": null
+        },
+        "mttd": {
+          "n": 13,
+          "mean": 75.38461538461539,
+          "p50": 30.0,
+          "p95": 284.00000000000017,
+          "std": 151.8697569528676
+        }
+      }
+    },
+    "operations": {
+      "mttr": {
+        "n": 2,
+        "mean": 10.0,
+        "p50": 10.0,
+        "p95": 10.0,
+        "std": 0.0
+      },
+      "recovery_rate": {
+        "value": 1.0,
+        "n": 2,
+        "std": null
+      },
+      "verification_accuracy": {
+        "value": 1.0,
+        "n": 2,
+        "std": null
+      },
+      "proposal_accuracy": {
+        "value": 1.0,
+        "n": 2,
+        "std": null
+      },
+      "rca_runs": 12,
+      "tokens_in": 3553.75,
+      "tokens_out": 3763.0833333333335,
+      "usd_per_rca": 0.010473833333333333,
+      "latency": {
+        "n": 12,
+        "mean": 18.300783425000038,
+        "p50": 18.07797434999975,
+        "p95": 24.35799380000007,
+        "std": 4.217871879646604
+      }
+    },
+    "by_category": {
+      "device": {
+        "baseline_alertmanager": {
+          "cases": 3,
+          "runs": 3,
+          "notifications": 3,
+          "top1": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.0,
+            "n": 3,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 1.0,
+            "n": 2,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": 0.0,
+            "n": 2,
+            "std": null
+          },
+          "mttd": {
+            "n": 3,
+            "mean": 211.66666666666666,
+            "p50": 30.0,
+            "p95": 520.5,
+            "std": 314.65589670834606
+          }
+        },
+        "rule_correlation": {
+          "cases": 3,
+          "runs": 3,
+          "notifications": 3,
+          "top1": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.0,
+            "n": 3,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 1.0,
+            "n": 2,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": 0.0,
+            "n": 2,
+            "std": null
+          },
+          "mttd": {
+            "n": 3,
+            "mean": 211.66666666666666,
+            "p50": 30.0,
+            "p95": 520.5,
+            "std": 314.65589670834606
+          }
+        },
+        "aiops_its": {
+          "cases": 3,
+          "runs": 3,
+          "notifications": 3,
+          "top1": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.0,
+            "n": 3,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 1.0,
+            "n": 2,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": 0.0,
+            "n": 2,
+            "std": null
+          },
+          "mttd": {
+            "n": 3,
+            "mean": 211.66666666666666,
+            "p50": 30.0,
+            "p95": 520.5,
+            "std": 314.65589670834606
+          }
+        },
+        "aiops_its_llm": {
+          "cases": 3,
+          "runs": 3,
+          "notifications": 3,
+          "top1": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.0,
+            "n": 3,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 1.0,
+            "n": 2,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": 0.0,
+            "n": 2,
+            "std": null
+          },
+          "mttd": {
+            "n": 3,
+            "mean": 211.66666666666666,
+            "p50": 30.0,
+            "p95": 520.5,
+            "std": 314.65589670834606
+          }
+        }
+      },
+      "metric": {
+        "baseline_alertmanager": {
+          "cases": 3,
+          "runs": 3,
+          "notifications": 3,
+          "top1": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.0,
+            "n": 3,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": 0.0,
+            "n": 3,
+            "std": null
+          },
+          "mttd": {
+            "n": 3,
+            "mean": 30.0,
+            "p50": 30.0,
+            "p95": 30.0,
+            "std": 0.0
+          }
+        },
+        "rule_correlation": {
+          "cases": 3,
+          "runs": 3,
+          "notifications": 3,
+          "top1": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.0,
+            "n": 3,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": 0.0,
+            "n": 3,
+            "std": null
+          },
+          "mttd": {
+            "n": 3,
+            "mean": 30.0,
+            "p50": 30.0,
+            "p95": 30.0,
+            "std": 0.0
+          }
+        },
+        "aiops_its": {
+          "cases": 3,
+          "runs": 3,
+          "notifications": 3,
+          "top1": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.0,
+            "n": 3,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": 0.0,
+            "n": 3,
+            "std": null
+          },
+          "mttd": {
+            "n": 3,
+            "mean": 30.0,
+            "p50": 30.0,
+            "p95": 30.0,
+            "std": 0.0
+          }
+        },
+        "aiops_its_llm": {
+          "cases": 3,
+          "runs": 3,
+          "notifications": 3,
+          "top1": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.0,
+            "n": 3,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": 0.0,
+            "n": 3,
+            "std": null
+          },
+          "mttd": {
+            "n": 3,
+            "mean": 30.0,
+            "p50": 30.0,
+            "p95": 30.0,
+            "std": 0.0
+          }
+        }
+      },
+      "negative": {
+        "baseline_alertmanager": {
+          "cases": 1,
+          "runs": 1,
+          "notifications": 0,
+          "top1": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "top3": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "root_recall": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": null,
+            "n": 1,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": 0.0,
+            "n": 1,
+            "std": null
+          },
+          "mttd": {
+            "n": 0,
+            "mean": null,
+            "p50": null,
+            "p95": null,
+            "std": null
+          }
+        },
+        "rule_correlation": {
+          "cases": 1,
+          "runs": 1,
+          "notifications": 0,
+          "top1": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "top3": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "root_recall": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": null,
+            "n": 1,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": 0.0,
+            "n": 1,
+            "std": null
+          },
+          "mttd": {
+            "n": 0,
+            "mean": null,
+            "p50": null,
+            "p95": null,
+            "std": null
+          }
+        },
+        "aiops_its": {
+          "cases": 1,
+          "runs": 1,
+          "notifications": 0,
+          "top1": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "top3": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "root_recall": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": null,
+            "n": 1,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": 0.0,
+            "n": 1,
+            "std": null
+          },
+          "mttd": {
+            "n": 0,
+            "mean": null,
+            "p50": null,
+            "p95": null,
+            "std": null
+          }
+        },
+        "aiops_its_llm": {
+          "cases": 1,
+          "runs": 1,
+          "notifications": 0,
+          "top1": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "top3": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "root_recall": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": null,
+            "n": 1,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": 0.0,
+            "n": 1,
+            "std": null
+          },
+          "mttd": {
+            "n": 0,
+            "mean": null,
+            "p50": null,
+            "p95": null,
+            "std": null
+          }
+        }
+      },
+      "network": {
+        "baseline_alertmanager": {
+          "cases": 1,
+          "runs": 1,
+          "notifications": 5,
+          "top1": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.0,
+            "n": 1,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 0.0,
+            "n": 1,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "mttd": {
+            "n": 1,
+            "mean": 15.0,
+            "p50": 15.0,
+            "p95": 15.0,
+            "std": null
+          }
+        },
+        "rule_correlation": {
+          "cases": 1,
+          "runs": 1,
+          "notifications": 1,
+          "top1": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.8,
+            "n": 1,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "mttd": {
+            "n": 1,
+            "mean": 15.0,
+            "p50": 15.0,
+            "p95": 15.0,
+            "std": null
+          }
+        },
+        "aiops_its": {
+          "cases": 1,
+          "runs": 1,
+          "notifications": 1,
+          "top1": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.8,
+            "n": 1,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "mttd": {
+            "n": 1,
+            "mean": 15.0,
+            "p50": 15.0,
+            "p95": 15.0,
+            "std": null
+          }
+        },
+        "aiops_its_llm": {
+          "cases": 1,
+          "runs": 1,
+          "notifications": 1,
+          "top1": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.8,
+            "n": 1,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "mttd": {
+            "n": 1,
+            "mean": 15.0,
+            "p50": 15.0,
+            "p95": 15.0,
+            "std": null
+          }
+        }
+      },
+      "platform": {
+        "baseline_alertmanager": {
+          "cases": 1,
+          "runs": 1,
+          "notifications": 1,
+          "top1": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "top3": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "root_recall": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.0,
+            "n": 1,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "mttd": {
+            "n": 1,
+            "mean": 90.0,
+            "p50": 90.0,
+            "p95": 90.0,
+            "std": null
+          }
+        },
+        "rule_correlation": {
+          "cases": 1,
+          "runs": 1,
+          "notifications": 1,
+          "top1": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "top3": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "root_recall": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.0,
+            "n": 1,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "mttd": {
+            "n": 1,
+            "mean": 90.0,
+            "p50": 90.0,
+            "p95": 90.0,
+            "std": null
+          }
+        },
+        "aiops_its": {
+          "cases": 1,
+          "runs": 1,
+          "notifications": 1,
+          "top1": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "top3": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "root_recall": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.0,
+            "n": 1,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "mttd": {
+            "n": 1,
+            "mean": 90.0,
+            "p50": 90.0,
+            "p95": 90.0,
+            "std": null
+          }
+        },
+        "aiops_its_llm": {
+          "cases": 1,
+          "runs": 1,
+          "notifications": 1,
+          "top1": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "top3": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "root_recall": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.0,
+            "n": 1,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "mttd": {
+            "n": 1,
+            "mean": 90.0,
+            "p50": 90.0,
+            "p95": 90.0,
+            "std": null
+          }
+        }
+      },
+      "power": {
+        "baseline_alertmanager": {
+          "cases": 3,
+          "runs": 3,
+          "notifications": 19,
+          "top1": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.0,
+            "n": 3,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 0.0,
+            "n": 3,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "mttd": {
+            "n": 3,
+            "mean": 15.0,
+            "p50": 15.0,
+            "p95": 15.0,
+            "std": 0.0
+          }
+        },
+        "rule_correlation": {
+          "cases": 3,
+          "runs": 3,
+          "notifications": 5,
+          "top1": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.736842105263158,
+            "n": 3,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "mttd": {
+            "n": 3,
+            "mean": 15.0,
+            "p50": 15.0,
+            "p95": 15.0,
+            "std": 0.0
+          }
+        },
+        "aiops_its": {
+          "cases": 3,
+          "runs": 3,
+          "notifications": 3,
+          "top1": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.8421052631578947,
+            "n": 3,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "mttd": {
+            "n": 3,
+            "mean": 15.0,
+            "p50": 15.0,
+            "p95": 15.0,
+            "std": 0.0
+          }
+        },
+        "aiops_its_llm": {
+          "cases": 3,
+          "runs": 3,
+          "notifications": 3,
+          "top1": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.8421052631578947,
+            "n": 3,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 1.0,
+            "n": 3,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "mttd": {
+            "n": 3,
+            "mean": 15.0,
+            "p50": 15.0,
+            "p95": 15.0,
+            "std": 0.0
+          }
+        }
+      },
+      "thermal": {
+        "baseline_alertmanager": {
+          "cases": 1,
+          "runs": 1,
+          "notifications": 3,
+          "top1": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.0,
+            "n": 1,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "mttd": {
+            "n": 1,
+            "mean": 75.0,
+            "p50": 75.0,
+            "p95": 75.0,
+            "std": null
+          }
+        },
+        "rule_correlation": {
+          "cases": 1,
+          "runs": 1,
+          "notifications": 3,
+          "top1": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.0,
+            "n": 1,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "mttd": {
+            "n": 1,
+            "mean": 75.0,
+            "p50": 75.0,
+            "p95": 75.0,
+            "std": null
+          }
+        },
+        "aiops_its": {
+          "cases": 1,
+          "runs": 1,
+          "notifications": 1,
+          "top1": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.6666666666666667,
+            "n": 1,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "mttd": {
+            "n": 1,
+            "mean": 75.0,
+            "p50": 75.0,
+            "p95": 75.0,
+            "std": null
+          }
+        },
+        "aiops_its_llm": {
+          "cases": 1,
+          "runs": 1,
+          "notifications": 1,
+          "top1": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.6666666666666667,
+            "n": 1,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "mttd": {
+            "n": 1,
+            "mean": 75.0,
+            "p50": 75.0,
+            "p95": 75.0,
+            "std": null
+          }
+        }
+      },
+      "timing": {
+        "baseline_alertmanager": {
+          "cases": 1,
+          "runs": 1,
+          "notifications": 5,
+          "top1": {
+            "value": 0.0,
+            "n": 1,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.0,
+            "n": 1,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 0.0,
+            "n": 1,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "mttd": {
+            "n": 1,
+            "mean": 30.0,
+            "p50": 30.0,
+            "p95": 30.0,
+            "std": null
+          }
+        },
+        "rule_correlation": {
+          "cases": 1,
+          "runs": 1,
+          "notifications": 3,
+          "top1": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.4,
+            "n": 1,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "mttd": {
+            "n": 1,
+            "mean": 30.0,
+            "p50": 30.0,
+            "p95": 30.0,
+            "std": null
+          }
+        },
+        "aiops_its": {
+          "cases": 1,
+          "runs": 1,
+          "notifications": 3,
+          "top1": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.4,
+            "n": 1,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "mttd": {
+            "n": 1,
+            "mean": 30.0,
+            "p50": 30.0,
+            "p95": 30.0,
+            "std": null
+          }
+        },
+        "aiops_its_llm": {
+          "cases": 1,
+          "runs": 1,
+          "notifications": 3,
+          "top1": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.4,
+            "n": 1,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "mttd": {
+            "n": 1,
+            "mean": 30.0,
+            "p50": 30.0,
+            "p95": 30.0,
+            "std": null
+          }
+        }
+      }
+    },
+    "by_difficulty": {
+      "easy": {
+        "baseline_alertmanager": {
+          "cases": 7,
+          "runs": 7,
+          "notifications": 9,
+          "top1": {
+            "value": 1.0,
+            "n": 6,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 6,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 6,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.0,
+            "n": 7,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 1.0,
+            "n": 5,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": 0.0,
+            "n": 5,
+            "std": null
+          },
+          "mttd": {
+            "n": 7,
+            "mean": 45.0,
+            "p50": 30.0,
+            "p95": 85.5,
+            "std": 25.98076211353316
+          }
+        },
+        "rule_correlation": {
+          "cases": 7,
+          "runs": 7,
+          "notifications": 9,
+          "top1": {
+            "value": 1.0,
+            "n": 6,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 6,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 6,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.0,
+            "n": 7,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 1.0,
+            "n": 5,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": 0.0,
+            "n": 5,
+            "std": null
+          },
+          "mttd": {
+            "n": 7,
+            "mean": 45.0,
+            "p50": 30.0,
+            "p95": 85.5,
+            "std": 25.98076211353316
+          }
+        },
+        "aiops_its": {
+          "cases": 7,
+          "runs": 7,
+          "notifications": 7,
+          "top1": {
+            "value": 1.0,
+            "n": 6,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 6,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 6,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.2222222222222222,
+            "n": 7,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 1.0,
+            "n": 5,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": 0.0,
+            "n": 5,
+            "std": null
+          },
+          "mttd": {
+            "n": 7,
+            "mean": 45.0,
+            "p50": 30.0,
+            "p95": 85.5,
+            "std": 25.98076211353316
+          }
+        },
+        "aiops_its_llm": {
+          "cases": 7,
+          "runs": 7,
+          "notifications": 7,
+          "top1": {
+            "value": 1.0,
+            "n": 6,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 6,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 6,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.2222222222222222,
+            "n": 7,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 1.0,
+            "n": 5,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": 0.0,
+            "n": 5,
+            "std": null
+          },
+          "mttd": {
+            "n": 7,
+            "mean": 45.0,
+            "p50": 30.0,
+            "p95": 85.5,
+            "std": 25.98076211353316
+          }
+        }
+      },
+      "hard": {
+        "baseline_alertmanager": {
+          "cases": 1,
+          "runs": 1,
+          "notifications": 5,
+          "top1": {
+            "value": 0.0,
+            "n": 1,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.0,
+            "n": 1,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 0.0,
+            "n": 1,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "mttd": {
+            "n": 1,
+            "mean": 30.0,
+            "p50": 30.0,
+            "p95": 30.0,
+            "std": null
+          }
+        },
+        "rule_correlation": {
+          "cases": 1,
+          "runs": 1,
+          "notifications": 3,
+          "top1": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.4,
+            "n": 1,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "mttd": {
+            "n": 1,
+            "mean": 30.0,
+            "p50": 30.0,
+            "p95": 30.0,
+            "std": null
+          }
+        },
+        "aiops_its": {
+          "cases": 1,
+          "runs": 1,
+          "notifications": 3,
+          "top1": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.4,
+            "n": 1,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "mttd": {
+            "n": 1,
+            "mean": 30.0,
+            "p50": 30.0,
+            "p95": 30.0,
+            "std": null
+          }
+        },
+        "aiops_its_llm": {
+          "cases": 1,
+          "runs": 1,
+          "notifications": 3,
+          "top1": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.4,
+            "n": 1,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 1.0,
+            "n": 1,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": null,
+            "n": 0,
+            "std": null
+          },
+          "mttd": {
+            "n": 1,
+            "mean": 30.0,
+            "p50": 30.0,
+            "p95": 30.0,
+            "std": null
+          }
+        }
+      },
+      "medium": {
+        "baseline_alertmanager": {
+          "cases": 6,
+          "runs": 6,
+          "notifications": 25,
+          "top1": {
+            "value": 1.0,
+            "n": 5,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 5,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 5,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.0,
+            "n": 6,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 0.2,
+            "n": 5,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": 0.0,
+            "n": 1,
+            "std": null
+          },
+          "mttd": {
+            "n": 5,
+            "mean": 127.0,
+            "p50": 15.0,
+            "p95": 462.9999999999999,
+            "std": 250.43961347997646
+          }
+        },
+        "rule_correlation": {
+          "cases": 6,
+          "runs": 6,
+          "notifications": 7,
+          "top1": {
+            "value": 1.0,
+            "n": 5,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 5,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 5,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.72,
+            "n": 6,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 1.0,
+            "n": 5,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": 0.0,
+            "n": 1,
+            "std": null
+          },
+          "mttd": {
+            "n": 5,
+            "mean": 127.0,
+            "p50": 15.0,
+            "p95": 462.9999999999999,
+            "std": 250.43961347997646
+          }
+        },
+        "aiops_its": {
+          "cases": 6,
+          "runs": 6,
+          "notifications": 5,
+          "top1": {
+            "value": 1.0,
+            "n": 5,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 5,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 5,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.8,
+            "n": 6,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 1.0,
+            "n": 5,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": 0.0,
+            "n": 1,
+            "std": null
+          },
+          "mttd": {
+            "n": 5,
+            "mean": 127.0,
+            "p50": 15.0,
+            "p95": 462.9999999999999,
+            "std": 250.43961347997646
+          }
+        },
+        "aiops_its_llm": {
+          "cases": 6,
+          "runs": 6,
+          "notifications": 5,
+          "top1": {
+            "value": 1.0,
+            "n": 5,
+            "std": null
+          },
+          "top3": {
+            "value": 1.0,
+            "n": 5,
+            "std": null
+          },
+          "root_recall": {
+            "value": 1.0,
+            "n": 5,
+            "std": null
+          },
+          "noise_reduction": {
+            "value": 0.8,
+            "n": 6,
+            "std": null
+          },
+          "incident_accuracy": {
+            "value": 1.0,
+            "n": 5,
+            "std": null
+          },
+          "false_root_rate": {
+            "value": 0.0,
+            "n": 1,
+            "std": null
+          },
+          "mttd": {
+            "n": 5,
+            "mean": 127.0,
+            "p50": 15.0,
+            "p95": 462.9999999999999,
+            "std": 250.43961347997646
+          }
+        }
+      }
+    },
+    "hardware_pairs": [],
+    "invalid": [],
+    "skipped": []
+  },
+  "runs": [
+    {
+      "case": {
+        "case_id": "power_fail",
+        "title": "A — Power cascade: CB-01 mất lưới, UPS cạn, thiết bị phía sau offline",
+        "source": "named",
+        "category": "power",
+        "difficulty": "medium",
+        "steps": [
+          {
+            "at": 0.0,
+            "action": "grid_off",
+            "target": "CB-01",
+            "params": {
+              "ups_remaining_ratio": 0.05
+            }
+          }
+        ],
+        "roots": [
+          {
+            "node": "CB-01",
+            "alerts": [
+              "ITSCabinetPowerFailure"
+            ],
+            "site": "nga-tu-so"
+          }
+        ],
+        "expect_alerts": [
+          "ITSCabinetPowerFailure"
+        ],
+        "expect_incidents": 1,
+        "max_incidents": null,
+        "symptoms_min": 2,
+        "remediation": null,
+        "seed": 101,
+        "horizon_s": 900.0,
+        "min_duration_s": 0.0,
+        "scenario_name": "power_fail",
+        "injection": null,
+        "twin_of": null,
+        "negative_control": false
+      },
+      "mode": "offline",
+      "repeat": 0,
+      "status": "valid",
+      "reason": null,
+      "fault_at": 300.0,
+      "alerts": [
+        {
+          "alert_id": "a00001",
+          "name": "ITSCabinetPowerFailure",
+          "labels": {
+            "cabinet_id": "CB-01",
+            "site": "nga-tu-so",
+            "severity": "critical",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "CB-01",
+            "environment": "development",
+            "scope_type": "cabinet",
+            "signal_family": "its_power",
+            "log_type": "its_device_json"
+          },
+          "node_id": "CB-01",
+          "site": "nga-tu-so",
+          "active_at": 300.0,
+          "fired_at": 315.0,
+          "resolved_at": null
+        },
+        {
+          "alert_id": "a00002",
+          "name": "ITSCabinetUpsExhaustionPredicted",
+          "labels": {
+            "cabinet_id": "CB-01",
+            "site": "nga-tu-so",
+            "severity": "critical",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "CB-01",
+            "environment": "development",
+            "scope_type": "cabinet",
+            "signal_family": "its_power",
+            "log_type": "its_device_json",
+            "predictive": "true"
+          },
+          "node_id": "CB-01",
+          "site": "nga-tu-so",
+          "active_at": 305.0,
+          "fired_at": 335.0,
+          "resolved_at": 360.0
+        },
+        {
+          "alert_id": "a00003",
+          "name": "ITSSwitchDown",
+          "labels": {
+            "switch_id": "SW-01",
+            "cabinet_id": "CB-01",
+            "site": "nga-tu-so",
+            "severity": "critical",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "SW-01",
+            "environment": "development",
+            "scope_type": "switch",
+            "signal_family": "its_network",
+            "log_type": "its_device_json"
+          },
+          "node_id": "SW-01",
+          "site": "nga-tu-so",
+          "active_at": 360.0,
+          "fired_at": 380.0,
+          "resolved_at": null
+        },
+        {
+          "alert_id": "a00004",
+          "name": "ITSCameraOffline",
+          "labels": {
+            "device_id": "CAM-01",
+            "device_type": "camera",
+            "site": "nga-tu-so",
+            "cabinet_id": "CB-01",
+            "switch_id": "SW-01",
+            "severity": "critical",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "CAM-01",
+            "environment": "development",
+            "scope_type": "camera",
+            "signal_family": "its_camera_availability",
+            "log_type": "its_device_json"
+          },
+          "node_id": "CAM-01",
+          "site": "nga-tu-so",
+          "active_at": 360.0,
+          "fired_at": 390.0,
+          "resolved_at": null
+        },
+        {
+          "alert_id": "a00005",
+          "name": "ITSCameraOffline",
+          "labels": {
+            "device_id": "CAM-02",
+            "device_type": "camera",
+            "site": "nga-tu-so",
+            "cabinet_id": "CB-01",
+            "switch_id": "SW-01",
+            "severity": "critical",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "CAM-02",
+            "environment": "development",
+            "scope_type": "camera",
+            "signal_family": "its_camera_availability",
+            "log_type": "its_device_json"
+          },
+          "node_id": "CAM-02",
+          "site": "nga-tu-so",
+          "active_at": 360.0,
+          "fired_at": 390.0,
+          "resolved_at": null
+        },
+        {
+          "alert_id": "a00006",
+          "name": "ITSDeviceOffline",
+          "labels": {
+            "device_id": "IOT-01",
+            "device_type": "sensor",
+            "site": "nga-tu-so",
+            "cabinet_id": "CB-01",
+            "switch_id": "SW-01",
+            "severity": "warning",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "IOT-01",
+            "environment": "development",
+            "scope_type": "device",
+            "signal_family": "its_camera_availability",
+            "log_type": "its_device_json"
+          },
+          "node_id": "IOT-01",
+          "site": "nga-tu-so",
+          "active_at": 360.0,
+          "fired_at": 390.0,
+          "resolved_at": null
+        }
+      ],
+      "verdicts": {
+        "baseline_alertmanager": {
+          "system": "baseline_alertmanager",
+          "notifications": 6,
+          "notified_nodes": [
+            "CB-01",
+            "SW-01",
+            "CAM-01",
+            "CAM-02",
+            "IOT-01"
+          ],
+          "incidents": 6,
+          "symptoms": 0,
+          "ranking": {
+            "nga-tu-so": [
+              "CB-01",
+              "SW-01",
+              "CAM-01",
+              "CAM-02",
+              "IOT-01"
+            ]
+          },
+          "detected_at": 315.0
+        },
+        "rule_correlation": {
+          "system": "rule_correlation",
+          "notifications": 2,
+          "notified_nodes": [
+            "CB-01"
+          ],
+          "incidents": 1,
+          "symptoms": 4,
+          "ranking": {
+            "nga-tu-so": [
+              "CB-01",
+              "SW-01",
+              "CAM-01",
+              "CAM-02",
+              "IOT-01"
+            ]
+          },
+          "detected_at": 315.0
+        },
+        "aiops_its": {
+          "system": "aiops_its",
+          "notifications": 1,
+          "notified_nodes": [
+            "CB-01"
+          ],
+          "incidents": 1,
+          "symptoms": 4,
+          "ranking": {
+            "nga-tu-so": [
+              "CB-01",
+              "SW-01",
+              "CAM-01",
+              "CAM-02",
+              "IOT-01"
+            ]
+          },
+          "detected_at": 315.0
+        },
+        "aiops_its_llm": {
+          "system": "aiops_its_llm",
+          "notifications": 1,
+          "notified_nodes": [
+            "CB-01"
+          ],
+          "incidents": 1,
+          "symptoms": 4,
+          "ranking": {
+            "nga-tu-so": [
+              "CB-01",
+              "SW-01",
+              "CAM-01",
+              "CAM-02",
+              "IOT-01"
+            ]
+          },
+          "detected_at": 315.0
+        }
+      },
+      "remediation": null,
+      "llm": {
+        "model": "gemini/gemini-2.5-flash",
+        "input_tokens": 4105,
+        "output_tokens": 3625,
+        "latency_s": 18.621465400001398,
+        "calls": 1
+      }
+    },
+    {
+      "case": {
+        "case_id": "lens_degrade",
+        "title": "B — Lens degradation: bitrate CAM-01 giảm dần",
+        "source": "named",
+        "category": "device",
+        "difficulty": "medium",
+        "steps": [
+          {
+            "at": 0.0,
+            "action": "lens_degrade",
+            "target": "CAM-01",
+            "params": {
+              "drop_per_minute": 0.02
+            }
+          }
+        ],
+        "roots": [
+          {
+            "node": "CAM-01",
+            "alerts": [
+              "ITSCameraLensDegradationPredicted"
+            ],
+            "site": "nga-tu-so"
+          }
+        ],
+        "expect_alerts": [
+          "ITSCameraLensDegradationPredicted"
+        ],
+        "expect_incidents": null,
+        "max_incidents": null,
+        "symptoms_min": 0,
+        "remediation": null,
+        "seed": 102,
+        "horizon_s": 1800.0,
+        "min_duration_s": 0.0,
+        "scenario_name": "lens_degrade",
+        "injection": null,
+        "twin_of": null,
+        "negative_control": false
+      },
+      "mode": "offline",
+      "repeat": 0,
+      "status": "valid",
+      "reason": null,
+      "fault_at": 300.0,
+      "alerts": [
+        {
+          "alert_id": "a00001",
+          "name": "ITSCameraLensDegradationPredicted",
+          "labels": {
+            "device_id": "CAM-01",
+            "site": "nga-tu-so",
+            "cabinet_id": "CB-01",
+            "severity": "info",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "CAM-01",
+            "environment": "development",
+            "scope_type": "camera",
+            "signal_family": "its_video_quality",
+            "log_type": "its_device_json",
+            "predictive": "true"
+          },
+          "node_id": "CAM-01",
+          "site": "nga-tu-so",
+          "active_at": 755.0,
+          "fired_at": 875.0,
+          "resolved_at": null
+        }
+      ],
+      "verdicts": {
+        "baseline_alertmanager": {
+          "system": "baseline_alertmanager",
+          "notifications": 1,
+          "notified_nodes": [
+            "CAM-01"
+          ],
+          "incidents": 1,
+          "symptoms": 0,
+          "ranking": {
+            "nga-tu-so": [
+              "CAM-01"
+            ]
+          },
+          "detected_at": 875.0
+        },
+        "rule_correlation": {
+          "system": "rule_correlation",
+          "notifications": 1,
+          "notified_nodes": [
+            "CAM-01"
+          ],
+          "incidents": 1,
+          "symptoms": 0,
+          "ranking": {
+            "nga-tu-so": [
+              "CAM-01"
+            ]
+          },
+          "detected_at": 875.0
+        },
+        "aiops_its": {
+          "system": "aiops_its",
+          "notifications": 1,
+          "notified_nodes": [
+            "CAM-01"
+          ],
+          "incidents": 1,
+          "symptoms": 0,
+          "ranking": {
+            "nga-tu-so": [
+              "CAM-01"
+            ]
+          },
+          "detected_at": 875.0
+        },
+        "aiops_its_llm": {
+          "system": "aiops_its_llm",
+          "notifications": 1,
+          "notified_nodes": [
+            "CAM-01"
+          ],
+          "incidents": 1,
+          "symptoms": 0,
+          "ranking": {
+            "nga-tu-so": [
+              "CAM-01",
+              "CB-01",
+              "SW-01",
+              "FIBER-NTS-01",
+              "CAM-02",
+              "IOT-01"
+            ]
+          },
+          "detected_at": 875.0
+        }
+      },
+      "remediation": null,
+      "llm": {
+        "model": "gemini/gemini-2.5-flash",
+        "input_tokens": 3332,
+        "output_tokens": 3136,
+        "latency_s": 15.08804770000097,
+        "calls": 1
+      }
+    },
+    {
+      "case": {
+        "case_id": "overheat",
+        "title": "C — Overheat: quạt CB-01 hỏng, nhiệt độ tăng, camera vẫn chạy",
+        "source": "named",
+        "category": "thermal",
+        "difficulty": "easy",
+        "steps": [
+          {
+            "at": 0.0,
+            "action": "fan_fail",
+            "target": "CB-01",
+            "params": {}
+          }
+        ],
+        "roots": [
+          {
+            "node": "CB-01",
+            "alerts": [
+              "ITSCabinetOverheatingCritical"
+            ],
+            "site": "nga-tu-so"
+          }
+        ],
+        "expect_alerts": [
+          "ITSCabinetOverheatingCritical"
+        ],
+        "expect_incidents": null,
+        "max_incidents": null,
+        "symptoms_min": 0,
+        "remediation": null,
+        "seed": 103,
+        "horizon_s": 900.0,
+        "min_duration_s": 0.0,
+        "scenario_name": "overheat",
+        "injection": null,
+        "twin_of": null,
+        "negative_control": false
+      },
+      "mode": "offline",
+      "repeat": 0,
+      "status": "valid",
+      "reason": null,
+      "fault_at": 300.0,
+      "alerts": [
+        {
+          "alert_id": "a00001",
+          "name": "ITSCabinetOverheatPredicted",
+          "labels": {
+            "cabinet_id": "CB-01",
+            "site": "nga-tu-so",
+            "severity": "warning",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "CB-01",
+            "environment": "development",
+            "scope_type": "cabinet",
+            "signal_family": "its_thermal",
+            "log_type": "its_device_json",
+            "predictive": "true"
+          },
+          "node_id": "CB-01",
+          "site": "nga-tu-so",
+          "active_at": 345.0,
+          "fired_at": 375.0,
+          "resolved_at": null
+        },
+        {
+          "alert_id": "a00002",
+          "name": "ITSCabinetOverheating",
+          "labels": {
+            "cabinet_id": "CB-01",
+            "site": "nga-tu-so",
+            "severity": "warning",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "CB-01",
+            "environment": "development",
+            "scope_type": "cabinet",
+            "signal_family": "its_thermal",
+            "log_type": "its_device_json"
+          },
+          "node_id": "CB-01",
+          "site": "nga-tu-so",
+          "active_at": 410.0,
+          "fired_at": 440.0,
+          "resolved_at": null
+        },
+        {
+          "alert_id": "a00003",
+          "name": "ITSCabinetOverheatingCritical",
+          "labels": {
+            "cabinet_id": "CB-01",
+            "site": "nga-tu-so",
+            "severity": "critical",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "CB-01",
+            "environment": "development",
+            "scope_type": "cabinet",
+            "signal_family": "its_thermal",
+            "log_type": "its_device_json"
+          },
+          "node_id": "CB-01",
+          "site": "nga-tu-so",
+          "active_at": 545.0,
+          "fired_at": 575.0,
+          "resolved_at": null
+        }
+      ],
+      "verdicts": {
+        "baseline_alertmanager": {
+          "system": "baseline_alertmanager",
+          "notifications": 3,
+          "notified_nodes": [
+            "CB-01"
+          ],
+          "incidents": 3,
+          "symptoms": 0,
+          "ranking": {
+            "nga-tu-so": [
+              "CB-01"
+            ]
+          },
+          "detected_at": 375.0
+        },
+        "rule_correlation": {
+          "system": "rule_correlation",
+          "notifications": 3,
+          "notified_nodes": [
+            "CB-01"
+          ],
+          "incidents": 1,
+          "symptoms": 0,
+          "ranking": {
+            "nga-tu-so": [
+              "CB-01"
+            ]
+          },
+          "detected_at": 375.0
+        },
+        "aiops_its": {
+          "system": "aiops_its",
+          "notifications": 1,
+          "notified_nodes": [
+            "CB-01"
+          ],
+          "incidents": 1,
+          "symptoms": 0,
+          "ranking": {
+            "nga-tu-so": [
+              "CB-01"
+            ]
+          },
+          "detected_at": 375.0
+        },
+        "aiops_its_llm": {
+          "system": "aiops_its_llm",
+          "notifications": 1,
+          "notified_nodes": [
+            "CB-01"
+          ],
+          "incidents": 1,
+          "symptoms": 0,
+          "ranking": {
+            "nga-tu-so": [
+              "CB-01",
+              "SW-01",
+              "CAM-01",
+              "CAM-02",
+              "IOT-01"
+            ]
+          },
+          "detected_at": 375.0
+        }
+      },
+      "remediation": null,
+      "llm": {
+        "model": "gemini/gemini-2.5-flash",
+        "input_tokens": 2657,
+        "output_tokens": 3547,
+        "latency_s": 17.75894110000081,
+        "calls": 1
+      }
+    },
+    {
+      "case": {
+        "case_id": "camera_fail",
+        "title": "D — Negative control: chỉ CAM-02 offline (treo PoE), tủ và thiết bị cùng tủ vẫn OK",
+        "source": "named",
+        "category": "device",
+        "difficulty": "easy",
+        "steps": [
+          {
+            "at": 0.0,
+            "action": "device_fail",
+            "target": "CAM-02",
+            "params": {
+              "mode": "poe_hang"
+            }
+          }
+        ],
+        "roots": [
+          {
+            "node": "CAM-02",
+            "alerts": [
+              "ITSCameraOffline"
+            ],
+            "site": "nga-tu-so"
+          }
+        ],
+        "expect_alerts": [
+          "ITSCameraOffline"
+        ],
+        "expect_incidents": 1,
+        "max_incidents": null,
+        "symptoms_min": 0,
+        "remediation": {
+          "action": "reset_poe_port",
+          "target": "CAM-02",
+          "expect_recovered": true,
+          "approve": true
+        },
+        "seed": 104,
+        "horizon_s": 900.0,
+        "min_duration_s": 0.0,
+        "scenario_name": "camera_fail",
+        "injection": null,
+        "twin_of": null,
+        "negative_control": true
+      },
+      "mode": "offline",
+      "repeat": 0,
+      "status": "valid",
+      "reason": null,
+      "fault_at": 300.0,
+      "alerts": [
+        {
+          "alert_id": "a00001",
+          "name": "ITSCameraOffline",
+          "labels": {
+            "device_id": "CAM-02",
+            "device_type": "camera",
+            "site": "nga-tu-so",
+            "cabinet_id": "CB-01",
+            "switch_id": "SW-01",
+            "severity": "critical",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "CAM-02",
+            "environment": "development",
+            "scope_type": "camera",
+            "signal_family": "its_camera_availability",
+            "log_type": "its_device_json"
+          },
+          "node_id": "CAM-02",
+          "site": "nga-tu-so",
+          "active_at": 300.0,
+          "fired_at": 330.0,
+          "resolved_at": 335.0
+        }
+      ],
+      "verdicts": {
+        "baseline_alertmanager": {
+          "system": "baseline_alertmanager",
+          "notifications": 1,
+          "notified_nodes": [
+            "CAM-02"
+          ],
+          "incidents": 1,
+          "symptoms": 0,
+          "ranking": {
+            "nga-tu-so": [
+              "CAM-02"
+            ]
+          },
+          "detected_at": 330.0
+        },
+        "rule_correlation": {
+          "system": "rule_correlation",
+          "notifications": 1,
+          "notified_nodes": [
+            "CAM-02"
+          ],
+          "incidents": 1,
+          "symptoms": 0,
+          "ranking": {
+            "nga-tu-so": [
+              "CAM-02"
+            ]
+          },
+          "detected_at": 330.0
+        },
+        "aiops_its": {
+          "system": "aiops_its",
+          "notifications": 1,
+          "notified_nodes": [
+            "CAM-02"
+          ],
+          "incidents": 1,
+          "symptoms": 0,
+          "ranking": {
+            "nga-tu-so": [
+              "CAM-02"
+            ]
+          },
+          "detected_at": 330.0
+        },
+        "aiops_its_llm": {
+          "system": "aiops_its_llm",
+          "notifications": 1,
+          "notified_nodes": [
+            "CAM-02"
+          ],
+          "incidents": 1,
+          "symptoms": 0,
+          "ranking": {
+            "nga-tu-so": [
+              "CAM-02",
+              "CAM-01",
+              "IOT-01",
+              "SW-01",
+              "CB-01",
+              "FIBER-NTS-01"
+            ]
+          },
+          "detected_at": 330.0
+        }
+      },
+      "remediation": {
+        "action": "reset_poe_port",
+        "target": "CAM-02",
+        "proposed": true,
+        "approved_at": 330.0,
+        "verified_at": 340.0,
+        "recovered": true,
+        "verdict_correct": true,
+        "evidence": [
+          "proposed=reset_poe_port",
+          "CAM-02: health=online trong 2 lần đo liên tiếp",
+          "CAM-02 [device/camera] state=UP poe=9.3W bitrate=4146kbps (101% of baseline)"
+        ]
+      },
+      "llm": {
+        "model": "gemini/gemini-2.5-flash",
+        "input_tokens": 3345,
+        "output_tokens": 4368,
+        "latency_s": 20.668054100000518,
+        "calls": 1
+      }
+    },
+    {
+      "case": {
+        "case_id": "uplink_cut",
+        "title": "E — Uplink cut: đứt cáp quang FIBER-NTS-01, tủ vẫn có điện",
+        "source": "named",
+        "category": "network",
+        "difficulty": "medium",
+        "steps": [
+          {
+            "at": 0.0,
+            "action": "uplink_down",
+            "target": "FIBER-NTS-01",
+            "params": {}
+          }
+        ],
+        "roots": [
+          {
+            "node": "FIBER-NTS-01",
+            "alerts": [
+              "ITSUplinkDown"
+            ],
+            "site": "nga-tu-so"
+          }
+        ],
+        "expect_alerts": [
+          "ITSUplinkDown"
+        ],
+        "expect_incidents": 1,
+        "max_incidents": null,
+        "symptoms_min": 2,
+        "remediation": null,
+        "seed": 105,
+        "horizon_s": 900.0,
+        "min_duration_s": 0.0,
+        "scenario_name": "uplink_cut",
+        "injection": null,
+        "twin_of": null,
+        "negative_control": false
+      },
+      "mode": "offline",
+      "repeat": 0,
+      "status": "valid",
+      "reason": null,
+      "fault_at": 300.0,
+      "alerts": [
+        {
+          "alert_id": "a00001",
+          "name": "ITSUplinkDown",
+          "labels": {
+            "uplink_id": "FIBER-NTS-01",
+            "site": "nga-tu-so",
+            "severity": "critical",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "FIBER-NTS-01",
+            "environment": "development",
+            "scope_type": "uplink",
+            "signal_family": "its_network",
+            "log_type": "its_device_json"
+          },
+          "node_id": "FIBER-NTS-01",
+          "site": "nga-tu-so",
+          "active_at": 300.0,
+          "fired_at": 315.0,
+          "resolved_at": null
+        },
+        {
+          "alert_id": "a00002",
+          "name": "ITSSwitchDown",
+          "labels": {
+            "switch_id": "SW-01",
+            "cabinet_id": "CB-01",
+            "site": "nga-tu-so",
+            "severity": "critical",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "SW-01",
+            "environment": "development",
+            "scope_type": "switch",
+            "signal_family": "its_network",
+            "log_type": "its_device_json"
+          },
+          "node_id": "SW-01",
+          "site": "nga-tu-so",
+          "active_at": 300.0,
+          "fired_at": 320.0,
+          "resolved_at": null
+        },
+        {
+          "alert_id": "a00003",
+          "name": "ITSCameraOffline",
+          "labels": {
+            "device_id": "CAM-01",
+            "device_type": "camera",
+            "site": "nga-tu-so",
+            "cabinet_id": "CB-01",
+            "switch_id": "SW-01",
+            "severity": "critical",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "CAM-01",
+            "environment": "development",
+            "scope_type": "camera",
+            "signal_family": "its_camera_availability",
+            "log_type": "its_device_json"
+          },
+          "node_id": "CAM-01",
+          "site": "nga-tu-so",
+          "active_at": 300.0,
+          "fired_at": 330.0,
+          "resolved_at": null
+        },
+        {
+          "alert_id": "a00004",
+          "name": "ITSCameraOffline",
+          "labels": {
+            "device_id": "CAM-02",
+            "device_type": "camera",
+            "site": "nga-tu-so",
+            "cabinet_id": "CB-01",
+            "switch_id": "SW-01",
+            "severity": "critical",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "CAM-02",
+            "environment": "development",
+            "scope_type": "camera",
+            "signal_family": "its_camera_availability",
+            "log_type": "its_device_json"
+          },
+          "node_id": "CAM-02",
+          "site": "nga-tu-so",
+          "active_at": 300.0,
+          "fired_at": 330.0,
+          "resolved_at": null
+        },
+        {
+          "alert_id": "a00005",
+          "name": "ITSDeviceOffline",
+          "labels": {
+            "device_id": "IOT-01",
+            "device_type": "sensor",
+            "site": "nga-tu-so",
+            "cabinet_id": "CB-01",
+            "switch_id": "SW-01",
+            "severity": "warning",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "IOT-01",
+            "environment": "development",
+            "scope_type": "device",
+            "signal_family": "its_camera_availability",
+            "log_type": "its_device_json"
+          },
+          "node_id": "IOT-01",
+          "site": "nga-tu-so",
+          "active_at": 300.0,
+          "fired_at": 330.0,
+          "resolved_at": null
+        }
+      ],
+      "verdicts": {
+        "baseline_alertmanager": {
+          "system": "baseline_alertmanager",
+          "notifications": 5,
+          "notified_nodes": [
+            "FIBER-NTS-01",
+            "SW-01",
+            "CAM-01",
+            "CAM-02",
+            "IOT-01"
+          ],
+          "incidents": 5,
+          "symptoms": 0,
+          "ranking": {
+            "nga-tu-so": [
+              "FIBER-NTS-01",
+              "SW-01",
+              "CAM-01",
+              "CAM-02",
+              "IOT-01"
+            ]
+          },
+          "detected_at": 315.0
+        },
+        "rule_correlation": {
+          "system": "rule_correlation",
+          "notifications": 1,
+          "notified_nodes": [
+            "FIBER-NTS-01"
+          ],
+          "incidents": 1,
+          "symptoms": 4,
+          "ranking": {
+            "nga-tu-so": [
+              "FIBER-NTS-01",
+              "SW-01",
+              "CAM-01",
+              "CAM-02",
+              "IOT-01"
+            ]
+          },
+          "detected_at": 315.0
+        },
+        "aiops_its": {
+          "system": "aiops_its",
+          "notifications": 1,
+          "notified_nodes": [
+            "FIBER-NTS-01"
+          ],
+          "incidents": 1,
+          "symptoms": 4,
+          "ranking": {
+            "nga-tu-so": [
+              "FIBER-NTS-01",
+              "SW-01",
+              "CAM-01",
+              "CAM-02",
+              "IOT-01"
+            ]
+          },
+          "detected_at": 315.0
+        },
+        "aiops_its_llm": {
+          "system": "aiops_its_llm",
+          "notifications": 1,
+          "notified_nodes": [
+            "FIBER-NTS-01"
+          ],
+          "incidents": 1,
+          "symptoms": 4,
+          "ranking": {
+            "nga-tu-so": [
+              "FIBER-NTS-01",
+              "SW-01",
+              "CAM-01",
+              "CAM-02",
+              "IOT-01",
+              "CB-01"
+            ]
+          },
+          "detected_at": 315.0
+        }
+      },
+      "remediation": null,
+      "llm": {
+        "model": "gemini/gemini-2.5-flash",
+        "input_tokens": 3472,
+        "output_tokens": 3844,
+        "latency_s": 18.817860799999835,
+        "calls": 1
+      }
+    },
+    {
+      "case": {
+        "case_id": "out_of_order",
+        "title": "F — Out-of-order: camera báo trước, mất điện tủ báo sau",
+        "source": "named",
+        "category": "timing",
+        "difficulty": "hard",
+        "steps": [
+          {
+            "at": 0.0,
+            "action": "device_fail",
+            "target": "CAM-01",
+            "params": {
+              "mode": "hardware"
+            }
+          },
+          {
+            "at": 0.0,
+            "action": "device_fail",
+            "target": "CAM-02",
+            "params": {
+              "mode": "hardware"
+            }
+          },
+          {
+            "at": 45.0,
+            "action": "grid_off",
+            "target": "CB-01",
+            "params": {
+              "ups_remaining_ratio": 0.0
+            }
+          }
+        ],
+        "roots": [
+          {
+            "node": "CB-01",
+            "alerts": [
+              "ITSCabinetPowerFailure"
+            ],
+            "site": "nga-tu-so"
+          }
+        ],
+        "expect_alerts": [
+          "ITSCabinetPowerFailure"
+        ],
+        "expect_incidents": 1,
+        "max_incidents": null,
+        "symptoms_min": 2,
+        "remediation": null,
+        "seed": 106,
+        "horizon_s": 900.0,
+        "min_duration_s": 0.0,
+        "scenario_name": "out_of_order",
+        "injection": null,
+        "twin_of": null,
+        "negative_control": false
+      },
+      "mode": "offline",
+      "repeat": 0,
+      "status": "valid",
+      "reason": null,
+      "fault_at": 300.0,
+      "alerts": [
+        {
+          "alert_id": "a00001",
+          "name": "ITSCameraOffline",
+          "labels": {
+            "device_id": "CAM-01",
+            "device_type": "camera",
+            "site": "nga-tu-so",
+            "cabinet_id": "CB-01",
+            "switch_id": "SW-01",
+            "severity": "critical",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "CAM-01",
+            "environment": "development",
+            "scope_type": "camera",
+            "signal_family": "its_camera_availability",
+            "log_type": "its_device_json"
+          },
+          "node_id": "CAM-01",
+          "site": "nga-tu-so",
+          "active_at": 300.0,
+          "fired_at": 330.0,
+          "resolved_at": null
+        },
+        {
+          "alert_id": "a00002",
+          "name": "ITSCameraOffline",
+          "labels": {
+            "device_id": "CAM-02",
+            "device_type": "camera",
+            "site": "nga-tu-so",
+            "cabinet_id": "CB-01",
+            "switch_id": "SW-01",
+            "severity": "critical",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "CAM-02",
+            "environment": "development",
+            "scope_type": "camera",
+            "signal_family": "its_camera_availability",
+            "log_type": "its_device_json"
+          },
+          "node_id": "CAM-02",
+          "site": "nga-tu-so",
+          "active_at": 300.0,
+          "fired_at": 330.0,
+          "resolved_at": null
+        },
+        {
+          "alert_id": "a00003",
+          "name": "ITSCabinetPowerFailure",
+          "labels": {
+            "cabinet_id": "CB-01",
+            "site": "nga-tu-so",
+            "severity": "critical",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "CB-01",
+            "environment": "development",
+            "scope_type": "cabinet",
+            "signal_family": "its_power",
+            "log_type": "its_device_json"
+          },
+          "node_id": "CB-01",
+          "site": "nga-tu-so",
+          "active_at": 345.0,
+          "fired_at": 360.0,
+          "resolved_at": null
+        },
+        {
+          "alert_id": "a00004",
+          "name": "ITSSwitchDown",
+          "labels": {
+            "switch_id": "SW-01",
+            "cabinet_id": "CB-01",
+            "site": "nga-tu-so",
+            "severity": "critical",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "SW-01",
+            "environment": "development",
+            "scope_type": "switch",
+            "signal_family": "its_network",
+            "log_type": "its_device_json"
+          },
+          "node_id": "SW-01",
+          "site": "nga-tu-so",
+          "active_at": 345.0,
+          "fired_at": 365.0,
+          "resolved_at": null
+        },
+        {
+          "alert_id": "a00005",
+          "name": "ITSDeviceOffline",
+          "labels": {
+            "device_id": "IOT-01",
+            "device_type": "sensor",
+            "site": "nga-tu-so",
+            "cabinet_id": "CB-01",
+            "switch_id": "SW-01",
+            "severity": "warning",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "IOT-01",
+            "environment": "development",
+            "scope_type": "device",
+            "signal_family": "its_camera_availability",
+            "log_type": "its_device_json"
+          },
+          "node_id": "IOT-01",
+          "site": "nga-tu-so",
+          "active_at": 345.0,
+          "fired_at": 375.0,
+          "resolved_at": null
+        }
+      ],
+      "verdicts": {
+        "baseline_alertmanager": {
+          "system": "baseline_alertmanager",
+          "notifications": 5,
+          "notified_nodes": [
+            "CAM-01",
+            "CAM-02",
+            "CB-01",
+            "SW-01",
+            "IOT-01"
+          ],
+          "incidents": 5,
+          "symptoms": 0,
+          "ranking": {
+            "nga-tu-so": [
+              "CAM-01",
+              "CAM-02",
+              "CB-01",
+              "SW-01",
+              "IOT-01"
+            ]
+          },
+          "detected_at": 330.0
+        },
+        "rule_correlation": {
+          "system": "rule_correlation",
+          "notifications": 3,
+          "notified_nodes": [
+            "CAM-01",
+            "CAM-02",
+            "CB-01"
+          ],
+          "incidents": 1,
+          "symptoms": 2,
+          "ranking": {
+            "nga-tu-so": [
+              "CB-01",
+              "CAM-01",
+              "CAM-02",
+              "SW-01",
+              "IOT-01"
+            ]
+          },
+          "detected_at": 330.0
+        },
+        "aiops_its": {
+          "system": "aiops_its",
+          "notifications": 3,
+          "notified_nodes": [
+            "CAM-01",
+            "CAM-02",
+            "CB-01"
+          ],
+          "incidents": 1,
+          "symptoms": 4,
+          "ranking": {
+            "nga-tu-so": [
+              "CB-01",
+              "SW-01",
+              "CAM-01",
+              "CAM-02",
+              "IOT-01"
+            ]
+          },
+          "detected_at": 330.0
+        },
+        "aiops_its_llm": {
+          "system": "aiops_its_llm",
+          "notifications": 3,
+          "notified_nodes": [
+            "CAM-01",
+            "CAM-02",
+            "CB-01"
+          ],
+          "incidents": 1,
+          "symptoms": 4,
+          "ranking": {
+            "nga-tu-so": [
+              "CB-01",
+              "SW-01",
+              "CAM-01",
+              "CAM-02",
+              "IOT-01",
+              "FIBER-NTS-01"
+            ]
+          },
+          "detected_at": 330.0
+        }
+      },
+      "remediation": null,
+      "llm": {
+        "model": "gemini/gemini-2.5-flash",
+        "input_tokens": 4098,
+        "output_tokens": 3660,
+        "latency_s": 17.803700399999798,
+        "calls": 1
+      }
+    },
+    {
+      "case": {
+        "case_id": "flapping",
+        "title": "G — Flapping: CAM-01 mất/có tín hiệu mỗi 10s",
+        "source": "named",
+        "category": "negative",
+        "difficulty": "medium",
+        "steps": [
+          {
+            "at": 0.0,
+            "action": "flap",
+            "target": "CAM-01",
+            "params": {
+              "period_s": 10
+            }
+          }
+        ],
+        "roots": [],
+        "expect_alerts": [],
+        "expect_incidents": null,
+        "max_incidents": 1,
+        "symptoms_min": 0,
+        "remediation": null,
+        "seed": 107,
+        "horizon_s": 300.0,
+        "min_duration_s": 0.0,
+        "scenario_name": "flapping",
+        "injection": null,
+        "twin_of": null,
+        "negative_control": false
+      },
+      "mode": "offline",
+      "repeat": 0,
+      "status": "valid",
+      "reason": null,
+      "fault_at": 300.0,
+      "alerts": [],
+      "verdicts": {
+        "baseline_alertmanager": {
+          "system": "baseline_alertmanager",
+          "notifications": 0,
+          "notified_nodes": [],
+          "incidents": 0,
+          "symptoms": 0,
+          "ranking": {},
+          "detected_at": null
+        },
+        "rule_correlation": {
+          "system": "rule_correlation",
+          "notifications": 0,
+          "notified_nodes": [],
+          "incidents": 0,
+          "symptoms": 0,
+          "ranking": {},
+          "detected_at": null
+        },
+        "aiops_its": {
+          "system": "aiops_its",
+          "notifications": 0,
+          "notified_nodes": [],
+          "incidents": 0,
+          "symptoms": 0,
+          "ranking": {},
+          "detected_at": null
+        },
+        "aiops_its_llm": {
+          "system": "aiops_its_llm",
+          "notifications": 0,
+          "notified_nodes": [],
+          "incidents": 0,
+          "symptoms": 0,
+          "ranking": {},
+          "detected_at": null
+        }
+      },
+      "remediation": null,
+      "llm": null
+    },
+    {
+      "case": {
+        "case_id": "collector_down",
+        "title": "H — Collector stall: telemetry ngừng cập nhật",
+        "source": "named",
+        "category": "platform",
+        "difficulty": "easy",
+        "steps": [
+          {
+            "at": 0.0,
+            "action": "collector_stall",
+            "target": null,
+            "params": {
+              "stalled": true
+            }
+          }
+        ],
+        "roots": [],
+        "expect_alerts": [
+          "ITSCollectorDown"
+        ],
+        "expect_incidents": null,
+        "max_incidents": null,
+        "symptoms_min": 0,
+        "remediation": null,
+        "seed": 108,
+        "horizon_s": 300.0,
+        "min_duration_s": 0.0,
+        "scenario_name": "collector_down",
+        "injection": null,
+        "twin_of": null,
+        "negative_control": false
+      },
+      "mode": "offline",
+      "repeat": 0,
+      "status": "valid",
+      "reason": null,
+      "fault_at": 300.0,
+      "alerts": [
+        {
+          "alert_id": "a00001",
+          "name": "ITSCollectorDown",
+          "labels": {
+            "job": "its-devices",
+            "severity": "critical",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "its-collector",
+            "environment": "development",
+            "scope_type": "collector",
+            "signal_family": "its_collector",
+            "log_type": "its_device_json"
+          },
+          "node_id": null,
+          "site": null,
+          "active_at": 360.0,
+          "fired_at": 390.0,
+          "resolved_at": null
+        }
+      ],
+      "verdicts": {
+        "baseline_alertmanager": {
+          "system": "baseline_alertmanager",
+          "notifications": 1,
+          "notified_nodes": [],
+          "incidents": 1,
+          "symptoms": 0,
+          "ranking": {},
+          "detected_at": 390.0
+        },
+        "rule_correlation": {
+          "system": "rule_correlation",
+          "notifications": 1,
+          "notified_nodes": [],
+          "incidents": 1,
+          "symptoms": 0,
+          "ranking": {},
+          "detected_at": 390.0
+        },
+        "aiops_its": {
+          "system": "aiops_its",
+          "notifications": 1,
+          "notified_nodes": [],
+          "incidents": 1,
+          "symptoms": 0,
+          "ranking": {},
+          "detected_at": 390.0
+        },
+        "aiops_its_llm": {
+          "system": "aiops_its_llm",
+          "notifications": 1,
+          "notified_nodes": [],
+          "incidents": 1,
+          "symptoms": 0,
+          "ranking": {},
+          "detected_at": 390.0
+        }
+      },
+      "remediation": null,
+      "llm": null
+    },
+    {
+      "case": {
+        "case_id": "vms_pixel_fault",
+        "title": "I — VMS-01 (Cầu Giấy) hỏng điểm ảnh",
+        "source": "named",
+        "category": "metric",
+        "difficulty": "easy",
+        "steps": [
+          {
+            "at": 0.0,
+            "action": "metric_fault",
+            "target": "VMS-01",
+            "params": {
+              "metric": "pixel_fault_pct"
+            }
+          }
+        ],
+        "roots": [
+          {
+            "node": "VMS-01",
+            "alerts": [
+              "ITSDeviceMetricCritical"
+            ],
+            "site": "cau-giay"
+          }
+        ],
+        "expect_alerts": [
+          "ITSDeviceMetricCritical"
+        ],
+        "expect_incidents": 1,
+        "max_incidents": null,
+        "symptoms_min": 0,
+        "remediation": null,
+        "seed": 109,
+        "horizon_s": 900.0,
+        "min_duration_s": 0.0,
+        "scenario_name": "vms_pixel_fault",
+        "injection": null,
+        "twin_of": null,
+        "negative_control": true
+      },
+      "mode": "offline",
+      "repeat": 0,
+      "status": "valid",
+      "reason": null,
+      "fault_at": 300.0,
+      "alerts": [
+        {
+          "alert_id": "a00001",
+          "name": "ITSDeviceMetricCritical",
+          "labels": {
+            "device_id": "VMS-01",
+            "device_type": "vms",
+            "site": "cau-giay",
+            "cabinet_id": "CB-03",
+            "metric": "pixel_fault_pct",
+            "label_vi": "Điểm ảnh lỗi",
+            "unit": "%",
+            "severity": "critical",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "VMS-01",
+            "environment": "development",
+            "scope_type": "device",
+            "signal_family": "its_device_metric",
+            "log_type": "its_device_json"
+          },
+          "node_id": "VMS-01",
+          "site": "cau-giay",
+          "active_at": 300.0,
+          "fired_at": 330.0,
+          "resolved_at": null
+        }
+      ],
+      "verdicts": {
+        "baseline_alertmanager": {
+          "system": "baseline_alertmanager",
+          "notifications": 1,
+          "notified_nodes": [
+            "VMS-01"
+          ],
+          "incidents": 1,
+          "symptoms": 0,
+          "ranking": {
+            "cau-giay": [
+              "VMS-01"
+            ]
+          },
+          "detected_at": 330.0
+        },
+        "rule_correlation": {
+          "system": "rule_correlation",
+          "notifications": 1,
+          "notified_nodes": [
+            "VMS-01"
+          ],
+          "incidents": 1,
+          "symptoms": 0,
+          "ranking": {
+            "cau-giay": [
+              "VMS-01"
+            ]
+          },
+          "detected_at": 330.0
+        },
+        "aiops_its": {
+          "system": "aiops_its",
+          "notifications": 1,
+          "notified_nodes": [
+            "VMS-01"
+          ],
+          "incidents": 1,
+          "symptoms": 0,
+          "ranking": {
+            "cau-giay": [
+              "VMS-01"
+            ]
+          },
+          "detected_at": 330.0
+        },
+        "aiops_its_llm": {
+          "system": "aiops_its_llm",
+          "notifications": 1,
+          "notified_nodes": [
+            "VMS-01"
+          ],
+          "incidents": 1,
+          "symptoms": 0,
+          "ranking": {
+            "cau-giay": [
+              "VMS-01",
+              "CB-03",
+              "SW-03",
+              "FIBER-CG-01"
+            ]
+          },
+          "detected_at": 330.0
+        }
+      },
+      "remediation": null,
+      "llm": {
+        "model": "gemini/gemini-2.5-flash",
+        "input_tokens": 2463,
+        "output_tokens": 3847,
+        "latency_s": 18.3522482999997,
+        "calls": 1
+      }
+    },
+    {
+      "case": {
+        "case_id": "road_fog",
+        "title": "J — Sương mù: trạm WX-02 (Mai Dịch) báo tầm nhìn dưới 80 m",
+        "source": "named",
+        "category": "metric",
+        "difficulty": "easy",
+        "steps": [
+          {
+            "at": 0.0,
+            "action": "metric_fault",
+            "target": "WX-02",
+            "params": {
+              "metric": "visibility_m"
+            }
+          }
+        ],
+        "roots": [
+          {
+            "node": "WX-02",
+            "alerts": [
+              "ITSDeviceMetricCritical"
+            ],
+            "site": "mai-dich"
+          }
+        ],
+        "expect_alerts": [
+          "ITSDeviceMetricCritical"
+        ],
+        "expect_incidents": 1,
+        "max_incidents": null,
+        "symptoms_min": 0,
+        "remediation": null,
+        "seed": 110,
+        "horizon_s": 900.0,
+        "min_duration_s": 0.0,
+        "scenario_name": "road_fog",
+        "injection": null,
+        "twin_of": null,
+        "negative_control": true
+      },
+      "mode": "offline",
+      "repeat": 0,
+      "status": "valid",
+      "reason": null,
+      "fault_at": 300.0,
+      "alerts": [
+        {
+          "alert_id": "a00001",
+          "name": "ITSDeviceMetricCritical",
+          "labels": {
+            "device_id": "WX-02",
+            "device_type": "weather_station",
+            "site": "mai-dich",
+            "cabinet_id": "CB-06",
+            "metric": "visibility_m",
+            "label_vi": "Tầm nhìn",
+            "unit": " m",
+            "severity": "critical",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "WX-02",
+            "environment": "development",
+            "scope_type": "device",
+            "signal_family": "its_device_metric",
+            "log_type": "its_device_json"
+          },
+          "node_id": "WX-02",
+          "site": "mai-dich",
+          "active_at": 300.0,
+          "fired_at": 330.0,
+          "resolved_at": null
+        }
+      ],
+      "verdicts": {
+        "baseline_alertmanager": {
+          "system": "baseline_alertmanager",
+          "notifications": 1,
+          "notified_nodes": [
+            "WX-02"
+          ],
+          "incidents": 1,
+          "symptoms": 0,
+          "ranking": {
+            "mai-dich": [
+              "WX-02"
+            ]
+          },
+          "detected_at": 330.0
+        },
+        "rule_correlation": {
+          "system": "rule_correlation",
+          "notifications": 1,
+          "notified_nodes": [
+            "WX-02"
+          ],
+          "incidents": 1,
+          "symptoms": 0,
+          "ranking": {
+            "mai-dich": [
+              "WX-02"
+            ]
+          },
+          "detected_at": 330.0
+        },
+        "aiops_its": {
+          "system": "aiops_its",
+          "notifications": 1,
+          "notified_nodes": [
+            "WX-02"
+          ],
+          "incidents": 1,
+          "symptoms": 0,
+          "ranking": {
+            "mai-dich": [
+              "WX-02"
+            ]
+          },
+          "detected_at": 330.0
+        },
+        "aiops_its_llm": {
+          "system": "aiops_its_llm",
+          "notifications": 1,
+          "notified_nodes": [
+            "WX-02"
+          ],
+          "incidents": 1,
+          "symptoms": 0,
+          "ranking": {
+            "mai-dich": [
+              "WX-02",
+              "CB-06",
+              "SW-06",
+              "FIBER-MD-01",
+              "CAM-11",
+              "CAM-12",
+              "TSC-04",
+              "VMS-04"
+            ]
+          },
+          "detected_at": 330.0
+        }
+      },
+      "remediation": null,
+      "llm": {
+        "model": "gemini/gemini-2.5-flash",
+        "input_tokens": 2525,
+        "output_tokens": 4097,
+        "latency_s": 19.288580499998716,
+        "calls": 1
+      }
+    },
+    {
+      "case": {
+        "case_id": "signal_controller_fault",
+        "title": "K — Bộ điều khiển đèn TSC-02 (Kim Liên) lỗi pha",
+        "source": "named",
+        "category": "metric",
+        "difficulty": "easy",
+        "steps": [
+          {
+            "at": 0.0,
+            "action": "metric_fault",
+            "target": "TSC-02",
+            "params": {
+              "metric": "phase_faults"
+            }
+          }
+        ],
+        "roots": [
+          {
+            "node": "TSC-02",
+            "alerts": [
+              "ITSDeviceMetricCritical"
+            ],
+            "site": "kim-lien"
+          }
+        ],
+        "expect_alerts": [
+          "ITSDeviceMetricCritical"
+        ],
+        "expect_incidents": 1,
+        "max_incidents": null,
+        "symptoms_min": 0,
+        "remediation": null,
+        "seed": 111,
+        "horizon_s": 900.0,
+        "min_duration_s": 0.0,
+        "scenario_name": "signal_controller_fault",
+        "injection": null,
+        "twin_of": null,
+        "negative_control": true
+      },
+      "mode": "offline",
+      "repeat": 0,
+      "status": "valid",
+      "reason": null,
+      "fault_at": 300.0,
+      "alerts": [
+        {
+          "alert_id": "a00001",
+          "name": "ITSDeviceMetricCritical",
+          "labels": {
+            "device_id": "TSC-02",
+            "device_type": "controller",
+            "site": "kim-lien",
+            "cabinet_id": "CB-04",
+            "metric": "phase_faults",
+            "label_vi": "Lỗi pha đèn",
+            "unit": "",
+            "severity": "critical",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "TSC-02",
+            "environment": "development",
+            "scope_type": "device",
+            "signal_family": "its_device_metric",
+            "log_type": "its_device_json"
+          },
+          "node_id": "TSC-02",
+          "site": "kim-lien",
+          "active_at": 300.0,
+          "fired_at": 330.0,
+          "resolved_at": null
+        }
+      ],
+      "verdicts": {
+        "baseline_alertmanager": {
+          "system": "baseline_alertmanager",
+          "notifications": 1,
+          "notified_nodes": [
+            "TSC-02"
+          ],
+          "incidents": 1,
+          "symptoms": 0,
+          "ranking": {
+            "kim-lien": [
+              "TSC-02"
+            ]
+          },
+          "detected_at": 330.0
+        },
+        "rule_correlation": {
+          "system": "rule_correlation",
+          "notifications": 1,
+          "notified_nodes": [
+            "TSC-02"
+          ],
+          "incidents": 1,
+          "symptoms": 0,
+          "ranking": {
+            "kim-lien": [
+              "TSC-02"
+            ]
+          },
+          "detected_at": 330.0
+        },
+        "aiops_its": {
+          "system": "aiops_its",
+          "notifications": 1,
+          "notified_nodes": [
+            "TSC-02"
+          ],
+          "incidents": 1,
+          "symptoms": 0,
+          "ranking": {
+            "kim-lien": [
+              "TSC-02"
+            ]
+          },
+          "detected_at": 330.0
+        },
+        "aiops_its_llm": {
+          "system": "aiops_its_llm",
+          "notifications": 1,
+          "notified_nodes": [
+            "TSC-02"
+          ],
+          "incidents": 1,
+          "symptoms": 0,
+          "ranking": {
+            "kim-lien": [
+              "TSC-02",
+              "CB-04",
+              "SW-04",
+              "FIBER-KL-01",
+              "ANPR-03",
+              "CAM-07",
+              "CAM-08",
+              "IOT-04",
+              "IOT-05",
+              "RAD-02",
+              "VMS-02"
+            ]
+          },
+          "detected_at": 330.0
+        }
+      },
+      "remediation": null,
+      "llm": {
+        "model": "gemini/gemini-2.5-flash",
+        "input_tokens": 4255,
+        "output_tokens": 3594,
+        "latency_s": 17.41097869999976,
+        "calls": 1
+      }
+    },
+    {
+      "case": {
+        "case_id": "cabinet_power_maidich",
+        "title": "L — Mai Dịch: tủ CB-07 mất lưới, tủ CB-06 cùng nút giao vẫn hoạt động",
+        "source": "named",
+        "category": "power",
+        "difficulty": "medium",
+        "steps": [
+          {
+            "at": 0.0,
+            "action": "grid_off",
+            "target": "CB-07",
+            "params": {
+              "ups_remaining_ratio": 0.05
+            }
+          }
+        ],
+        "roots": [
+          {
+            "node": "CB-07",
+            "alerts": [
+              "ITSCabinetPowerFailure"
+            ],
+            "site": "mai-dich"
+          }
+        ],
+        "expect_alerts": [
+          "ITSCabinetPowerFailure"
+        ],
+        "expect_incidents": 1,
+        "max_incidents": null,
+        "symptoms_min": 2,
+        "remediation": null,
+        "seed": 112,
+        "horizon_s": 900.0,
+        "min_duration_s": 0.0,
+        "scenario_name": "cabinet_power_maidich",
+        "injection": null,
+        "twin_of": null,
+        "negative_control": false
+      },
+      "mode": "offline",
+      "repeat": 0,
+      "status": "valid",
+      "reason": null,
+      "fault_at": 300.0,
+      "alerts": [
+        {
+          "alert_id": "a00001",
+          "name": "ITSCabinetPowerFailure",
+          "labels": {
+            "cabinet_id": "CB-07",
+            "site": "mai-dich",
+            "severity": "critical",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "CB-07",
+            "environment": "development",
+            "scope_type": "cabinet",
+            "signal_family": "its_power",
+            "log_type": "its_device_json"
+          },
+          "node_id": "CB-07",
+          "site": "mai-dich",
+          "active_at": 300.0,
+          "fired_at": 315.0,
+          "resolved_at": null
+        },
+        {
+          "alert_id": "a00003",
+          "name": "ITSSwitchDown",
+          "labels": {
+            "switch_id": "SW-07",
+            "cabinet_id": "CB-07",
+            "site": "mai-dich",
+            "severity": "critical",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "SW-07",
+            "environment": "development",
+            "scope_type": "switch",
+            "signal_family": "its_network",
+            "log_type": "its_device_json"
+          },
+          "node_id": "SW-07",
+          "site": "mai-dich",
+          "active_at": 330.0,
+          "fired_at": 350.0,
+          "resolved_at": null
+        },
+        {
+          "alert_id": "a00004",
+          "name": "ITSCameraOffline",
+          "labels": {
+            "device_id": "CAM-13",
+            "device_type": "camera",
+            "site": "mai-dich",
+            "cabinet_id": "CB-07",
+            "switch_id": "SW-07",
+            "severity": "critical",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "CAM-13",
+            "environment": "development",
+            "scope_type": "camera",
+            "signal_family": "its_camera_availability",
+            "log_type": "its_device_json"
+          },
+          "node_id": "CAM-13",
+          "site": "mai-dich",
+          "active_at": 330.0,
+          "fired_at": 360.0,
+          "resolved_at": null
+        },
+        {
+          "alert_id": "a00005",
+          "name": "ITSDeviceOffline",
+          "labels": {
+            "device_id": "ANPR-05",
+            "device_type": "anpr_camera",
+            "site": "mai-dich",
+            "cabinet_id": "CB-07",
+            "switch_id": "SW-07",
+            "severity": "warning",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "ANPR-05",
+            "environment": "development",
+            "scope_type": "device",
+            "signal_family": "its_camera_availability",
+            "log_type": "its_device_json"
+          },
+          "node_id": "ANPR-05",
+          "site": "mai-dich",
+          "active_at": 330.0,
+          "fired_at": 360.0,
+          "resolved_at": null
+        },
+        {
+          "alert_id": "a00006",
+          "name": "ITSDeviceOffline",
+          "labels": {
+            "device_id": "IOT-07",
+            "device_type": "sensor",
+            "site": "mai-dich",
+            "cabinet_id": "CB-07",
+            "switch_id": "SW-07",
+            "severity": "warning",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "IOT-07",
+            "environment": "development",
+            "scope_type": "device",
+            "signal_family": "its_camera_availability",
+            "log_type": "its_device_json"
+          },
+          "node_id": "IOT-07",
+          "site": "mai-dich",
+          "active_at": 330.0,
+          "fired_at": 360.0,
+          "resolved_at": null
+        },
+        {
+          "alert_id": "a00007",
+          "name": "ITSDeviceOffline",
+          "labels": {
+            "device_id": "RAD-04",
+            "device_type": "speed_radar",
+            "site": "mai-dich",
+            "cabinet_id": "CB-07",
+            "switch_id": "SW-07",
+            "severity": "warning",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "RAD-04",
+            "environment": "development",
+            "scope_type": "device",
+            "signal_family": "its_camera_availability",
+            "log_type": "its_device_json"
+          },
+          "node_id": "RAD-04",
+          "site": "mai-dich",
+          "active_at": 330.0,
+          "fired_at": 360.0,
+          "resolved_at": null
+        },
+        {
+          "alert_id": "a00008",
+          "name": "ITSDeviceOffline",
+          "labels": {
+            "device_id": "WX-03",
+            "device_type": "weather_station",
+            "site": "mai-dich",
+            "cabinet_id": "CB-07",
+            "switch_id": "SW-07",
+            "severity": "warning",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "WX-03",
+            "environment": "development",
+            "scope_type": "device",
+            "signal_family": "its_camera_availability",
+            "log_type": "its_device_json"
+          },
+          "node_id": "WX-03",
+          "site": "mai-dich",
+          "active_at": 330.0,
+          "fired_at": 360.0,
+          "resolved_at": null
+        }
+      ],
+      "verdicts": {
+        "baseline_alertmanager": {
+          "system": "baseline_alertmanager",
+          "notifications": 7,
+          "notified_nodes": [
+            "CB-07",
+            "SW-07",
+            "CAM-13",
+            "ANPR-05",
+            "IOT-07",
+            "RAD-04",
+            "WX-03"
+          ],
+          "incidents": 7,
+          "symptoms": 0,
+          "ranking": {
+            "mai-dich": [
+              "CB-07",
+              "SW-07",
+              "CAM-13",
+              "ANPR-05",
+              "IOT-07",
+              "RAD-04",
+              "WX-03"
+            ]
+          },
+          "detected_at": 315.0
+        },
+        "rule_correlation": {
+          "system": "rule_correlation",
+          "notifications": 1,
+          "notified_nodes": [
+            "CB-07"
+          ],
+          "incidents": 1,
+          "symptoms": 6,
+          "ranking": {
+            "mai-dich": [
+              "CB-07",
+              "SW-07",
+              "CAM-13",
+              "ANPR-05",
+              "IOT-07",
+              "RAD-04",
+              "WX-03"
+            ]
+          },
+          "detected_at": 315.0
+        },
+        "aiops_its": {
+          "system": "aiops_its",
+          "notifications": 1,
+          "notified_nodes": [
+            "CB-07"
+          ],
+          "incidents": 1,
+          "symptoms": 6,
+          "ranking": {
+            "mai-dich": [
+              "CB-07",
+              "SW-07",
+              "CAM-13",
+              "ANPR-05",
+              "IOT-07",
+              "RAD-04",
+              "WX-03"
+            ]
+          },
+          "detected_at": 315.0
+        },
+        "aiops_its_llm": {
+          "system": "aiops_its_llm",
+          "notifications": 1,
+          "notified_nodes": [
+            "CB-07"
+          ],
+          "incidents": 1,
+          "symptoms": 6,
+          "ranking": {
+            "mai-dich": [
+              "CB-07",
+              "SW-07",
+              "ANPR-05",
+              "CAM-13",
+              "IOT-07",
+              "RAD-04",
+              "WX-03"
+            ]
+          },
+          "detected_at": 315.0
+        }
+      },
+      "remediation": null,
+      "llm": {
+        "model": "gemini/gemini-2.5-flash",
+        "input_tokens": 4596,
+        "output_tokens": 3601,
+        "latency_s": 16.521103199998834,
+        "calls": 1
+      }
+    },
+    {
+      "case": {
+        "case_id": "ups_drain",
+        "title": "M — UPS cạn dần: CB-02 mất lưới, UPS còn 30%",
+        "source": "named",
+        "category": "power",
+        "difficulty": "medium",
+        "steps": [
+          {
+            "at": 0.0,
+            "action": "grid_off",
+            "target": "CB-02",
+            "params": {
+              "ups_remaining_ratio": 0.3
+            }
+          }
+        ],
+        "roots": [
+          {
+            "node": "CB-02",
+            "alerts": [
+              "ITSCabinetPowerFailure"
+            ],
+            "site": "nga-tu-vong"
+          }
+        ],
+        "expect_alerts": [
+          "ITSCabinetPowerFailure"
+        ],
+        "expect_incidents": 1,
+        "max_incidents": null,
+        "symptoms_min": 2,
+        "remediation": null,
+        "seed": 113,
+        "horizon_s": 900.0,
+        "min_duration_s": 360.0,
+        "scenario_name": "ups_drain",
+        "injection": null,
+        "twin_of": null,
+        "negative_control": false
+      },
+      "mode": "offline",
+      "repeat": 0,
+      "status": "valid",
+      "reason": null,
+      "fault_at": 300.0,
+      "alerts": [
+        {
+          "alert_id": "a00001",
+          "name": "ITSCabinetPowerFailure",
+          "labels": {
+            "cabinet_id": "CB-02",
+            "site": "nga-tu-vong",
+            "severity": "critical",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "CB-02",
+            "environment": "development",
+            "scope_type": "cabinet",
+            "signal_family": "its_power",
+            "log_type": "its_device_json"
+          },
+          "node_id": "CB-02",
+          "site": "nga-tu-vong",
+          "active_at": 300.0,
+          "fired_at": 315.0,
+          "resolved_at": null
+        },
+        {
+          "alert_id": "a00002",
+          "name": "ITSCabinetUpsExhaustionPredicted",
+          "labels": {
+            "cabinet_id": "CB-02",
+            "site": "nga-tu-vong",
+            "severity": "critical",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "CB-02",
+            "environment": "development",
+            "scope_type": "cabinet",
+            "signal_family": "its_power",
+            "log_type": "its_device_json",
+            "predictive": "true"
+          },
+          "node_id": "CB-02",
+          "site": "nga-tu-vong",
+          "active_at": 310.0,
+          "fired_at": 340.0,
+          "resolved_at": 570.0
+        },
+        {
+          "alert_id": "a00003",
+          "name": "ITSSwitchDown",
+          "labels": {
+            "switch_id": "SW-02",
+            "cabinet_id": "CB-02",
+            "site": "nga-tu-vong",
+            "severity": "critical",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "SW-02",
+            "environment": "development",
+            "scope_type": "switch",
+            "signal_family": "its_network",
+            "log_type": "its_device_json"
+          },
+          "node_id": "SW-02",
+          "site": "nga-tu-vong",
+          "active_at": 570.0,
+          "fired_at": 590.0,
+          "resolved_at": null
+        },
+        {
+          "alert_id": "a00004",
+          "name": "ITSCameraOffline",
+          "labels": {
+            "device_id": "CAM-03",
+            "device_type": "camera",
+            "site": "nga-tu-vong",
+            "cabinet_id": "CB-02",
+            "switch_id": "SW-02",
+            "severity": "critical",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "CAM-03",
+            "environment": "development",
+            "scope_type": "camera",
+            "signal_family": "its_camera_availability",
+            "log_type": "its_device_json"
+          },
+          "node_id": "CAM-03",
+          "site": "nga-tu-vong",
+          "active_at": 570.0,
+          "fired_at": 600.0,
+          "resolved_at": null
+        },
+        {
+          "alert_id": "a00005",
+          "name": "ITSCameraOffline",
+          "labels": {
+            "device_id": "CAM-04",
+            "device_type": "camera",
+            "site": "nga-tu-vong",
+            "cabinet_id": "CB-02",
+            "switch_id": "SW-02",
+            "severity": "critical",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "CAM-04",
+            "environment": "development",
+            "scope_type": "camera",
+            "signal_family": "its_camera_availability",
+            "log_type": "its_device_json"
+          },
+          "node_id": "CAM-04",
+          "site": "nga-tu-vong",
+          "active_at": 570.0,
+          "fired_at": 600.0,
+          "resolved_at": null
+        },
+        {
+          "alert_id": "a00006",
+          "name": "ITSDeviceOffline",
+          "labels": {
+            "device_id": "IOT-02",
+            "device_type": "sensor",
+            "site": "nga-tu-vong",
+            "cabinet_id": "CB-02",
+            "switch_id": "SW-02",
+            "severity": "warning",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "IOT-02",
+            "environment": "development",
+            "scope_type": "device",
+            "signal_family": "its_camera_availability",
+            "log_type": "its_device_json"
+          },
+          "node_id": "IOT-02",
+          "site": "nga-tu-vong",
+          "active_at": 570.0,
+          "fired_at": 600.0,
+          "resolved_at": null
+        }
+      ],
+      "verdicts": {
+        "baseline_alertmanager": {
+          "system": "baseline_alertmanager",
+          "notifications": 6,
+          "notified_nodes": [
+            "CB-02",
+            "SW-02",
+            "CAM-03",
+            "CAM-04",
+            "IOT-02"
+          ],
+          "incidents": 6,
+          "symptoms": 0,
+          "ranking": {
+            "nga-tu-vong": [
+              "CB-02",
+              "SW-02",
+              "CAM-03",
+              "CAM-04",
+              "IOT-02"
+            ]
+          },
+          "detected_at": 315.0
+        },
+        "rule_correlation": {
+          "system": "rule_correlation",
+          "notifications": 2,
+          "notified_nodes": [
+            "CB-02"
+          ],
+          "incidents": 1,
+          "symptoms": 4,
+          "ranking": {
+            "nga-tu-vong": [
+              "CB-02",
+              "SW-02",
+              "CAM-03",
+              "CAM-04",
+              "IOT-02"
+            ]
+          },
+          "detected_at": 315.0
+        },
+        "aiops_its": {
+          "system": "aiops_its",
+          "notifications": 1,
+          "notified_nodes": [
+            "CB-02"
+          ],
+          "incidents": 1,
+          "symptoms": 4,
+          "ranking": {
+            "nga-tu-vong": [
+              "CB-02",
+              "SW-02",
+              "CAM-03",
+              "CAM-04",
+              "IOT-02"
+            ]
+          },
+          "detected_at": 315.0
+        },
+        "aiops_its_llm": {
+          "system": "aiops_its_llm",
+          "notifications": 1,
+          "notified_nodes": [
+            "CB-02"
+          ],
+          "incidents": 1,
+          "symptoms": 4,
+          "ranking": {
+            "nga-tu-vong": [
+              "CB-02"
+            ]
+          },
+          "detected_at": 315.0
+        }
+      },
+      "remediation": null,
+      "llm": {
+        "model": "gemini/gemini-2.5-flash",
+        "input_tokens": 4126,
+        "output_tokens": 2138,
+        "latency_s": 10.410500800000591,
+        "calls": 1
+      }
+    },
+    {
+      "case": {
+        "case_id": "rtsp_hang",
+        "title": "N — Treo RTSP: CAM-05 treo luồng, khôi phục bằng reset PoE",
+        "source": "named",
+        "category": "device",
+        "difficulty": "easy",
+        "steps": [
+          {
+            "at": 0.0,
+            "action": "device_fail",
+            "target": "CAM-05",
+            "params": {
+              "mode": "poe_hang"
+            }
+          }
+        ],
+        "roots": [
+          {
+            "node": "CAM-05",
+            "alerts": [
+              "ITSCameraOffline"
+            ],
+            "site": "cau-giay"
+          }
+        ],
+        "expect_alerts": [
+          "ITSCameraOffline"
+        ],
+        "expect_incidents": 1,
+        "max_incidents": null,
+        "symptoms_min": 0,
+        "remediation": {
+          "action": "reset_poe_port",
+          "target": "CAM-05",
+          "expect_recovered": true,
+          "approve": true
+        },
+        "seed": 114,
+        "horizon_s": 900.0,
+        "min_duration_s": 0.0,
+        "scenario_name": "rtsp_hang",
+        "injection": null,
+        "twin_of": null,
+        "negative_control": true
+      },
+      "mode": "offline",
+      "repeat": 0,
+      "status": "valid",
+      "reason": null,
+      "fault_at": 300.0,
+      "alerts": [
+        {
+          "alert_id": "a00001",
+          "name": "ITSCameraOffline",
+          "labels": {
+            "device_id": "CAM-05",
+            "device_type": "camera",
+            "site": "cau-giay",
+            "cabinet_id": "CB-03",
+            "switch_id": "SW-03",
+            "severity": "critical",
+            "domain": "its",
+            "application_id": "its-traffic-network",
+            "service": "CAM-05",
+            "environment": "development",
+            "scope_type": "camera",
+            "signal_family": "its_camera_availability",
+            "log_type": "its_device_json"
+          },
+          "node_id": "CAM-05",
+          "site": "cau-giay",
+          "active_at": 300.0,
+          "fired_at": 330.0,
+          "resolved_at": 335.0
+        }
+      ],
+      "verdicts": {
+        "baseline_alertmanager": {
+          "system": "baseline_alertmanager",
+          "notifications": 1,
+          "notified_nodes": [
+            "CAM-05"
+          ],
+          "incidents": 1,
+          "symptoms": 0,
+          "ranking": {
+            "cau-giay": [
+              "CAM-05"
+            ]
+          },
+          "detected_at": 330.0
+        },
+        "rule_correlation": {
+          "system": "rule_correlation",
+          "notifications": 1,
+          "notified_nodes": [
+            "CAM-05"
+          ],
+          "incidents": 1,
+          "symptoms": 0,
+          "ranking": {
+            "cau-giay": [
+              "CAM-05"
+            ]
+          },
+          "detected_at": 330.0
+        },
+        "aiops_its": {
+          "system": "aiops_its",
+          "notifications": 1,
+          "notified_nodes": [
+            "CAM-05"
+          ],
+          "incidents": 1,
+          "symptoms": 0,
+          "ranking": {
+            "cau-giay": [
+              "CAM-05"
+            ]
+          },
+          "detected_at": 330.0
+        },
+        "aiops_its_llm": {
+          "system": "aiops_its_llm",
+          "notifications": 1,
+          "notified_nodes": [
+            "CAM-05"
+          ],
+          "incidents": 1,
+          "symptoms": 0,
+          "ranking": {
+            "cau-giay": [
+              "CAM-05",
+              "SW-03",
+              "CB-03",
+              "FIBER-CG-01"
+            ]
+          },
+          "detected_at": 330.0
+        }
+      },
+      "remediation": {
+        "action": "reset_poe_port",
+        "target": "CAM-05",
+        "proposed": true,
+        "approved_at": 330.0,
+        "verified_at": 340.0,
+        "recovered": true,
+        "verdict_correct": true,
+        "evidence": [
+          "proposed=reset_poe_port",
+          "CAM-05: health=online trong 2 lần đo liên tiếp",
+          "CAM-05 [device/camera] state=UP poe=9.8W bitrate=3986kbps (97% of baseline)"
+        ]
+      },
+      "llm": {
+        "model": "gemini/gemini-2.5-flash",
+        "input_tokens": 3671,
+        "output_tokens": 5700,
+        "latency_s": 28.867920099999537,
+        "calls": 1
+      }
+    }
+  ]
+}

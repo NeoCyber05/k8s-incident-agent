@@ -89,3 +89,17 @@ scenarios:
     expect: {incidents: 1, root_alert: ITSCabinetPowerFailure, root_node: CB-07, symptoms_min: 2}
     steps:
       - {at: 0, action: grid_off, target: CB-07, params: {ups_remaining_ratio: 0.05}}
+
+  ups_drain:
+    title: "M — UPS cạn dần: CB-02 mất lưới, UPS còn 30%"
+    seed: 113
+    expect: {incidents: 1, root_alert: ITSCabinetPowerFailure, root_node: CB-02, symptoms_min: 2}
+    steps:
+      - {at: 0, action: grid_off, target: CB-02, params: {ups_remaining_ratio: 0.3}}
+
+  rtsp_hang:
+    title: "N — Treo RTSP: CAM-05 treo luồng, khôi phục bằng reset PoE"
+    seed: 114
+    expect: {incidents: 1, root_alert: ITSCameraOffline, root_node: CAM-05, symptoms_min: 0}
+    steps:
+      - {at: 0, action: device_fail, target: CAM-05, params: {mode: poe_hang}}
