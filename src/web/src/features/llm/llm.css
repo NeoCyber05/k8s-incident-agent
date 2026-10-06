@@ -1,0 +1,58 @@
+.llm-form {
+  max-width: 760px;
+}
+
+.llm-inline {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.llm-inline > input,
+.llm-inline > select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.llm-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--token-muted);
+  font-size: 11px;
+}
+
+.llm-timeout {
+  max-width: 180px;
+}
+
+.llm-test-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--token-line);
+  border-radius: var(--token-radius);
+  font-size: 12px;
+  color: var(--token-text);
+}
+
+.llm-test-result.is-ok {
+  border-color: rgba(120, 190, 150, 0.45);
+}
+
+.llm-test-result.is-failed {
+  border-color: rgba(201, 130, 145, 0.45);
+  color: var(--danger);
+}
+
+.llm-test-result code {
+  font: 12px/1.3 var(--token-mono);
+}
+
+.llm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

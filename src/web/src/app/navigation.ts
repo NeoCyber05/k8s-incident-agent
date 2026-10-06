@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react';
-import { Activity, BellRing, Boxes, FlaskConical, MapPinned, MessageSquareText, PlugZap, Server } from 'lucide-react';
+import { Activity, BellRing, Boxes, BrainCircuit, FlaskConical, MapPinned, MessageSquareText, PlugZap, Server } from 'lucide-react';
 
 export interface NavigationItem { label: string; to: string; end?: boolean; icon: LucideIcon; }
 export interface NavigationGroup { key: 'operations' | 'testing' | 'system'; label: string; items: NavigationItem[]; }
@@ -18,5 +18,12 @@ export const navigationGroups: NavigationGroup[] = [
     ],
   },
   { key: 'testing', label: 'Kiểm thử', items: [{ label: 'Mô phỏng', to: '/lab', icon: FlaskConical }] },
-  { key: 'system', label: 'Hệ thống', items: [{ label: 'Integrations', to: '/integrations', icon: PlugZap }] },
+  {
+    key: 'system',
+    label: 'Hệ thống',
+    items: [
+      { label: 'Integrations', to: '/integrations', icon: PlugZap },
+      { label: 'Mô hình AI', to: '/settings/ai', icon: BrainCircuit },
+    ],
+  },
 ];

@@ -68,6 +68,7 @@ def redact_diagnostics(text: Any) -> str:
     val = re.sub(r"bot\d+:[A-Za-z0-9_-]+", "[REDACTED_TELEGRAM_TOKEN]", val)
     val = re.sub(r"://([^:]+):([^@]+)@", r"://\1:[REDACTED]@", val)
     val = re.sub(r"(Bearer\s+)[A-Za-z0-9_\-\.]+", r"\1[REDACTED]", val)
+    val = re.sub(r"\bsk-[A-Za-z0-9_\-]{8,}", "[REDACTED_KEY]", val)
     return val
 
 

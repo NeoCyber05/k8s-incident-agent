@@ -114,6 +114,12 @@ class Settings(BaseSettings):
     LLM_MODEL: str = "gemini/gemini-2.0-flash"
     LLM_BASE_URL: str | None = None
     LLM_TIMEOUT_SECONDS: float = 30.0
+    # Base64 of 32 random bytes; encrypts the API key saved from the UI.
+    # Empty = derive a local-only key from INTEGRATIONS_ADMIN_TOKEN.
+    LLM_SECRET_KEY: str = ""
+    LLM_GATEWAY_BASE_URL: str = "https://stream-netmind.viettel.vn/aigw/ai/v1"
+    # Seconds a worker reuses the DB-stored LLM connection before re-reading it.
+    LLM_CONFIG_CACHE_SECONDS: float = Field(default=5.0, ge=0, le=300)
 
     # Telegram Settings
     TELEGRAM_BOT_TOKEN: str = "fake-bot-token"
