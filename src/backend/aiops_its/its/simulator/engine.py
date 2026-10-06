@@ -32,6 +32,11 @@ NOMINAL_FAN_RPM = 2400.0
 CAMERA_FPS = 25.0
 DEFAULT_BITRATE_KBPS = 4096.0
 SENSOR_POE_WATTS = 3.5
+# RTSP OPTIONS latency distribution (Task 5 seam for Task 12's benchmark):
+# a healthy camera's per-device baseline is drawn once at init from this
+# range; a faulted camera multiplies that baseline, well above normal noise.
+LATENCY_BASELINE_RANGE_S = (0.03, 0.07)
+LATENCY_FAULT_MULTIPLIER = 6.0
 
 
 class SimulatorError(ValueError):
@@ -55,6 +60,12 @@ class DeviceTruth:
     flap_period_s: float = 0.0
     frame_drop_base: float = 0.002
     metric_faults: set[str] = field(default_factory=set)
+    # Seeded per-camera RTSP OPTIONS latency baseline (Task 5); unused for
+    # non-camera devices. ``latency_faulted`` is a single-camera fault-
+    # injection mode for Task 12's benchmark (peer_mad needs one obviously
+    # slow device among otherwise-comparable peers).
+    latency_base_seconds: float = 0.045
+    latency_faulted: bool = False
 
 
 @dataclass
@@ -84,7 +95,7 @@ class FieldSimulator:
             capacity = float(cabinet.attributes.get("ups_capacity_min", 20)) * 60.0
             state.cabinets[cabinet.id] = CabinetTruth(ups_capacity_s=capacity, ups_remaining_s=capacity)
         for device in self.topology.devices():
-            state.devices[device.id] = DeviceTruth()
+            state.devices[device.id] = DeviceTruth(latency_base_seconds=self._rng.uniform(*LATENCY_BASELINE_RANGE_S))
         for uplink in self.topology.nodes("uplink"):
             state.uplinks_ok[uplink.id] = True
         for switch in self.topology.nodes("switch"):
@@ -189,6 +200,12 @@ class FieldSimulator:
                     drop = min(1.0, max(0.0, drop + self._rng.gauss(0, 0.001)))
                     reading["frame_drop_ratio"] = round(drop, 4)
                     reading["fps"] = round(CAMERA_FPS * (1 - drop), 2)
+                    latency_mean = truth.latency_base_seconds * (
+                        LATENCY_FAULT_MULTIPLIER if truth.latency_faulted else 1.0
+                    )
+                    latency = max(0.0, latency_mean + self._rng.gauss(0, latency_mean * 0.1))
+                    reading["rtsp_response_latency_seconds"] = round(latency, 4)
+                    reading["rtsp_latency_observed_at"] = round(taken_at, 3)
             if up and spec is not None:
                 metrics: dict[str, float] = {}
                 for metric in spec.metrics:
@@ -287,6 +304,21 @@ class FieldSimulator:
         self._require(device_id, "device")
         self.state.devices[device_id].flap_period_s = max(1.0, float(period_s))
 
+    def latency_fault(self, device_id: str, enabled: bool = True) -> None:
+        """Single-camera RTSP-latency fault injection (Task 12 benchmark seam).
+
+        Multiplies the device's own seeded latency baseline well above
+        normal noise, leaving every other camera's latency -- and this
+        device's up/bitrate/fps/frame_drop_ratio -- untouched, so a
+        peer_mad outlier monitor sees exactly one obviously slow peer
+        among otherwise-comparable ones.
+        """
+
+        node = self._require(device_id, "device")
+        if node.device_type != "camera":
+            raise SimulatorError(f"{device_id} is not a camera")
+        self.state.devices[device_id].latency_faulted = bool(enabled)
+
     def metric_fault(self, device_id: str, metric: str, mode: str = "fault") -> None:
         """Push one catalog metric into (or back out of) its simulated fault range."""
         node = self._require(device_id, "device")
@@ -315,6 +347,7 @@ class FieldSimulator:
             device.lens_drop_per_minute = 0.0
             device.flap_period_s = 0.0
             device.metric_faults.clear()
+            device.latency_faulted = False
         for key in self.state.uplinks_ok:
             self.state.uplinks_ok[key] = True
         for key in self.state.switches_ok:
@@ -357,9 +390,13 @@ class FieldSimulator:
                     "lens_factor": round(value.lens_factor, 4),
                     "flap_period_s": value.flap_period_s,
                     "metric_faults": sorted(value.metric_faults),
+                    "latency_faulted": value.latency_faulted,
                 }
                 for key, value in self.state.devices.items()
-                if value.fault != "none" or value.lens_factor < 1 or value.flap_period_s or value.metric_faults
+                if (
+                    value.fault != "none" or value.lens_factor < 1 or value.flap_period_s
+                    or value.metric_faults or value.latency_faulted
+                )
             },
             "uplinks_ok": dict(self.state.uplinks_ok),
             "switches_ok": dict(self.state.switches_ok),

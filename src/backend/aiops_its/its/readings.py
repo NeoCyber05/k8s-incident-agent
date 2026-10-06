@@ -26,6 +26,12 @@ class DeviceReading:
     baseline_bitrate_kbps: float | None = None
     fps: float | None = None
     frame_drop_ratio: float | None = None
+    # RTSP OPTIONS request/response latency (Task 5): optional, decoupled
+    # from stream health -- None whenever no valid authenticated measurement
+    # is available, never a stand-in zero. Backward compatible: absent in
+    # any snapshot/reading dict produced before this field existed.
+    rtsp_response_latency_seconds: float | None = None
+    rtsp_latency_observed_at: float | None = None
     # Catalog metrics keyed by MetricSpec.key; only present while the device is reachable.
     metrics: dict[str, float] = field(default_factory=dict)
     # Real collectors only: does the host still answer at all (TCP refused, RTSP error or MQTT

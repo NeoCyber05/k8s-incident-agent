@@ -70,12 +70,26 @@ class ItsRecoveryVerifier:
 
         deadline = self.clock() + self.timeout_seconds
         streak, observed, last, reasons = 0, False, "unknown", []
+        last_measurement_id: str | None = None
         while True:
             try:
                 live = await self.live_query(self.prometheus_url, site_id=node.site_id)
                 observed = True
                 last, reasons = live.health(topology, device_id)
-                streak = streak + 1 if last == RECOVERED_HEALTH else 0
+                measurement_id = live.measurement_id(device_id)
+                # A repeated read of the *same underlying measurement*
+                # (identical raw collector timestamp) is not a second,
+                # independent confirmation of recovery -- it is the same
+                # stale scrape queried twice. Only advance the streak when
+                # either the measurement genuinely changed, or we have no
+                # measurement-identity information at all (legacy
+                # fixtures/backends without it keep their prior behavior).
+                if last == RECOVERED_HEALTH and measurement_id is not None and measurement_id == last_measurement_id:
+                    pass
+                else:
+                    streak = streak + 1 if last == RECOVERED_HEALTH else 0
+                if measurement_id is not None:
+                    last_measurement_id = measurement_id
                 if streak >= self.required_consecutive:
                     return VerificationResult(
                         conclusive=True,

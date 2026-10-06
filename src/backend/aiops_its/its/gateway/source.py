@@ -189,6 +189,12 @@ class RealDeviceSource:
             detail["probe_stage"] = result.stage
             if result.up:
                 fields.update(bitrate_kbps=result.bitrate_kbps, fps=result.fps, frame_drop_ratio=result.frame_drop_ratio)
+            # Latency is a decoupled diagnostic: it rides along regardless of
+            # whether the ffprobe-measured stream itself is healthy, and a
+            # missing measurement never affects `up`/`probe_stage` above.
+            if result.rtsp_response_latency_seconds is not None:
+                fields["rtsp_response_latency_seconds"] = result.rtsp_response_latency_seconds
+                fields["rtsp_latency_observed_at"] = result.rtsp_latency_observed_at
         elif attributes.get("probe_host"):
             stage = await self.tcp(
                 str(attributes["probe_host"]), int(attributes.get("probe_port") or 80),

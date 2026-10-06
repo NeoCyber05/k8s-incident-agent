@@ -102,6 +102,21 @@ def test_cabinet_reading_from_dict_defaults_to_reachable():
     assert snapshot.cabinets[0].reachable is True
 
 
+def test_rtsp_latency_is_exported_only_when_measured():
+    snapshot = _lab_snapshot(reachable=True)
+    with_latency = DeviceReading(
+        device_id="CAM-LAB-02", device_type="camera", site="lab-vdt", cabinet_id="CB-LAB-01",
+        switch_id="SW-LAB-01", port="2", up=True,
+        rtsp_response_latency_seconds=0.047, rtsp_latency_observed_at=1_760_000_000.0,
+    )
+    collector = FieldMetricsCollector(hybrid_topology(), "real", telemetry_source="real")
+    collector.update(FieldSnapshot(taken_at=snapshot.taken_at, devices=snapshot.devices + (with_latency,)))
+    text = _text(collector)
+    assert 'its_camera_rtsp_response_latency_seconds{cabinet_id="CB-LAB-01",device_id="CAM-LAB-02",site="lab-vdt"} 0.047' in text
+    assert 'its_camera_rtsp_latency_observed_at_timestamp_seconds{cabinet_id="CB-LAB-01",device_id="CAM-LAB-02",site="lab-vdt"} 1.76e+09' in text
+    assert 'its_camera_rtsp_response_latency_seconds{cabinet_id="CB-LAB-01",device_id="CAM-LAB-01"' not in text
+
+
 def test_host_reachability_is_exported_only_when_known():
     snapshot = _lab_snapshot(reachable=True)
     down = DeviceReading(

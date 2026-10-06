@@ -121,6 +121,17 @@ class FieldMetricsCollector:
             "Real devices: host still answers (1) although its service may be down, or is silent (0).",
             labels=_CAMERA_LABELS,
         )
+        latency = GaugeMetricFamily(
+            "its_camera_rtsp_response_latency_seconds",
+            "RTSP OPTIONS request/response round-trip latency; absent when no valid "
+            "authenticated measurement is available (decoupled from stream health).",
+            labels=_CAMERA_LABELS,
+        )
+        latency_observed = GaugeMetricFamily(
+            "its_camera_rtsp_latency_observed_at_timestamp_seconds",
+            "Unix time of the last successful RTSP latency measurement.",
+            labels=_CAMERA_LABELS,
+        )
         custom = GaugeMetricFamily(
             "its_device_metric", "Catalog-declared device metric (see its_device_metric_threshold).", labels=_CUSTOM_LABELS
         )
@@ -144,12 +155,16 @@ class FieldMetricsCollector:
                 drop.add_metric(camera_labels, device.frame_drop_ratio)
             if device.host_reachable is not None:
                 host.add_metric(camera_labels, 1.0 if device.host_reachable else 0.0)
+            if device.rtsp_response_latency_seconds is not None:
+                latency.add_metric(camera_labels, device.rtsp_response_latency_seconds)
+            if device.rtsp_latency_observed_at is not None:
+                latency_observed.add_metric(camera_labels, device.rtsp_latency_observed_at)
             node = topology.get(device.device_id)
             spec = node.type_spec if node is not None else None
             for key, value in device.metrics.items():
                 if spec is not None and spec.metric(key) is not None:
                     custom.add_metric([device.device_id, device.device_type, device.site, device.cabinet_id, key], value)
-        yield from (up, poe, bitrate, baseline, fps, drop, host, custom)
+        yield from (up, poe, bitrate, baseline, fps, drop, host, latency, latency_observed, custom)
 
         power = GaugeMetricFamily(
             "its_cabinet_power_supply_ok", "Mains (grid) supply present (1) or lost (0).", labels=_CABINET_LABELS
