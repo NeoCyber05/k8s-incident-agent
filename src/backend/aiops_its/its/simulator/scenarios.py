@@ -22,6 +22,8 @@ STEP_ACTIONS: dict[str, tuple[str, bool]] = {
     "lens_degrade": ("lens_degrade", True),
     "flap": ("flap", True),
     "metric_fault": ("metric_fault", True),
+    # Per-device recovery used by transient-blip benchmark cases; clears a poe_hang only.
+    "reset_poe_port": ("reset_poe_port", True),
     "collector_stall": ("collector_stall", False),
     "recover": ("recover", False),
 }

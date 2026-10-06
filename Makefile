@@ -1,4 +1,4 @@
-.PHONY: help install test test-unit test-integration test-e2e test-web up down logs verify demo benchmark-aiopslab
+.PHONY: help install test test-unit test-integration test-e2e test-web up down logs verify demo benchmark-aiopslab benchmark-its benchmark-its-smoke
 
 help:
 	@echo "AIOps Development Commands:"
@@ -9,6 +9,8 @@ help:
 	@echo "  make verify         - Run health verification on running stack"
 	@echo "  make demo           - Trigger high_error mode demo on sample service"
 	@echo "  make benchmark-aiopslab - Bootstrap kind and score AIOps-ITS on Hotel Reservation"
+	@echo "  make benchmark-its  - ITS Scientific Benchmark Suite, offline full suite (benchmark/results/)"
+	@echo "  make benchmark-its-smoke - Quick ITS benchmark sanity run (6 named cases)"
 
 install:
 	uv sync
@@ -48,3 +50,9 @@ demo:
 benchmark-aiopslab:
 	powershell -ExecutionPolicy Bypass -File scripts/bootstrap-aiopslab-kind.ps1
 	AIOpsLab\.venv\Scripts\python.exe scripts/run_aiopslab_benchmark.py
+
+benchmark-its:
+	uv run python scripts/run_its_benchmark.py
+
+benchmark-its-smoke:
+	uv run python scripts/run_its_benchmark.py --suite smoke

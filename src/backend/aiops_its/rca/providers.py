@@ -1,11 +1,13 @@
 import json
+import time
 from dataclasses import dataclass
-from typing import Any, Dict, Generic, Optional, Protocol, TypeVar
+from typing import Any, Callable, Dict, Generic, Optional, Protocol, TypeVar
 import litellm
 from pydantic import BaseModel
 
 from aiops_its.alerts.domain import AlertRecord
 from aiops_its.platform_kernel.config import settings
+from aiops_its.platform_kernel.metrics import record_llm_usage
 from aiops_its.platform_kernel.observability import get_logger
 from aiops_its.rca.evidence import EvidenceBundle
 from aiops_its.rca.prompts import SYSTEM_PROMPT, build_user_prompt
@@ -149,6 +151,9 @@ class FakeStructuredProvider:
         )
 
 
+UsageCallback = Callable[[str, int, int, float], None]  # (model, input_tokens, output_tokens, seconds)
+
+
 class LiteLlmProvider:
     def __init__(
         self,
@@ -156,11 +161,28 @@ class LiteLlmProvider:
         api_key: Optional[str] = None,
         base_url: Optional[str] = None,
         timeout: Optional[float] = None,
+        on_usage: Optional[UsageCallback] = None,
     ):
         self.model = model or settings.LLM_MODEL
         self.api_key = api_key or settings.LLM_API_KEY
         self.base_url = base_url or settings.LLM_BASE_URL
         self.timeout = timeout or settings.LLM_TIMEOUT_SECONDS
+        self.on_usage = on_usage
+
+    async def _completion(self, **kwargs: Any) -> tuple[Any, int, int]:
+        """One metered LiteLLM call: tokens and latency go to /metrics and the optional callback."""
+        started = time.perf_counter()
+        response = await litellm.acompletion(
+            model=self.model, api_key=self.api_key, base_url=self.base_url, **kwargs
+        )
+        elapsed = time.perf_counter() - started
+        usage = getattr(response, "usage", None)
+        input_tokens = int(getattr(usage, "prompt_tokens", 0) or 0) if usage else 0
+        output_tokens = int(getattr(usage, "completion_tokens", 0) or 0) if usage else 0
+        record_llm_usage(self.model, input_tokens, output_tokens, elapsed)
+        if self.on_usage is not None:
+            self.on_usage(self.model, input_tokens, output_tokens, elapsed)
+        return response, input_tokens, output_tokens
 
     async def analyze(self, alert: AlertRecord, bundle: EvidenceBundle, feedback: Optional[str] = None) -> RcaAnalysisResult:
         user_prompt = build_user_prompt(alert, bundle)
@@ -173,16 +195,20 @@ class LiteLlmProvider:
         ]
 
         logger.info(f"Calling LiteLLM model {self.model} for alert {alert.id}...")
-        response = await litellm.acompletion(
-            model=self.model,
+        response, _, _ = await self._completion(
             messages=messages,
-            api_key=self.api_key,
-            base_url=self.base_url,
             timeout=self.timeout,
             response_format={"type": "json_object"},
         )
-
         content = response.choices[0].message.content
+        try:
+            data = json.loads(content)
+            if isinstance(data, dict):
+                if isinstance(data.get("summary"), str) and len(data["summary"]) > 500:
+                    data["summary"] = data["summary"][:497] + "..."
+                return RcaAnalysisResult.model_validate(data)
+        except Exception:
+            pass
         return RcaAnalysisResult.model_validate_json(content)
 
     async def complete_structured(
@@ -193,20 +219,14 @@ class LiteLlmProvider:
         temperature: float,
         timeout_seconds: float,
     ) -> StructuredCompletion[T]:
-        response = await litellm.acompletion(
-            model=self.model,
+        response, input_tokens, output_tokens = await self._completion(
             messages=messages,
-            api_key=self.api_key,
-            base_url=self.base_url,
             timeout=timeout_seconds,
             temperature=temperature,
             response_format={"type": "json_object"},
         )
         content = response.choices[0].message.content
         value = response_model.model_validate_json(content)
-        usage = getattr(response, "usage", None)
-        input_tokens = getattr(usage, "prompt_tokens", 0) if usage else 0
-        output_tokens = getattr(usage, "completion_tokens", 0) if usage else 0
         return StructuredCompletion(
             value=value,
             input_tokens=input_tokens,

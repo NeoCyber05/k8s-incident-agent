@@ -271,6 +271,28 @@ aiops_gala_citation_failures_total = Counter(
     registry=AIOPS_REGISTRY,
 )
 
+aiops_llm_tokens_total = Counter(
+    "aiops_llm_tokens_total",
+    "Total LLM tokens consumed through LiteLLM, by model and direction (input/output)",
+    ["model", "direction"],
+    registry=AIOPS_REGISTRY,
+)
+
+aiops_llm_request_seconds = Histogram(
+    "aiops_llm_request_seconds",
+    "LiteLLM completion latency in seconds",
+    ["model"],
+    buckets=(0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 30.0, 60.0, 120.0),
+    registry=AIOPS_REGISTRY,
+)
+
+
+def record_llm_usage(model: str, input_tokens: int, output_tokens: int, seconds: float) -> None:
+    """One LiteLLM completion; the ITS benchmark diffs these counters per case."""
+    aiops_llm_tokens_total.labels(model=model, direction="input").inc(max(0, input_tokens))
+    aiops_llm_tokens_total.labels(model=model, direction="output").inc(max(0, output_tokens))
+    aiops_llm_request_seconds.labels(model=model).observe(max(0.0, seconds))
+
 
 def record_target_state(target: str, current_state: str) -> None:
     """Helper to set current target state gauge values atomically."""
