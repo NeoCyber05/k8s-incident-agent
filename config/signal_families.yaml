@@ -41,17 +41,29 @@ signal_families:
     log_templates: [its_device_events]
     dependency_depth: 1
   its_video_quality:
-    alerts: [ITSCameraLensDegradationPredicted, ITSCameraFrameDrop]
+    # ITSCameraBitrateAnomaly/ITSCameraRtspLatencyOutlier (Task 9) are the
+    # smart-alerting (shadow-mode detector) counterparts of the same
+    # predict_linear-based lens degradation rule; they share the camera
+    # video-quality evidence intent.
+    alerts: [ITSCameraLensDegradationPredicted, ITSCameraFrameDrop, ITSCameraBitrateAnomaly, ITSCameraRtspLatencyOutlier]
     metric_templates: [its_camera_bitrate, its_camera_frame_drop]
     log_templates: [its_device_events]
     dependency_depth: 0
   its_thermal:
-    alerts: [ITSCabinetOverheating, ITSCabinetOverheatingCritical]
+    alerts: [ITSCabinetOverheating, ITSCabinetOverheatingCritical, ITSCabinetThermalForecastPredicted]
     metric_templates: [its_cabinet_temperature, its_cabinet_fan]
     log_templates: [its_device_events]
     dependency_depth: 1
   its_collector:
-    alerts: [ITSCollectorDown, ITSCabinetTelemetryLost]
+    alerts: [ITSCollectorDown, ITSCabinetTelemetryLost, ITSSmartAlertWorkerDown, ITSSmartMonitorRawDataDegraded]
     metric_templates: [its_collector_freshness]
+    log_templates: [its_device_events]
+    dependency_depth: 0
+  its_storage:
+    # storage-capacity-forecast is disabled in config/its_smart_monitors.yaml
+    # pending a real exporter (design doc section 6); this family exists so
+    # the bridge is ready the moment it is enabled.
+    alerts: [ITSStorageCapacityForecastPredicted]
+    metric_templates: [its_storage_capacity]
     log_templates: [its_device_events]
     dependency_depth: 0

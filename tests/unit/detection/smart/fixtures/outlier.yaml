@@ -1,0 +1,29 @@
+# Camera RTSP latency peer-outlier fixture (design doc section 7). Peer
+# group is inventory-owned: source/segment/environment/site/device_type/
+# model/probe_semantics, never a free-text label chosen ad hoc.
+kind: outlier
+monitor_id: camera-rtsp-latency-outlier
+enabled: true
+mode: shadow
+source_id: vietops-local
+segment: simulator
+environment: test
+application_id: its-traffic-network
+entity_label: device_id
+expression: 'its_camera_rtsp_latency_seconds'
+value_type: gauge
+unit: seconds
+direction: above
+resolution_floor: 0.005
+evaluation_interval_seconds: 60
+timezone: Asia/Ho_Chi_Minh
+min_coverage_ratio: 0.8
+persistence_evaluations: 3
+recovery_evaluations: 5
+
+algorithm: peer_mad
+group_fields: [source_id, segment, environment, site, device_type, model, probe_semantics]
+probe_semantics: rtsp_options_response
+sensitivity: 3.0
+min_peers: 4
+window_seconds: 300

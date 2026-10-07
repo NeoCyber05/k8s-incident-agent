@@ -1,0 +1,167 @@
+# ITS smart-alerting bridge rules (Task 9, design doc section 9).
+#
+# Metric-naming reconciliation: these rules are written against the ACTUAL
+# metrics Task 8's exporter (aiops_its.detection.smart.exporter) publishes --
+# smart_monitor_*/smart_alert_worker_* -- rather than renaming them to the
+# its_* prefix convention used by its_rules.yml. Task 8 is already landed
+# and tested against those exact names; renaming them here would mean
+# re-verifying Task 8's exporter tests for no reason. The full stable
+# identity key every join below uses is (source_id, segment, environment,
+# application_id, monitor_id, entity_id) -- the same six columns
+# aiops_its.detection.smart.repository.MonitorIdentity is keyed on -- never
+# a partial join that could match the wrong entity.
+#
+# Default posture is shadow (config/its_smart_monitors.yaml: mode: shadow
+# for all three enabled monitors): smart_monitor_alarm_active stays 0 while
+# shadow, so these alerts correctly do not fire on real shadow-mode data
+# yet. That is expected; promtool's synthetic metric values below exercise
+# the alert *expressions* without touching real monitor mode.
+#
+# No alert here adds its own cumulative "for:" duration on top of the
+# worker's own persistence -- the worker already requires
+# persistence_evaluations (3) consecutive abnormal evaluations before
+# committing alarm_active=1, so stacking a "for: 3m" here would double that
+# delay.
+groups:
+  - name: its-smart-alerting
+    rules:
+      - alert: ITSCameraBitrateAnomaly
+        expr: >
+          smart_monitor_evaluation_timestamp_seconds{monitor_id="camera-bitrate-seasonal-anomaly"}
+          and on(source_id, segment, environment, application_id, monitor_id, entity_id)
+          (smart_monitor_alarm_active{monitor_id="camera-bitrate-seasonal-anomaly"} == 1)
+        keep_firing_for: 2m
+        labels:
+          detector: smart
+          domain: its
+          severity: warning
+          service: '{{ $labels.entity_id }}'
+          scope_type: camera
+          signal_family: its_video_quality
+          log_type: its_device_json
+        annotations:
+          summary: 'Camera {{ $labels.entity_id }} lệch baseline theo chu kỳ'
+          detection_evaluated_at: '{{ $value | printf "%.0f" }}'
+          detection_schema_version: '1'
+          runbook_hint: check_camera_stream_quality
+
+      - alert: ITSCameraRtspLatencyOutlier
+        expr: >
+          smart_monitor_evaluation_timestamp_seconds{monitor_id="camera-rtsp-latency-outlier"}
+          and on(source_id, segment, environment, application_id, monitor_id, entity_id)
+          (smart_monitor_alarm_active{monitor_id="camera-rtsp-latency-outlier"} == 1)
+        keep_firing_for: 2m
+        labels:
+          detector: smart
+          domain: its
+          severity: warning
+          service: '{{ $labels.entity_id }}'
+          scope_type: camera
+          signal_family: its_video_quality
+          log_type: its_device_json
+        annotations:
+          summary: 'Camera {{ $labels.entity_id }} có độ trễ RTSP bất thường so với nhóm camera cùng loại'
+          detection_evaluated_at: '{{ $value | printf "%.0f" }}'
+          detection_schema_version: '1'
+          runbook_hint: check_camera_stream_quality
+
+      - alert: ITSCabinetThermalForecastPredicted
+        # Forecast kind (robust_linear): this is the smart worker's own
+        # committed forecast decision -- distinct from the existing
+        # predict_linear-based ITSCabinetOverheatPredicted in its_rules.yml,
+        # which this rule's monitor is allowed to take ownership of and
+        # suppress (see its_rules.yml's ownership-suppression comment).
+        expr: >
+          smart_monitor_evaluation_timestamp_seconds{monitor_id="cabinet-thermal-forecast"}
+          and on(source_id, segment, environment, application_id, monitor_id, entity_id)
+          (smart_monitor_alarm_active{monitor_id="cabinet-thermal-forecast"} == 1)
+        keep_firing_for: 2m
+        labels:
+          detector: smart
+          domain: its
+          severity: warning
+          service: '{{ $labels.entity_id }}'
+          scope_type: cabinet
+          signal_family: its_thermal
+          log_type: its_device_json
+          predictive: "true"
+        annotations:
+          summary: 'Tủ {{ $labels.entity_id }} dự báo quá nhiệt (smart forecast monitor)'
+          detection_evaluated_at: '{{ $value | printf "%.0f" }}'
+          detection_schema_version: '1'
+          runbook_hint: check_cabinet_fan
+
+      - alert: ITSStorageCapacityForecastPredicted
+        # storage-capacity-forecast is `enabled: false` in
+        # config/its_smart_monitors.yaml pending a real disk-free-bytes
+        # exporter (design doc section 6) -- this rule exists so the bridge
+        # is ready the moment an operator enables it, but it cannot fire on
+        # real data today. Do not force-enable the monitor to "test" this.
+        expr: >
+          smart_monitor_evaluation_timestamp_seconds{monitor_id="storage-capacity-forecast"}
+          and on(source_id, segment, environment, application_id, monitor_id, entity_id)
+          (smart_monitor_alarm_active{monitor_id="storage-capacity-forecast"} == 1)
+        keep_firing_for: 2m
+        labels:
+          detector: smart
+          domain: its
+          severity: warning
+          service: '{{ $labels.entity_id }}'
+          scope_type: storage
+          signal_family: its_storage
+          log_type: its_device_json
+          predictive: "true"
+        annotations:
+          summary: 'Dung lượng lưu trữ {{ $labels.entity_id }} dự báo cạn trong khung dự báo'
+          detection_evaluated_at: '{{ $value | printf "%.0f" }}'
+          detection_schema_version: '1'
+          runbook_hint: check_storage_capacity
+
+  - name: its-smart-alerting-health
+    rules:
+      # Explicit opt-in: stays 0 by default, so a stack that never deploys
+      # the optional its-smart-alerting worker profile never pages for it.
+      # Task 11 flips this to 1 only when actually opting in.
+      - record: its_smart_alerting_expected
+        expr: vector(0)
+
+      - alert: ITSSmartAlertWorkerDown
+        # Doubles as the "completed tick age" health rule: a process that
+        # is up but has not finished a tick in 90s is just as blind as one
+        # that is fully down, and must page the same way.
+        expr: >
+          ((up{job="its-smart-alerting"} == 0)
+            or absent(up{job="its-smart-alerting"})
+            or (time() - smart_alert_worker_last_tick_completed_timestamp_seconds > 90))
+          and on() (its_smart_alerting_expected == 1)
+        for: 30s
+        labels:
+          detector: smart
+          domain: its
+          application_id: its-traffic-network
+          service: its-smart-alerting
+          severity: warning
+          signal_family: its_collector
+        annotations:
+          summary: 'Smart alerting worker không healthy hoặc không hoàn tất tick gần đây'
+          runbook_hint: check_smart_alert_worker
+
+      - alert: ITSSmartMonitorRawDataDegraded
+        # A monitor's own input data is not READY (warming_up/stale/
+        # insufficient_data/error) -- independent of whether any alarm is
+        # actionable; this is "the inputs are suspect", not "the device is
+        # suspect". Gated by the same opt-in expectation flag so an
+        # undeployed worker (metric absent anyway) never pages twice.
+        expr: >
+          (smart_monitor_data_ready == 0)
+          and on() (its_smart_alerting_expected == 1)
+        for: 5m
+        labels:
+          detector: smart
+          domain: its
+          severity: warning
+          service: '{{ $labels.entity_id }}'
+          signal_family: its_collector
+        annotations:
+          summary: 'Monitor {{ $labels.monitor_id }} ({{ $labels.entity_id }}) dữ liệu đầu vào không sẵn sàng kéo dài'
+          runbook_hint: check_smart_alert_worker

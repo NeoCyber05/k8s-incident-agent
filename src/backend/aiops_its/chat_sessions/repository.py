@@ -903,8 +903,18 @@ class SessionRepository:
         )
 
     async def close_incident_atomic(
-        self, incident_id: str, claim_token: str, now: datetime
+        self, incident_id: str, claim_token: str, now: datetime, recovery_proof: Any | None = None
     ) -> bool:
+        """Close a RECOVERY_PENDING incident under its claim lease.
+
+        ``recovery_proof`` (``aiops_its.detection.smart.recovery.RecoveryProof``,
+        passed only for incidents carrying at least one ``detector: smart``
+        alert) must have been computed read-only *before* this transaction
+        started. It is re-verified here, inside the lock, rather than
+        trusted as-is: a new firing event or a smart monitor state revision
+        change between the read-only check and this commit must prevent
+        closure, never be silently papered over by a stale proof.
+        """
         stmt = (
             select(IncidentCaseModel)
             .where(
@@ -929,6 +939,49 @@ class SessionRepository:
             )
         )
         has_firing = bool(await self.session.scalar(firing_stmt))
+
+        if recovery_proof is not None and getattr(recovery_proof, "is_smart_gated", False):
+            if not recovery_proof.eligible:
+                return False
+            if has_firing:
+                pass  # falls through to the shared reopen branch below
+            else:
+                from aiops_its.detection.smart.persistence import SmartMonitorStateModel
+
+                # Lock the relevant smart monitor state rows in a fixed,
+                # canonical (identity-sorted) order -- never in whatever
+                # order the alerts happen to be attached -- so two closure
+                # attempts touching overlapping monitors cannot deadlock.
+                for identity, revision in sorted(
+                    recovery_proof.state_revisions,
+                    key=lambda pair: (
+                        pair[0].source_id,
+                        pair[0].segment,
+                        pair[0].environment,
+                        pair[0].application_id,
+                        pair[0].monitor_id,
+                        pair[0].entity_id,
+                    ),
+                ):
+                    row_stmt = (
+                        select(SmartMonitorStateModel)
+                        .where(
+                            SmartMonitorStateModel.source_id == identity.source_id,
+                            SmartMonitorStateModel.segment == identity.segment,
+                            SmartMonitorStateModel.environment == identity.environment,
+                            SmartMonitorStateModel.application_id == identity.application_id,
+                            SmartMonitorStateModel.monitor_id == identity.monitor_id,
+                            SmartMonitorStateModel.entity_id == identity.entity_id,
+                        )
+                        .with_for_update()
+                    )
+                    row = await self.session.scalar(row_stmt)
+                    if row is None or row.revision != revision:
+                        # State moved (or disappeared) since the read-only
+                        # proof was computed -- the proof is stale; refuse
+                        # to close on it.
+                        return False
+
         if has_firing:
             # Reopen incident
             inc_model.status = IncidentStatus.OPEN.value
@@ -971,6 +1024,36 @@ class SessionRepository:
                 actor_id="system",
                 now=now,
             )
+        await self.session.flush()
+        return True
+
+    async def defer_incident_closure(
+        self, incident_id: str, claim_token: str, defer_until: datetime
+    ) -> bool:
+        """Release a held closure claim and push ``close_after`` out to ``defer_until``.
+
+        Used when a smart-detector incident's ``RecoveryProof`` is
+        ineligible or unknown: the claim is released immediately (not held
+        for the rest of the lease) and ``close_after`` moves to the future,
+        so the maintenance worker's claim loop does not busy-spin
+        re-claiming this incident on every tick.
+        """
+        stmt = (
+            select(IncidentCaseModel)
+            .where(
+                IncidentCaseModel.id == incident_id,
+                IncidentCaseModel.claim_token == claim_token,
+            )
+            .with_for_update()
+        )
+        inc_model = await self.session.scalar(stmt)
+        if inc_model is None or inc_model.status != IncidentStatus.RECOVERY_PENDING.value:
+            return False
+
+        inc_model.close_after = defer_until
+        inc_model.claim_token = None
+        inc_model.claimed_by = None
+        inc_model.lease_expires_at = None
         await self.session.flush()
         return True
 

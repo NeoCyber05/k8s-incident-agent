@@ -571,6 +571,49 @@ class LokiEvidenceClient:
         ]
 
 
+def _smart_evidence_item(alert: "AlertRecord", window: Dict[str, Any], payload: Dict[str, Any]) -> Optional["EvidenceItem"]:
+    """Render ``SmartEvidenceAdapter.collect``'s result as a citable item.
+
+    When evidence is unavailable, this still returns an item that says so
+    explicitly (``reason``) -- never omits the item entirely and never
+    invents a plausible-looking band/ETA/peer summary in its place.
+    """
+
+    monitor_id = payload.get("monitor_id") or alert.labels.get("monitor_id") or "unknown-monitor"
+    entity_id = payload.get("entity_id") or alert.labels.get("entity_id") or "unknown-entity"
+    evidence_id = sanitize_identifier(f"ev-smart-{monitor_id}-{entity_id}")[:64]
+
+    if not payload.get("available"):
+        excerpt = (
+            "SMART ALERTING EVIDENCE: UNAVAILABLE "
+            f"(monitor={monitor_id} entity={entity_id} reason={payload.get('reason', 'unknown')})"
+        )
+    else:
+        lines = [
+            f"SMART ALERTING EVIDENCE (monitor={monitor_id} entity={entity_id})",
+            f"evaluated_at={payload.get('evaluated_at')} data_status={payload.get('data_status')} "
+            f"anomalous={payload.get('anomalous')} reason={payload.get('reason')}",
+        ]
+        details = payload.get("details") or {}
+        if details:
+            lines.append("details=" + ", ".join(f"{k}={v}" for k, v in sorted(details.items())))
+        excerpt = "\n".join(lines)
+
+    checksum = hashlib.sha256(excerpt.encode("utf-8")).hexdigest()
+    return EvidenceItem(
+        id=evidence_id,
+        type="SMART_DETECTION",
+        query_template_id="smart_evidence_adapter",
+        parameters={"monitor_id": monitor_id, "entity_id": entity_id, "available": bool(payload.get("available"))},
+        time_range={"start": window.get("start"), "end": window.get("end")},
+        checksum=checksum,
+        redacted_excerpt=excerpt,
+        freshness=datetime.now(timezone.utc),
+        parsed=[payload] if payload.get("available") else [],
+        metadata={"reason": payload.get("reason")} if not payload.get("available") else {},
+    )
+
+
 class EvidenceCollector:
     def __init__(
         self,
@@ -587,9 +630,19 @@ class EvidenceCollector:
         trace_sink: Optional[Callable[[TraceEventDraft], None]] = None,
         its_evidence_provider: Optional[Any] = None,
         trace_client: Optional[Any] = None,
+        smart_evidence_adapter: Optional[Any] = None,
+        smart_evidence_session_factory: Optional[Callable[[], Any]] = None,
     ):
         self.its_evidence_provider = its_evidence_provider
         self.trace_client = trace_client
+        # Smart-alerting evidence (Task 9) is read from its own short-lived
+        # DB session -- evidence collection runs outside the RCA service's
+        # own transaction (see rca/service.py), so this never shares or
+        # blocks on another caller's session. A test/lab caller may inject
+        # a ready-made adapter directly; production lazily builds one per
+        # collection via ``smart_evidence_session_factory``.
+        self.smart_evidence_adapter = smart_evidence_adapter
+        self.smart_evidence_session_factory = smart_evidence_session_factory
         self.prom_client = prom_client or PrometheusEvidenceClient()
         self.registry = registry or load_configured_log_profiles()
         self.service_defaults = dict(service_defaults or {})
@@ -607,6 +660,23 @@ class EvidenceCollector:
             self.prom_client.registry = self.metric_registry
         if isinstance(self.loki_client, LokiEvidenceClient):
             self.loki_client.registry = self.registry
+
+    async def _collect_smart_evidence(self, alert: AlertRecord, window: Dict[str, Any]) -> Dict[str, Any]:
+        if self.smart_evidence_adapter is not None:
+            return await self.smart_evidence_adapter.collect(alert, window)
+
+        from aiops_its.detection.smart.evidence import SmartEvidenceAdapter
+
+        session_factory = self.smart_evidence_session_factory
+        if session_factory is None:
+            from aiops_its.platform_kernel.database import get_session_factory
+
+            session_factory = get_session_factory()
+            self.smart_evidence_session_factory = session_factory
+
+        async with session_factory() as session:
+            adapter = SmartEvidenceAdapter(session)
+            return await adapter.collect(alert, window)
 
     def _resolve_service_context(self, alert: AlertRecord):
         return self.service_registry.resolve(
@@ -957,6 +1027,38 @@ class EvidenceCollector:
                     status=TraceEventStatus.FAILED,
                     tool=tool,
                     summary="ITS topology context collection failed.",
+                )
+
+        # Smart-alerting evidence: only for an alert actually raised by the
+        # smart-detection Prometheus rules (``detector: smart`` label, Task
+        # 9). Gated on domain=its the same way the topology provider is --
+        # a smart monitor's alerts always carry domain=its today, and this
+        # must never run for a generic (non-ITS) alert.
+        if getattr(settings, "ITS_MODULE_ENABLED", False) and str(
+            alert.labels.get("detector", "")
+        ).lower() == "smart":
+            tool = "smart_evidence_adapter.collect"
+            emit(
+                kind=TraceEventKind.TOOL_ACTION,
+                status=TraceEventStatus.RUNNING,
+                tool=tool,
+                args={"service": alert.service, "window": window},
+            )
+            try:
+                payload = await self._collect_smart_evidence(alert, window)
+                item = _smart_evidence_item(alert, window, payload)
+                items = [item] if item is not None else []
+                bundle.items.extend(items)
+                observe(tool, items)
+            except Exception as ex:
+                logger.warning(f"Smart evidence adapter failed: {ex}")
+                if "SMART_EVIDENCE" not in bundle.unavailable_sources:
+                    bundle.unavailable_sources.append("SMART_EVIDENCE")
+                emit(
+                    kind=TraceEventKind.OBSERVATION,
+                    status=TraceEventStatus.FAILED,
+                    tool=tool,
+                    summary="Smart alerting evidence collection failed.",
                 )
 
         # If live Loki logs were collected, prefer real log streams over static benchmark fixtures

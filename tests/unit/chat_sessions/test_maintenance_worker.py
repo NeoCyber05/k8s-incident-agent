@@ -30,7 +30,56 @@ from aiops_its.chat_sessions.worker import (
     ChatSessionMaintenanceWorker,
     fallback_title,
 )
+from aiops_its.detection.smart.persistence import SmartMonitorStateModel
 from aiops_its.platform_kernel.database import Base
+
+SMART_IDENTITY = dict(
+    source_id="its-sim",
+    segment="simulator",
+    environment="production",
+    application_id="its",
+    monitor_id="cabinet-temp-anomaly",
+    entity_id="CB-01",
+)
+
+
+def _smart_alert(now, **overrides):
+    labels = {"detector": "smart", **SMART_IDENTITY}
+    defaults = dict(
+        id=str(uuid4()),
+        fingerprint=f"fp-smart-{uuid4().hex[:8]}",
+        alert_name="SmartAnomaly",
+        service="its",
+        environment="production",
+        status=AlertStatus.RESOLVED.value,
+        severity="warning",
+        labels=labels,
+        annotations={},
+        starts_at=now - timedelta(minutes=30),
+        received_at=now - timedelta(minutes=30),
+        last_seen_at=now,
+        content_hash=f"hash-{uuid4().hex[:8]}",
+    )
+    defaults.update(overrides)
+    return AlertRecordModel(**defaults)
+
+
+def _smart_monitor_state(now, **overrides):
+    defaults = dict(
+        id=str(uuid4()),
+        **SMART_IDENTITY,
+        mode="alert",
+        phase="normal",
+        anomalous_streak=0,
+        normal_streak=5,
+        last_evaluated_at=now.timestamp(),
+        phase_changed_at=now.timestamp(),
+        revision=3,
+        disposed=False,
+        next_snapshot_sequence=1,
+    )
+    defaults.update(overrides)
+    return SmartMonitorStateModel(**defaults)
 
 
 class FakeTitleProvider:
@@ -376,3 +425,188 @@ async def test_maintenance_worker_retries_and_falls_back_after_max_attempts(sess
         assert s3.title_attempt == 3
         assert s3.title == "Một câu hỏi dài về CPU usage của service A"
         assert s3.title_source == TitleSource.FALLBACK.value
+
+
+async def _seed_smart_incident(session_factory, now, *, monitor_state_kwargs=None):
+    inc_id = str(uuid4())
+    async with session_factory() as session:
+        inc = IncidentCaseModel(
+            id=inc_id,
+            correlation_key="corr-smart",
+            status=IncidentStatus.RECOVERY_PENDING.value,
+            title="Sự cố smart-alert",
+            close_after=now - timedelta(seconds=10),
+            opened_at=now - timedelta(minutes=30),
+            created_at=now - timedelta(minutes=30),
+            updated_at=now - timedelta(minutes=10),
+        )
+        session.add(inc)
+        alert = _smart_alert(now)
+        session.add(alert)
+        session.add(
+            IncidentAlertModel(
+                incident_id=inc_id,
+                alert_id=alert.id,
+                fingerprint=alert.fingerprint,
+                alert_version=1,
+                correlation_rule="fingerprint",
+                attached_at=now - timedelta(minutes=30),
+                resolved_at=now - timedelta(minutes=15),
+                last_seen_at=now,
+            )
+        )
+        if monitor_state_kwargs is not None:
+            session.add(_smart_monitor_state(now, **monitor_state_kwargs))
+        await session.commit()
+    return inc_id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "monitor_state_kwargs",
+    [
+        None,  # missing monitor state entirely
+        {"phase": "firing", "normal_streak": 0},
+        {"phase": "pending", "normal_streak": 0},
+        {"phase": "normal", "normal_streak": 2},  # not enough consecutive normals
+        {"phase": "normal", "normal_streak": 5, "disposed": True},
+    ],
+)
+async def test_smart_incident_stays_recovery_pending_without_proof(session_factory, monitor_state_kwargs):
+    now = datetime(2026, 9, 15, 12, 0, tzinfo=timezone.utc)
+    inc_id = await _seed_smart_incident(session_factory, now, monitor_state_kwargs=monitor_state_kwargs)
+
+    worker = ChatSessionMaintenanceWorker(session_factory=session_factory, now_fn=lambda: now)
+    result = await worker.process_once()
+
+    assert result.closed == 0
+    async with session_factory() as session:
+        rechecked = await session.get(IncidentCaseModel, inc_id)
+        assert rechecked.status == IncidentStatus.RECOVERY_PENDING.value
+        # closure attempt deferred, claim released (not held)
+        assert rechecked.claim_token is None
+        assert rechecked.close_after.replace(tzinfo=timezone.utc) > now
+
+
+@pytest.mark.asyncio
+async def test_smart_incident_stays_recovery_pending_when_state_stale(session_factory):
+    now = datetime(2026, 9, 15, 12, 0, tzinfo=timezone.utc)
+    stale_eval = (now - timedelta(hours=1)).timestamp()
+    inc_id = await _seed_smart_incident(
+        session_factory,
+        now,
+        monitor_state_kwargs={"phase": "normal", "normal_streak": 5, "last_evaluated_at": stale_eval},
+    )
+
+    worker = ChatSessionMaintenanceWorker(session_factory=session_factory, now_fn=lambda: now)
+    result = await worker.process_once()
+
+    assert result.closed == 0
+    async with session_factory() as session:
+        rechecked = await session.get(IncidentCaseModel, inc_id)
+        assert rechecked.status == IncidentStatus.RECOVERY_PENDING.value
+
+
+@pytest.mark.asyncio
+async def test_smart_incident_closes_with_five_fresh_normal_samples(session_factory):
+    now = datetime(2026, 9, 15, 12, 0, tzinfo=timezone.utc)
+    inc_id = await _seed_smart_incident(
+        session_factory,
+        now,
+        monitor_state_kwargs={
+            "phase": "normal",
+            "normal_streak": 5,
+            "last_evaluated_at": now.timestamp(),
+        },
+    )
+
+    worker = ChatSessionMaintenanceWorker(session_factory=session_factory, now_fn=lambda: now)
+    result = await worker.process_once()
+
+    assert result.closed == 1
+    async with session_factory() as session:
+        rechecked = await session.get(IncidentCaseModel, inc_id)
+        assert rechecked.status == IncidentStatus.CLOSED.value
+        assert rechecked.closed_at is not None
+
+
+@pytest.mark.asyncio
+async def test_deferred_smart_incident_does_not_busy_loop(session_factory):
+    """A deferred closure must not be immediately re-claimable within the same tick."""
+    now = datetime(2026, 9, 15, 12, 0, tzinfo=timezone.utc)
+    inc_id = await _seed_smart_incident(
+        session_factory, now, monitor_state_kwargs={"phase": "firing", "normal_streak": 0}
+    )
+
+    worker = ChatSessionMaintenanceWorker(session_factory=session_factory, now_fn=lambda: now)
+    # process_once's own claim loop already runs until claim_due_incident_closures
+    # returns nothing -- if deferral didn't release+push close_after forward,
+    # this single process_once call would spin forever reclaiming inc_id.
+    result = await worker.process_once()
+    assert result.closed == 0
+
+    async with session_factory() as session:
+        rechecked = await session.get(IncidentCaseModel, inc_id)
+        assert rechecked.status == IncidentStatus.RECOVERY_PENDING.value
+        assert rechecked.close_after is not None
+        assert rechecked.close_after.replace(tzinfo=timezone.utc) > now
+
+    # Immediately re-running at the same "now" must not reclaim it (close_after is in the future).
+    result2 = await worker.process_once()
+    assert result2.closed == 0
+
+
+@pytest.mark.asyncio
+async def test_non_smart_incident_closure_unaffected_by_smart_gate(session_factory):
+    """Generic incidents (no detector:smart alert) must keep prior closure behavior unchanged."""
+    now = datetime(2026, 9, 15, 12, 0, tzinfo=timezone.utc)
+    inc_id = str(uuid4())
+    async with session_factory() as session:
+        inc = IncidentCaseModel(
+            id=inc_id,
+            correlation_key="corr-generic",
+            status=IncidentStatus.RECOVERY_PENDING.value,
+            title="Sự cố thường",
+            close_after=now - timedelta(seconds=10),
+            opened_at=now - timedelta(minutes=30),
+            created_at=now - timedelta(minutes=30),
+            updated_at=now - timedelta(minutes=10),
+        )
+        session.add(inc)
+        alert = AlertRecordModel(
+            id=str(uuid4()),
+            fingerprint="fp-generic",
+            alert_name="DiskFull",
+            service="booking",
+            environment="production",
+            status=AlertStatus.RESOLVED.value,
+            severity="critical",
+            labels={},
+            annotations={},
+            starts_at=now - timedelta(minutes=30),
+            received_at=now - timedelta(minutes=30),
+            last_seen_at=now,
+            content_hash="hash-generic",
+        )
+        session.add(alert)
+        session.add(
+            IncidentAlertModel(
+                incident_id=inc_id,
+                alert_id=alert.id,
+                fingerprint=alert.fingerprint,
+                alert_version=1,
+                correlation_rule="fingerprint",
+                attached_at=now - timedelta(minutes=30),
+                resolved_at=now - timedelta(minutes=15),
+                last_seen_at=now,
+            )
+        )
+        await session.commit()
+
+    worker = ChatSessionMaintenanceWorker(session_factory=session_factory, now_fn=lambda: now)
+    result = await worker.process_once()
+
+    assert result.closed == 1
+    async with session_factory() as session:
+        rechecked = await session.get(IncidentCaseModel, inc_id)
+        assert rechecked.status == IncidentStatus.CLOSED.value

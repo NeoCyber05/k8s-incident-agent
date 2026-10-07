@@ -92,11 +92,30 @@ def normalize_alertmanager_item(item: Dict[str, Any], group_key: Optional[str] =
     if not fingerprint:
         fingerprint = generate_fingerprint_fallback(alert_name, service, environment, starts_at_str or "")
 
-    # Allow-listed annotations
+    # Allow-listed annotations. "detection_evaluated_at"/"detection_schema_version"
+    # are the smart-alerting evidence pointer's annotation half (Task 9):
+    # bounded data only (a numeric epoch, an exact version string), never a
+    # PromQL fragment or URL, and only kept when they parse as such -- a
+    # malformed/future/unknown-schema-version value is dropped here, the
+    # same as any other annotation this service does not recognize.
     filtered_annotations = {
         k: str(v) for k, v in annotations.items()
         if k in ("summary", "description", "runbook_hint", "dashboard_url")
     }
+    if "detection_evaluated_at" in annotations and "detection_schema_version" in annotations:
+        from aiops_its.detection.smart.evidence import SUPPORTED_SCHEMA_VERSION, parse_bounded_evidence_epoch
+
+        evaluated_at = parse_bounded_evidence_epoch(annotations.get("detection_evaluated_at"))
+        schema_version = annotations.get("detection_schema_version")
+        if evaluated_at is not None and schema_version == SUPPORTED_SCHEMA_VERSION:
+            filtered_annotations["detection_evaluated_at"] = str(annotations["detection_evaluated_at"])
+            filtered_annotations["detection_schema_version"] = str(schema_version)
+        else:
+            logger.warning(
+                "Dropping smart-alerting evidence annotations for alert "
+                f"{alert_name!r}: detection_evaluated_at={annotations.get('detection_evaluated_at')!r} "
+                f"detection_schema_version={schema_version!r} failed validation."
+            )
 
     # Clean labels
     filtered_labels = {k: str(v) for k, v in labels.items() if not k.startswith("__")}

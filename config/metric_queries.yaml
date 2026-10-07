@@ -42,3 +42,9 @@ metric_queries:
     query: 'its_uplink_up{uplink_id="{service}"}'
   its_collector_freshness:
     query: 'time() - its_collector_last_poll_timestamp_seconds'
+
+  # Smart-alerting (Task 9) diagnostics, keyed on entity_id rather than a
+  # device/cabinet label -- {service} carries the alert's entity_id, which
+  # the smart-alerting Prometheus rules set as the `service` label.
+  its_storage_capacity:
+    query: 'smart_monitor_observed_value{entity_id="{service}",monitor_id="storage-capacity-forecast"}'

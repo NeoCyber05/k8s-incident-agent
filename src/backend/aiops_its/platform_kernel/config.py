@@ -255,5 +255,15 @@ class Settings(BaseSettings):
     CHAT_SESSION_TITLE_RETRY_SECONDS: int = Field(default=30, ge=1, le=3600)
     CHAT_SESSION_MAINTENANCE_POLL_INTERVAL_SECONDS: float = Field(default=15.0, ge=0.5, le=300.0)
 
+    # ITS smart alerting worker (design doc docs/superpowers/specs/
+    # 2026-10-07-its-smart-alerting-design.md, Task 8). V1 is a single
+    # worker; DB lease fencing still protects against overlap on
+    # restart/deploy -- it is not a multi-worker sharding mechanism.
+    SMART_ALERT_MONITORS_PATH: str = "config/its_smart_monitors.yaml"
+    SMART_ALERT_TICK_INTERVAL_SECONDS: float = Field(default=60.0, gt=0, le=600)
+    SMART_ALERT_LEASE_SECONDS: int = Field(default=120, ge=1, le=3600)
+    SMART_ALERT_METRICS_PORT: int = Field(default=9107, ge=1024, le=65535)
+    SMART_ALERT_DIAGNOSTIC_SNAPSHOT_SECONDS: float = Field(default=300.0, gt=0, le=3600)
+
 
 settings = Settings()
