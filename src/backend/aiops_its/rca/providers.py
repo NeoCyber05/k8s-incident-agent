@@ -6,6 +6,7 @@ import litellm
 from pydantic import BaseModel
 
 from aiops_its.alerts.domain import AlertRecord
+from aiops_its.llm.runtime import resolve_llm_for
 from aiops_its.platform_kernel.config import settings
 from aiops_its.platform_kernel.metrics import record_llm_usage
 from aiops_its.platform_kernel.observability import get_logger
@@ -163,25 +164,35 @@ class LiteLlmProvider:
         timeout: Optional[float] = None,
         on_usage: Optional[UsageCallback] = None,
     ):
-        self.model = model or settings.LLM_MODEL
-        self.api_key = api_key or settings.LLM_API_KEY
-        self.base_url = base_url or settings.LLM_BASE_URL
-        self.timeout = timeout or settings.LLM_TIMEOUT_SECONDS
+        # None = follow the operator-selected connection (LLM settings page).
+        self.model_override = model
+        self.last_model: Optional[str] = None
+        self.api_key = api_key
+        self.base_url = base_url
+        self.timeout = timeout
         self.on_usage = on_usage
+
+    @property
+    def model(self) -> str:
+        """Model recorded on RCA runs: the one actually called, else the pinned/env one."""
+        return self.last_model or self.model_override or settings.LLM_MODEL
 
     async def _completion(self, **kwargs: Any) -> tuple[Any, int, int]:
         """One metered LiteLLM call: tokens and latency go to /metrics and the optional callback."""
-        started = time.perf_counter()
-        response = await litellm.acompletion(
-            model=self.model, api_key=self.api_key, base_url=self.base_url, **kwargs
+        connection = await resolve_llm_for(
+            model=self.model_override, api_key=self.api_key, base_url=self.base_url
         )
+        self.last_model = connection.model
+        kwargs.setdefault("timeout", self.timeout or connection.timeout_seconds)
+        started = time.perf_counter()
+        response = await litellm.acompletion(**connection.completion_kwargs(), **kwargs)
         elapsed = time.perf_counter() - started
         usage = getattr(response, "usage", None)
         input_tokens = int(getattr(usage, "prompt_tokens", 0) or 0) if usage else 0
         output_tokens = int(getattr(usage, "completion_tokens", 0) or 0) if usage else 0
-        record_llm_usage(self.model, input_tokens, output_tokens, elapsed)
+        record_llm_usage(connection.model, input_tokens, output_tokens, elapsed)
         if self.on_usage is not None:
-            self.on_usage(self.model, input_tokens, output_tokens, elapsed)
+            self.on_usage(connection.model, input_tokens, output_tokens, elapsed)
         return response, input_tokens, output_tokens
 
     async def analyze(self, alert: AlertRecord, bundle: EvidenceBundle, feedback: Optional[str] = None) -> RcaAnalysisResult:
@@ -194,10 +205,9 @@ class LiteLlmProvider:
             {"role": "user", "content": user_prompt},
         ]
 
-        logger.info(f"Calling LiteLLM model {self.model} for alert {alert.id}...")
+        logger.info(f"Calling LiteLLM for alert {alert.id}...")
         response, _, _ = await self._completion(
             messages=messages,
-            timeout=self.timeout,
             response_format={"type": "json_object"},
         )
         content = response.choices[0].message.content

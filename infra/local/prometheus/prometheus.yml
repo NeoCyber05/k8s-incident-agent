@@ -5,6 +5,7 @@ global:
 rule_files:
   - "/etc/prometheus/rules.yml"
   - "/etc/prometheus/its_rules.yml"
+  - "/etc/prometheus/its_smart_rules.yml"
 
 
 alerting:
@@ -72,3 +73,20 @@ scrape_configs:
     file_sd_configs:
       - files: ["/etc/prometheus/targets/its-field-lab.yml"]
         refresh_interval: 30s
+
+  # ITS smart alerting worker (compose profile "smart-alerting", opt-in;
+  # Task 11). job_name must stay "its-smart-alerting" -- its_smart_rules.yml's
+  # ITSSmartAlertWorkerDown alert filters on up{job="its-smart-alerting"}.
+  # Single in-network target on purpose: the worker's :9107 is not published
+  # on the host (see compose.yaml), so there is no host.docker.internal
+  # fallback to add. If the optional profile is not started, this target
+  # simply shows as down/absent in Prometheus -- that is expected and does
+  # NOT page on its own; its_smart_alerting_expected (its_smart_rules.yml)
+  # is what gates ITSSmartAlertWorkerDown, and it only flips to 1 once an
+  # operator has actually deployed this profile (see
+  # docs/operations/its-smart-alerting.md).
+  - job_name: "its-smart-alerting"
+    scrape_interval: 5s
+    metrics_path: "/metrics"
+    static_configs:
+      - targets: ["its-smart-alert-worker:9107"]

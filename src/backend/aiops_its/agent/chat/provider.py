@@ -13,7 +13,7 @@ from typing import Any, AsyncIterator, Protocol, Sequence
 import litellm
 
 from aiops_its.agent.chat.schemas import ChatDecision
-from aiops_its.platform_kernel.config import settings
+from aiops_its.llm.runtime import LlmConnection, resolve_llm_for
 from aiops_its.platform_kernel.observability import get_logger
 
 logger = get_logger("aiops_its.agent.chat")
@@ -50,10 +50,16 @@ class LiteLlmChatProvider:
         base_url: str | None = None,
         timeout: float | None = None,
     ) -> None:
-        self.model = model or settings.LLM_MODEL
-        self.api_key = api_key or settings.LLM_API_KEY
-        self.base_url = base_url or settings.LLM_BASE_URL
-        self.timeout = timeout or settings.LLM_TIMEOUT_SECONDS
+        # None = follow the operator-selected connection (LLM settings page).
+        self.model = model
+        self.api_key = api_key
+        self.base_url = base_url
+        self.timeout = timeout
+
+    async def _connection(self) -> LlmConnection:
+        return await resolve_llm_for(
+            model=self.model, api_key=self.api_key, base_url=self.base_url, timeout=self.timeout
+        )
 
     _DEFAULT_SYSTEM_PROMPT = (
         "You are the AIOps-ITS operations assistant with controlled, approval-gated "
@@ -127,13 +133,12 @@ class LiteLlmChatProvider:
         require_tool: bool = False,
         system_prompt: str | None = None,
     ) -> ChatDecision:
+        connection = await self._connection()
         request: dict[str, Any] = {
-            "model": self.model,
+            **connection.completion_kwargs(),
             "messages": self._decision_messages(messages, system_prompt),
             "tools": tools or None,
-            "api_key": self.api_key,
-            "base_url": self.base_url,
-            "timeout": self.timeout,
+            "timeout": connection.timeout_seconds,
         }
         # Gemini rejects response_format=json_object when function calling is
         # enabled. Native tool calls are already structured, so only request a
@@ -147,8 +152,9 @@ class LiteLlmChatProvider:
         return self._tool_call_decision(model_message) or self._text_decision(model_message.content)
 
     async def stream_answer(self, messages: Sequence[dict[str, Any]]) -> AsyncIterator[str]:
+        connection = await self._connection()
         response = await litellm.acompletion(
-            model=self.model,
+            **connection.completion_kwargs(),
             messages=[
                 {
                     "role": "system",
@@ -165,9 +171,7 @@ class LiteLlmChatProvider:
                 },
                 *messages,
             ],
-            api_key=self.api_key,
-            base_url=self.base_url,
-            timeout=self.timeout,
+            timeout=connection.timeout_seconds,
             stream=True,
         )
         async for chunk in response:

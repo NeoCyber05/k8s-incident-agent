@@ -68,6 +68,14 @@ class Clock:
         self.now += seconds
 
 
+def stamped_live(samples, observed_at):
+    """A ``LiveFieldState`` where every metric of every node carries the same raw measurement timestamp."""
+    measured_at = {
+        node_id: {metric: float(observed_at) for metric in metrics} for node_id, metrics in samples.items()
+    }
+    return LiveFieldState(samples, measured_at=measured_at)
+
+
 def _verifier(topology, states, clock, **kwargs):
     sequence = list(states)
 
@@ -75,6 +83,8 @@ def _verifier(topology, states, clock, **kwargs):
         state = sequence.pop(0) if len(sequence) > 1 else sequence[0]
         if isinstance(state, Exception):
             raise state
+        if isinstance(state, LiveFieldState):
+            return state
         return LiveFieldState(state)
 
     return ItsRecoveryVerifier(
@@ -123,3 +133,21 @@ async def test_inconclusive_when_prometheus_unreachable(topology):
     verifier = _verifier(topology, [RuntimeError("down")], clock)
     result = await verifier.verify(_request(), ExecutorResult(changed=True, output={}))
     assert not result.conclusive
+
+
+@pytest.mark.asyncio
+async def test_repeated_sample_cannot_prove_recovery(topology):
+    """Two consecutive online reads of the SAME underlying measurement are not two confirmations."""
+    clock = Clock()
+    verifier = _verifier(topology, [stamped_live(UP, 100), stamped_live(UP, 100)], clock)
+    verdict = await verifier.verify(_request(), ExecutorResult(changed=True, output={}))
+    assert verdict.succeeded is False
+
+
+@pytest.mark.asyncio
+async def test_distinct_measurements_still_prove_recovery(topology):
+    """Sanity check: genuinely new measurements (different raw timestamps) still succeed."""
+    clock = Clock()
+    verifier = _verifier(topology, [stamped_live(UP, 100), stamped_live(UP, 105)], clock)
+    verdict = await verifier.verify(_request(), ExecutorResult(changed=True, output={"recovered": True}))
+    assert verdict.conclusive and verdict.succeeded

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import os
 from typing import Any, Callable, Protocol
 from uuid import uuid4
@@ -13,11 +13,18 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from aiops_its.chat_sessions.domain import TitleSource
 from aiops_its.chat_sessions.repository import SessionRepository
+from aiops_its.detection.smart.recovery import SmartRecoveryGate
+from aiops_its.llm.runtime import resolve_llm_for
 from aiops_its.platform_kernel.config import settings
 from aiops_its.platform_kernel.observability import get_logger
 from aiops_its.platform_kernel.work_wake import PostgresWakeListener, WorkKind
 
 logger = get_logger("aiops_its.chat_sessions.maintenance_worker")
+
+#: How long to defer a smart-detector incident's closure attempt when its
+#: ``RecoveryProof`` is ineligible/unknown, so the claim loop does not
+#: busy-spin re-claiming it on every maintenance tick.
+RECOVERY_PROOF_DEFER_SECONDS = 60
 
 
 def fallback_title(first_user: str) -> str:
@@ -43,10 +50,10 @@ class LiteLlmSessionTitleProvider:
         base_url: str | None = None,
         timeout_seconds: float | None = None,
     ) -> None:
-        self.model = model or settings.LLM_MODEL
-        self.api_key = api_key or settings.LLM_API_KEY
-        self.base_url = base_url or settings.LLM_BASE_URL
-        self.timeout_seconds = timeout_seconds or settings.LLM_TIMEOUT_SECONDS
+        self.model = model
+        self.api_key = api_key
+        self.base_url = base_url
+        self.timeout_seconds = timeout_seconds
 
     async def generate(self, first_user: str, first_answer: str) -> str:
         import litellm
@@ -65,12 +72,13 @@ class LiteLlmSessionTitleProvider:
             },
         ]
 
+        connection = await resolve_llm_for(
+            model=self.model, api_key=self.api_key, base_url=self.base_url, timeout=self.timeout_seconds
+        )
         response = await litellm.acompletion(
-            model=self.model,
+            **connection.completion_kwargs(),
             messages=messages,
-            api_key=self.api_key,
-            base_url=self.base_url,
-            timeout=self.timeout_seconds,
+            timeout=connection.timeout_seconds,
             max_tokens=60,
             temperature=0.2,
         )
@@ -137,10 +145,38 @@ class ChatSessionMaintenanceWorker:
             for incident in claimed:
                 if not incident.claim_token:
                     continue
+
+                # Read-only recovery proof, computed OUTSIDE the closure
+                # transaction. For a non-smart incident this is a cheap
+                # "no_smart_alerts" short-circuit; for a smart-detector
+                # incident it reads the smart monitor's own durable state
+                # (never live telemetry, never an unrelated health
+                # heuristic) before any lock is taken.
+                async with self.session_factory() as session:
+                    gate = SmartRecoveryGate(session)
+                    proof = await gate.check(incident.id, now)
+
+                if proof.is_smart_gated and not proof.eligible:
+                    async with self.session_factory() as session:
+                        repo = SessionRepository(session)
+                        deferred = await repo.defer_incident_closure(
+                            incident.id,
+                            incident.claim_token,
+                            now + timedelta(seconds=RECOVERY_PROOF_DEFER_SECONDS),
+                        )
+                        await session.commit()
+                        if deferred:
+                            logger.info(
+                                "Deferred closure of incident %s pending smart recovery proof (%s)",
+                                incident.id,
+                                proof.reason,
+                            )
+                    continue
+
                 async with self.session_factory() as session:
                     repo = SessionRepository(session)
                     closed = await repo.close_incident_atomic(
-                        incident.id, incident.claim_token, now
+                        incident.id, incident.claim_token, now, recovery_proof=proof
                     )
                     await session.commit()
                     if closed:

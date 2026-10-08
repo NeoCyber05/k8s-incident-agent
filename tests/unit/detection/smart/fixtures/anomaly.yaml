@@ -1,0 +1,26 @@
+# Camera bitrate seasonal anomaly fixture (design doc section 5).
+# `mode` is intentionally omitted here to exercise the shadow default.
+kind: anomaly
+monitor_id: camera-bitrate
+enabled: true
+source_id: vietops-local
+segment: simulator
+environment: test
+application_id: its-traffic-network
+entity_label: device_id
+expression: 'its_camera_bitrate_kbps'
+value_type: gauge
+unit: kbps
+direction: below
+resolution_floor: 50
+evaluation_interval_seconds: 60
+timezone: Asia/Ho_Chi_Minh
+min_coverage_ratio: 0.8
+persistence_evaluations: 3
+recovery_evaluations: 5
+
+algorithm: seasonal_robust
+seasonality: weekly
+slot_minutes: 15
+sensitivity: 3.0
+retention_days: 28

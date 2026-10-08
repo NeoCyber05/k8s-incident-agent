@@ -222,10 +222,30 @@ groups:
         # "still below 65C" guard: sensor noise around the limit would flap the
         # alert; it resolves once the temperature stops climbing.
         # Prod-like: [2h] fit, 24h horizon.
+        # Ownership suppression (Task 9): once the smart-alerting
+        # cabinet-thermal-forecast monitor explicitly owns a cabinet's
+        # thermal-action decisions (committed `smart_monitor_
+        # owns_thermal_action == 1`, Task 8), this rule stands down for
+        # that cabinet so the two forecasts don't double-page the same
+        # entity. `last_over_time(...[3m])` lets ownership survive one
+        # missed worker tick (~60s cadence) without instantly handing
+        # coverage back -- but it is bounded: if the worker stays down
+        # past that window, ownership is no longer remembered and this
+        # rule resumes covering the cabinet on its own, so there is never
+        # a permanent blind spot. The actual-danger threshold rules
+        # (ITSCabinetOverheating/ITSCabinetOverheatingCritical) are safety
+        # rules, not predictive ones, and are deliberately NEVER
+        # suppressed by this or any ownership bit.
         expr: >
           (predict_linear(its_cabinet_temperature_celsius[3m], 600) > 65)
           and (its_cabinet_temperature_celsius > 40)
           and (deriv(its_cabinet_temperature_celsius[3m]) > 0.005)
+          unless on(cabinet_id) (
+            label_replace(
+              last_over_time(smart_monitor_owns_thermal_action{monitor_id="cabinet-thermal-forecast"}[3m]),
+              "cabinet_id", "$1", "entity_id", "(.*)"
+            ) == 1
+          )
         for: 30s
         labels:
           severity: warning

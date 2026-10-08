@@ -30,11 +30,19 @@ services:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./prometheus/rules.yml:/etc/prometheus/rules.yml:ro
       - ./prometheus/its_rules.yml:/etc/prometheus/its_rules.yml:ro
+      - ./prometheus/its_smart_rules.yml:/etc/prometheus/its_smart_rules.yml:ro
       - ./prometheus/targets:/etc/prometheus/targets:ro
+      # Named volume (Task 11): the TSDB data dir used to have no explicit
+      # mapping here (container-default/anonymous storage). Mounting this
+      # named volume does NOT migrate any pre-existing history forward --
+      # see docs/operations/its-smart-alerting.md before relying on this
+      # for continuity of real data.
+      - prometheus_data:/prometheus
 
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
       - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=28d"
       - "--web.enable-lifecycle"
 
   alertmanager:
@@ -169,6 +177,46 @@ services:
       timeout: 3s
       retries: 5
 
+  # ITS smart alerting worker (detection/smart, design doc section 9; Task
+  # 8-11). Opt-in via compose profile "smart-alerting" -- a plain
+  # `docker compose up` never starts this. Start with:
+  #   docker compose --profile smart-alerting up -d its-smart-alert-worker
+  # Enabling this profile is a DISTINCT step from flipping any individual
+  # monitor's `mode: shadow` -> `mode: alert` in
+  # config/its_smart_monitors.yaml -- see docs/operations/its-smart-alerting.md
+  # before doing either. Metrics (:9107) are internal-network-only (no host
+  # port publish): there is no query endpoint, only a Prometheus scrape
+  # target reachable as "its-smart-alert-worker:9107" from inside compose.
+  its-smart-alert-worker:
+    profiles: ["smart-alerting"]
+    build:
+      context: ../..
+      dockerfile: infra/local/Dockerfile.backend
+    container_name: aiops-its-smart-alert-worker
+    command: ["python", "-m", "aiops_its.apps.smart_alert_worker"]
+    restart: unless-stopped
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
+      - SMART_ALERT_MONITORS_PATH=/app/config/its_smart_monitors.yaml
+      - SMART_ALERT_TICK_INTERVAL_SECONDS=${SMART_ALERT_TICK_INTERVAL_SECONDS:-60.0}
+      - SMART_ALERT_LEASE_SECONDS=${SMART_ALERT_LEASE_SECONDS:-120}
+      - SMART_ALERT_METRICS_PORT=${SMART_ALERT_METRICS_PORT:-9107}
+      - SMART_ALERT_DIAGNOSTIC_SNAPSHOT_SECONDS=${SMART_ALERT_DIAGNOSTIC_SNAPSHOT_SECONDS:-300.0}
+      - TELEMETRY_SOURCES_PATH=/app/config/lab/telemetry_sources.yaml
+    labels:
+      aiops_its_service: its-smart-alerting
+      aiops_its_environment: development
+    volumes:
+      - ../../src/backend:/app/src/backend
+      # Whole config/ dir (ro), same convention as aiops-its-lab-worker and
+      # aiops-its-notification-worker: this worker needs both
+      # its_smart_monitors.yaml and config/lab/telemetry_sources.yaml, so a
+      # single-file mount would not be enough.
+      - ../../config:/app/config:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   postgres:
     image: postgres:16-alpine
     container_name: aiops-its-postgres
@@ -209,6 +257,7 @@ services:
       - INTEGRATIONS_ADMIN_TOKEN=${INTEGRATIONS_ADMIN_TOKEN:-aiops-its-integrations-admin-local}
       - LLM_API_KEY=${LLM_API_KEY:-fake-key}
       - LLM_MODEL=${LLM_MODEL:-gemini/gemini-2.0-flash}
+      - LLM_SECRET_KEY=${LLM_SECRET_KEY:-}
       - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-fake-bot-token}
       - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-fake-chat-id}
       - TELEGRAM_WEBHOOK_SECRET=${TELEGRAM_WEBHOOK_SECRET:-}
@@ -360,6 +409,8 @@ services:
       - ONCALL_ENABLED=${ONCALL_ENABLED:-false}
       - LLM_API_KEY=${LLM_API_KEY:-fake-key}
       - LLM_MODEL=${LLM_MODEL:-gemini/gemini-2.0-flash}
+      - LLM_SECRET_KEY=${LLM_SECRET_KEY:-}
+      - INTEGRATIONS_ADMIN_TOKEN=${INTEGRATIONS_ADMIN_TOKEN:-aiops-its-integrations-admin-local}
       - WORK_SWEEP_INTERVAL_SECONDS=${WORK_SWEEP_INTERVAL_SECONDS:-30}
       - RCA_WORKER_BATCH_SIZE=${RCA_WORKER_BATCH_SIZE:-4}
       - RCA_WORKER_CONCURRENCY=${RCA_WORKER_CONCURRENCY:-2}
@@ -478,6 +529,8 @@ services:
       - SIGNAL_FAMILIES_PATH=/app/config/signal_families.yaml
       - LLM_API_KEY=${LLM_API_KEY:-fake-key}
       - LLM_MODEL=${LLM_MODEL:-gemini/gemini-2.0-flash}
+      - LLM_SECRET_KEY=${LLM_SECRET_KEY:-}
+      - INTEGRATIONS_ADMIN_TOKEN=${INTEGRATIONS_ADMIN_TOKEN:-aiops-its-integrations-admin-local}
       - LLM_BASE_URL=${LLM_BASE_URL:-}
       - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-fake-bot-token}
       - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-fake-chat-id}
@@ -514,6 +567,8 @@ services:
       - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
       - LLM_API_KEY=${LLM_API_KEY:-fake-key}
       - LLM_MODEL=${LLM_MODEL:-gemini/gemini-2.0-flash}
+      - LLM_SECRET_KEY=${LLM_SECRET_KEY:-}
+      - INTEGRATIONS_ADMIN_TOKEN=${INTEGRATIONS_ADMIN_TOKEN:-aiops-its-integrations-admin-local}
       - LLM_BASE_URL=${LLM_BASE_URL:-}
       - LLM_TIMEOUT_SECONDS=${LLM_TIMEOUT_SECONDS:-30.0}
       - CHAT_SESSION_MAINTENANCE_LEASE_SECONDS=${CHAT_SESSION_MAINTENANCE_LEASE_SECONDS:-300}
@@ -587,3 +642,4 @@ volumes:
   provider_plugins:
   mosquitto_data:
   field_gateway_data:
+  prometheus_data:

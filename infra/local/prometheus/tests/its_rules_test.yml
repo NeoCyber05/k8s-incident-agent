@@ -457,6 +457,56 @@ tests:
               summary: "WX-1: Tầm nhìn 50.0m vượt ngưỡng nghiêm trọng"
               runbook_hint: check_device_metric_threshold
 
+  - name: smart-alerting thermal ownership suppresses the old predictor, then expires without a permanent blind spot
+    interval: 5s
+    input_series:
+      # Steadily rising cabinet temperature: on its own this satisfies
+      # ITSCabinetOverheatPredicted's trigger conditions throughout (same
+      # shape as the "rising cabinet temperature" test above, just longer).
+      - series: 'its_cabinet_temperature_celsius{cabinet_id="CB-03",site="nga-tu-so",job="its-devices",instance="its-simulator:9105"}'
+        values: '36+0.5x200'
+      # The smart cabinet-thermal-forecast monitor owns this cabinet's
+      # thermal decisions from t=0 to t=300s, then the worker goes dark
+      # (no more scrapes of that series at all -- a real outage, not just a
+      # frozen value).
+      - series: 'smart_monitor_owns_thermal_action{monitor_id="cabinet-thermal-forecast",entity_id="CB-03",source_id="vietops-local",segment="simulator",environment="pilot",application_id="its-traffic-network",site="nga-tu-so",scope_type="cabinet",service="its-traffic-network",signal_family="thermal",job="smart-alert-worker",instance="smart-alert-worker:9107"}'
+        values: '1x61 stale'
+    alert_rule_test:
+      # While ownership is live, the old predictor stands down for this cabinet.
+      - eval_time: 100s
+        alertname: ITSCabinetOverheatPredicted
+        exp_alerts: []
+      # Ownership's last real sample was at t=300s; 20s after the worker
+      # went dark is well inside the 3m `last_over_time` grace -- still
+      # suppressed, not an instant handback.
+      - eval_time: 320s
+        alertname: ITSCabinetOverheatPredicted
+        exp_alerts: []
+      # 5 minutes after the worker went dark is past the 3m grace: ownership
+      # is no longer remembered, and the old predictor resumes covering the
+      # cabinet on its own -- proving there is no permanent blind spot.
+      - eval_time: 600s
+        alertname: ITSCabinetOverheatPredicted
+        exp_alerts:
+          - exp_labels:
+              alertname: ITSCabinetOverheatPredicted
+              severity: warning
+              domain: its
+              application_id: its-traffic-network
+              service: CB-03
+              environment: development
+              scope_type: cabinet
+              signal_family: its_thermal
+              log_type: its_device_json
+              predictive: "true"
+              cabinet_id: CB-03
+              site: nga-tu-so
+              job: its-devices
+              instance: its-simulator:9105
+            exp_annotations:
+              summary: "Tủ CB-03 dự báo quá nhiệt: đạt 156°C sau 10 phút nếu giữ xu hướng"
+              runbook_hint: check_cabinet_fan
+
   - name: ups exhaustion predicted while on battery
     interval: 5s
     input_series:

@@ -62,12 +62,47 @@ def _node_key(metric: str, labels: Mapping[str, str]) -> str | None:
 
 
 class LiveFieldState:
-    def __init__(self, samples: Mapping[str, Mapping[str, float]]) -> None:
+    def __init__(
+        self,
+        samples: Mapping[str, Mapping[str, float]],
+        measured_at: Mapping[str, Mapping[str, float]] | None = None,
+    ) -> None:
         # {node_id: {metric_name: value}}
         self.samples = {key: dict(value) for key, value in samples.items()}
+        # {node_id: {metric_name: raw collector measurement epoch-seconds}}.
+        # Optional and backwards compatible: existing callers/fixtures that
+        # construct LiveFieldState with only ``samples`` keep working
+        # unchanged, they simply get no freshness/measurement-identity
+        # information (measurement_id/is_fresh report "unknown").
+        self._measured_at = {key: dict(value) for key, value in (measured_at or {}).items()}
 
     def value(self, node_id: str, metric: str) -> float | None:
         return self.samples.get(node_id, {}).get(metric)
+
+    def measurement_id(self, node_id: str) -> str | None:
+        """Fingerprint of the exact underlying collector measurement(s) for ``node_id``.
+
+        Built from the *raw* per-metric measurement timestamps (not this
+        query's own evaluation time), so two queries that happen to re-read
+        the same, unchanged scrape produce the same id -- letting a caller
+        tell "same measurement observed twice" apart from "genuinely new
+        observation". Returns ``None`` when no measurement timestamps are
+        known for this node (e.g. legacy construction without
+        ``measured_at``), which callers must treat as "unknown", never as
+        "fresh".
+        """
+        ts_map = self._measured_at.get(node_id)
+        if not ts_map:
+            return None
+        return ",".join(f"{metric}={ts:.3f}" for metric, ts in sorted(ts_map.items()))
+
+    def is_fresh(self, node_id: str, now: float, max_age: float) -> bool:
+        """Whether the most recent known raw measurement for ``node_id`` is within ``max_age`` of ``now``."""
+        ts_map = self._measured_at.get(node_id)
+        if not ts_map:
+            return False
+        newest = max(ts_map.values())
+        return 0 <= (now - newest) <= max_age
 
     def is_failing(self, topology: Topology, node_id: str) -> str | None:
         """Short failure description when a node is observed failing."""
@@ -222,12 +257,29 @@ async def query_live_state(
     kwargs: dict[str, Any] = {"timeout": timeout_seconds}
     if transport is not None:
         kwargs["transport"] = transport
+    base_url = f"{prometheus_url.rstrip('/')}/api/v1/query"
     async with httpx.AsyncClient(**kwargs) as client:
-        response = await client.get(
-            f"{prometheus_url.rstrip('/')}/api/v1/query", params={"query": "{%s}" % selector}
-        )
+        response = await client.get(base_url, params={"query": "{%s}" % selector})
         response.raise_for_status()
         results = response.json().get("data", {}).get("result", [])
+
+        # Bounded companion query for the RAW collector measurement
+        # timestamp of each series (PromQL's ``timestamp()`` function),
+        # distinct from this request's own evaluation time -- the same
+        # concept as Task 2's freshness handling. Best-effort: if it fails
+        # (older Prometheus, network hiccup) we fall back to no
+        # measurement-identity/freshness information rather than failing
+        # the whole live query.
+        measured_at: dict[str, dict[str, float]] = {}
+        try:
+            ts_response = await client.get(
+                base_url, params={"query": "timestamp({%s})" % selector}
+            )
+            ts_response.raise_for_status()
+            ts_results = ts_response.json().get("data", {}).get("result", [])
+        except Exception:
+            ts_results = []
+
     samples: dict[str, dict[str, float]] = {}
     for result in results[:2000]:
         labels = {str(k): str(v) for k, v in (result.get("metric") or {}).items()}
@@ -241,4 +293,18 @@ async def query_live_state(
             continue
         if node_id:
             samples.setdefault(node_id, {})[metric] = value
-    return LiveFieldState(samples)
+
+    for result in ts_results[:2000]:
+        labels = {str(k): str(v) for k, v in (result.get("metric") or {}).items()}
+        metric = labels.get("__name__", "")
+        if metric == DEVICE_METRIC:
+            metric = device_metric_key(labels.get("metric", ""))
+        node_id = _node_key(metric, labels)
+        try:
+            raw_ts = float((result.get("value") or [None, None])[1])
+        except (TypeError, ValueError):
+            continue
+        if node_id:
+            measured_at.setdefault(node_id, {})[metric] = raw_ts
+
+    return LiveFieldState(samples, measured_at=measured_at)

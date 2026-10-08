@@ -1,0 +1,29 @@
+# Cabinet thermal forecast fixture (design doc section 6, pilot thermal
+# window: 120 min fit / 30 min horizon).
+kind: forecast
+monitor_id: cabinet-thermal-forecast
+enabled: true
+mode: shadow
+source_id: vietops-local
+segment: simulator
+environment: test
+application_id: its-traffic-network
+entity_label: cabinet_id
+expression: 'its_cabinet_temperature_celsius'
+value_type: gauge
+unit: celsius
+direction: above
+resolution_floor: 0.1
+evaluation_interval_seconds: 60
+timezone: Asia/Ho_Chi_Minh
+min_coverage_ratio: 0.8
+persistence_evaluations: 3
+recovery_evaluations: 5
+
+algorithm: robust_linear
+metric_family: thermal
+limit: 65.0
+limit_source: "cabinet thermal catalog (demo profile; production uses device spec)"
+fit_window_seconds: 7200
+horizon_seconds: 1800
+hindcast_min_coverage_ratio: 0.8

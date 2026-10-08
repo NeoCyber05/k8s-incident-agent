@@ -484,3 +484,12 @@ docker compose -f infra/local/compose.yaml --profile its up -d --build
 **Kiểm chứng**: vitest 29 file / 211 test (mới: model, page, popup, Leaflet render thật trong jsdom); `pnpm build` OK; ảnh chụp thật (simulator + Prometheus + API cô lập, Chrome headless) ở `tmp/its-livemap-screenshots/`.
 
 **Triển khai lên stack local (2026-09-28)**: `ITS_MODULE_ENABLED=true` ghi vào `infra/local/.env`; đã recreate api, rca-worker, notification-worker, action-runner, prometheus, web và chạy `its-simulator` (profile `its`); restart alertmanager. Sửa 2 lỗi chỉ lộ ra trên stack thật: (1) scrape trùng qua `host.docker.internal:9105` → bỏ target; (2) `ITSCameraLensDegradationPredicted` pending giả cho camera khỏe khi series mới có ít mẫu → thêm điều kiện đủ lịch sử (≥120 mẫu/15m) và trung bình 5m < 90% chuẩn (promtool có test chống false positive).
+
+## Phụ lục E — Agent ITS trong ReAct graph, ChatOps Telegram, bản đồ (2026-09-29)
+
+- **Incident graph** (`agent/incident/graph.py`): alert ITS (`domain`/`subsystem: its` hoặc tên `ITS*`) có nút topology → vòng ReAct gọi `locate_its_upstream_failure` trước tiên (Patient-0, `its_upstream` trong state), sau đó `search_runbooks` theo loại nút gốc. Alert không có nút (ví dụ `ITSCollectorDown`) đi thẳng tới runbook. Chỉ có hiệu lực khi `RCA_USE_LANGGRAPH=true`.
+- **Chat graph** (`agent/chat/graph.py`): bộ lọc ITS (mã nút `CAM-/IOT-/CB-/SW-/FIBER-`, camera, cảm biến, tủ, switch, ngã tư, nhiệt độ, mất điện, bitrate, PoE, UPS, cáp quang…) buộc bước kiểm tra đầu tiên dùng tool ITS thay vì Kubernetes. Khi `locate_its_upstream_failure` kết luận lỗi nằm ở chính thiết bị, graph tự tạo đề xuất `its_reset_poe_port` (chờ phê duyệt).
+- **Tool**: `locate_its_upstream_failure` trả thêm `root_kind`, `healthy_upstream`, `recommended_action` (switch + cổng PoE, hoặc phiếu công việc).
+- **Telegram**: thông báo ITS có dòng `Why:` giải thích vì sao các thiết bị phía sau bị rớt; thẻ hành động ITS có nút `✅ Approve Reset PoE / Reboot / Work Order` (vẫn giữ bước xác nhận thứ 2).
+- **Bản đồ**: `GET /api/v1/its/nodes/{id}/assessment` chạy chính tool của agent; popup nút degraded/offline có mục "Agent đánh giá" (Patient-0, phía trên còn tốt, vùng ảnh hưởng, đề xuất). Vùng ảnh hưởng khi mất điện tủ, sự cố switch hoặc đứt cáp quang: vòng đỏ nét liền.
+- Demo: [docs/operations/its-telegram-demo.md](docs/operations/its-telegram-demo.md).

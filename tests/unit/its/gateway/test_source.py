@@ -139,6 +139,40 @@ async def test_host_reachability_separates_hung_firmware_from_dead_host(topology
     assert devices["CAM-LAB-01"].up is False
 
 
+async def test_rtsp_latency_rides_along_regardless_of_stream_health(topology, bridge, clock):
+    publish(bridge, "CB-LAB-01", CABINET_OK)
+    healthy_with_latency = ProbeResult(
+        stage="ok", bitrate_kbps=1180.0, fps=15.0, frame_drop_ratio=0.0, frames=45,
+        rtsp_response_latency_seconds=0.045, rtsp_latency_observed_at=clock.now,
+    )
+    # A camera whose stream is down (no_frames) but whose TCP-level RTSP
+    # session still answered OPTIONS: latency must still be reported even
+    # though `up` is False, because it is a diagnostic decoupled from
+    # stream health, not a health gate itself.
+    unhealthy_with_latency = ProbeResult(
+        stage="no_frames", rtsp_response_latency_seconds=0.200, rtsp_latency_observed_at=clock.now,
+    )
+    real = source(
+        topology, bridge, clock,
+        {"192.168.0.101": healthy_with_latency, "192.168.0.102": unhealthy_with_latency},
+    )
+    devices = by_id(await real.poll())
+    assert devices["CAM-LAB-01"].up
+    assert devices["CAM-LAB-01"].rtsp_response_latency_seconds == 0.045
+    assert devices["CAM-LAB-01"].rtsp_latency_observed_at == clock.now
+    assert not devices["CAM-LAB-02"].up
+    assert devices["CAM-LAB-02"].rtsp_response_latency_seconds == 0.200
+
+
+async def test_missing_latency_does_not_affect_device_up(topology, bridge, clock):
+    publish(bridge, "CB-LAB-01", CABINET_OK)
+    real = source(topology, bridge, clock, {"192.168.0.101": CAMERA_OK, "192.168.0.102": CAMERA_OK})
+    devices = by_id(await real.poll())
+    assert devices["CAM-LAB-01"].up
+    assert devices["CAM-LAB-01"].rtsp_response_latency_seconds is None
+    assert devices["CAM-LAB-01"].rtsp_latency_observed_at is None
+
+
 async def test_its_device_json_log_profile_keeps_probe_fields(topology, bridge, clock):
     import json
 

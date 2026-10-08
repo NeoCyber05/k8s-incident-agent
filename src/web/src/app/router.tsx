@@ -9,6 +9,7 @@ import { IncidentQueuePage } from '../features/incidents/IncidentQueuePage';
 import { LabPage } from '../features/lab/LabPage';
 import { DashboardPage } from '../features/dashboard/DashboardPage';
 import { MarketplacePage } from '../features/integrations/MarketplacePage';
+import { LlmSettingsPage } from '../features/llm/LlmSettingsPage';
 import { AssistantPage } from '../features/assistant/AssistantPage';
 import { InventoryPage } from '../features/inventory/InventoryPage';
 import { TargetListPage } from '../features/targets/TargetListPage';
@@ -41,6 +42,7 @@ export const AppRouter: React.FC = () => {
           <Route path="/targets" element={<TargetListPage />} />
           <Route path="/lab" element={<LabPage />} />
           <Route path="/integrations" element={<MarketplacePage />} />
+          <Route path="/settings/ai" element={<LlmSettingsPage />} />
           <Route path="/assistant" element={<AssistantPage />} />
           <Route path="/assistant/:sessionId" element={<AssistantPage />} />
           <Route path="/alerts/:id" element={<AlertDetailPage />} />

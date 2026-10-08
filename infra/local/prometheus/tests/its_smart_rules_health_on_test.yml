@@ -1,0 +1,79 @@
+# promtool unit tests for the opt-in (`its_smart_alerting_expected == 1`)
+# path, using the test-only override fixture (its_smart_rules_test_override.yml)
+# so production's shipped `vector(0)` default never has to change. Run:
+#   docker run --rm --mount "type=bind,source=$PWD/infra/local/prometheus,target=/p,readonly" \
+#     --workdir /p --entrypoint promtool prom/prometheus:v2.50.1 \
+#     test rules tests/its_smart_rules_health_on_test.yml
+rule_files:
+  - its_smart_rules_test_override.yml
+
+evaluation_interval: 30s
+
+tests:
+  - name: worker target missing and expectation opted in -- pages
+    interval: 30s
+    input_series:
+      - series: 'up{job="its-smart-alerting",instance="smart-alert-worker:9107"}'
+        values: '0x4'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: ITSSmartAlertWorkerDown
+        exp_alerts:
+          - exp_labels:
+              alertname: ITSSmartAlertWorkerDown
+              detector: smart
+              domain: its
+              application_id: its-traffic-network
+              service: its-smart-alerting
+              severity: warning
+              signal_family: its_collector
+              job: its-smart-alerting
+              instance: smart-alert-worker:9107
+            exp_annotations:
+              summary: 'Smart alerting worker không healthy hoặc không hoàn tất tick gần đây'
+              runbook_hint: check_smart_alert_worker
+
+  - name: worker up and ticking recently -- no page even when opted in
+    interval: 30s
+    input_series:
+      - series: 'up{job="its-smart-alerting",instance="smart-alert-worker:9107"}'
+        values: '1x8'
+      - series: 'smart_alert_worker_last_tick_completed_timestamp_seconds{job="its-smart-alerting",instance="smart-alert-worker:9107"}'
+        values: '0+30x8'
+    alert_rule_test:
+      - eval_time: 3m30s
+        alertname: ITSSmartAlertWorkerDown
+        exp_alerts: []
+
+  - name: raw data degraded and expectation opted in -- pages after 5 minutes sustained
+    interval: 30s
+    input_series:
+      - series: 'smart_monitor_data_ready{monitor_id="camera-bitrate-seasonal-anomaly",entity_id="CAM-04",source_id="vietops-local",segment="simulator",environment="pilot",application_id="its-traffic-network",site="nga-tu-so",scope_type="camera",service="its-traffic-network",signal_family="camera",job="smart-alert-worker",instance="smart-alert-worker:9107"}'
+        values: '0x12'
+    alert_rule_test:
+      - eval_time: 4m30s
+        alertname: ITSSmartMonitorRawDataDegraded
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: ITSSmartMonitorRawDataDegraded
+        exp_alerts:
+          - exp_labels:
+              alertname: ITSSmartMonitorRawDataDegraded
+              detector: smart
+              domain: its
+              severity: warning
+              service: CAM-04
+              signal_family: its_collector
+              monitor_id: camera-bitrate-seasonal-anomaly
+              entity_id: CAM-04
+              source_id: vietops-local
+              segment: simulator
+              environment: pilot
+              application_id: its-traffic-network
+              site: nga-tu-so
+              scope_type: camera
+              job: smart-alert-worker
+              instance: smart-alert-worker:9107
+            exp_annotations:
+              summary: 'Monitor camera-bitrate-seasonal-anomaly (CAM-04) dữ liệu đầu vào không sẵn sàng kéo dài'
+              runbook_hint: check_smart_alert_worker

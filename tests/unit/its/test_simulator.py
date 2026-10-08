@@ -96,6 +96,39 @@ def test_reset_poe_recovers_hung_camera_but_not_hardware_fault(simulator):
     assert not simulator.device_up("CAM-02")
 
 
+def test_cameras_report_a_seeded_rtsp_latency(simulator):
+    snapshot = simulator.snapshot(now=0)
+    cam = next(item for item in snapshot.devices if item.device_id == "CAM-01")
+    assert cam.rtsp_response_latency_seconds is not None
+    assert 0.0 < cam.rtsp_response_latency_seconds < 0.2
+    assert cam.rtsp_latency_observed_at == 0
+
+
+def test_latency_fault_spikes_one_camera_without_touching_peers_or_up(simulator):
+    before = {item.device_id: item.rtsp_response_latency_seconds for item in simulator.snapshot(now=0).devices}
+    simulator.latency_fault("CAM-01")
+    after_devices = {item.device_id: item for item in simulator.snapshot(now=0).devices}
+    assert after_devices["CAM-01"].rtsp_response_latency_seconds > before["CAM-01"] * 3
+    assert after_devices["CAM-01"].up
+    assert after_devices["CAM-01"].bitrate_kbps == pytest.approx(4096, rel=0.15)
+    assert after_devices["CAM-02"].rtsp_response_latency_seconds == pytest.approx(before["CAM-02"], rel=0.5)
+
+    simulator.latency_fault("CAM-01", enabled=False)
+    recovered = next(item for item in simulator.snapshot(now=0).devices if item.device_id == "CAM-01")
+    assert recovered.rtsp_response_latency_seconds < after_devices["CAM-01"].rtsp_response_latency_seconds
+
+
+def test_latency_fault_rejects_non_camera_devices(simulator):
+    with pytest.raises(SimulatorError):
+        simulator.latency_fault("IOT-01")
+
+
+def test_recover_clears_latency_fault(simulator):
+    simulator.latency_fault("CAM-01")
+    simulator.recover()
+    assert simulator.state.devices["CAM-01"].latency_faulted is False
+
+
 def test_invalid_targets_are_rejected(simulator):
     with pytest.raises(SimulatorError):
         simulator.grid_off("CAM-01")

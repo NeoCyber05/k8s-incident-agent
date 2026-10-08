@@ -1,0 +1,49 @@
+# TEST-ONLY fixture (Task 9). Not loaded by prometheus.yml and not part of
+# the shipped rule set -- its_smart_rules.yml's `its_smart_alerting_expected`
+# recording rule always ships as `vector(0)` (opt-in only, flipped to 1 by
+# Task 11 when the its-smart-alerting worker profile is actually deployed).
+#
+# This fixture exists solely so promtool can exercise the "expectation = 1"
+# path of ITSSmartAlertWorkerDown/ITSSmartMonitorRawDataDegraded. Every
+# alert expression below is copied byte-for-byte from its_smart_rules.yml's
+# its-smart-alerting-health group; the ONLY difference is the recording
+# rule's expr. If you change an alert's expression in production, mirror
+# the change here too (or this fixture silently stops proving anything).
+groups:
+  - name: its-smart-alerting-health-test-override
+    rules:
+      - record: its_smart_alerting_expected
+        expr: vector(1)
+
+      - alert: ITSSmartAlertWorkerDown
+        expr: >
+          ((up{job="its-smart-alerting"} == 0)
+            or absent(up{job="its-smart-alerting"})
+            or (time() - smart_alert_worker_last_tick_completed_timestamp_seconds > 90))
+          and on() (its_smart_alerting_expected == 1)
+        for: 30s
+        labels:
+          detector: smart
+          domain: its
+          application_id: its-traffic-network
+          service: its-smart-alerting
+          severity: warning
+          signal_family: its_collector
+        annotations:
+          summary: 'Smart alerting worker không healthy hoặc không hoàn tất tick gần đây'
+          runbook_hint: check_smart_alert_worker
+
+      - alert: ITSSmartMonitorRawDataDegraded
+        expr: >
+          (smart_monitor_data_ready == 0)
+          and on() (its_smart_alerting_expected == 1)
+        for: 5m
+        labels:
+          detector: smart
+          domain: its
+          severity: warning
+          service: '{{ $labels.entity_id }}'
+          signal_family: its_collector
+        annotations:
+          summary: 'Monitor {{ $labels.monitor_id }} ({{ $labels.entity_id }}) dữ liệu đầu vào không sẵn sàng kéo dài'
+          runbook_hint: check_smart_alert_worker
