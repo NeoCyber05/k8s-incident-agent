@@ -5,10 +5,11 @@ import { MemoryRouter } from 'react-router-dom';
 import { DashboardPage } from './DashboardPage';
 import * as api from './api';
 import type { DashboardOverviewResponse } from '../../api/types';
+import { forecastState, powerOutageIncident, topologyFixture } from '../livemap/fixtures';
+import { ItsModuleDisabledError } from '../livemap/api';
 
 vi.mock('./api', () => ({
   fetchDashboardOverview: vi.fn(),
-  fetchCanonicalSignalRange: vi.fn().mockResolvedValue({ status: 'success', result: [] }),
   fetchTelemetryQueryRange: vi.fn().mockResolvedValue({
     status: 'success',
     data: {
@@ -33,16 +34,6 @@ vi.mock('./api', () => ({
   }),
 }));
 
-vi.mock('../lab/api', () => ({
-  fetchLabApplications: vi.fn().mockResolvedValue({
-    items: [
-      { application_id: 'hotel-reservation', display_name: 'Hotel Reservation', namespace: 'test-hotel-reservation', telemetry_source: 'aiopslab-cluster', frontend: { service: 'frontend', port: 5000 }, services: [], signals: {}, log_type: 'application_json' },
-      { application_id: 'social-network', display_name: 'Social Network', namespace: 'test-social-network', telemetry_source: 'aiopslab-cluster', frontend: { service: 'nginx-thrift', port: 8080 }, services: [], signals: {}, log_type: 'application_json' },
-    ],
-    total: 2,
-  }),
-}));
-
 const { mockIncidentSummary, fetchIncidentSummary } = vi.hoisted(() => {
   const summary = {
     open_count: 2,
@@ -63,6 +54,20 @@ vi.mock('../incidents/api', () => ({
     summary: () => ['incidents', 'summary'] as const,
   },
 }));
+
+const { itsApi } = vi.hoisted(() => ({
+  itsApi: {
+    fetchItsTopology: vi.fn(),
+    fetchItsFieldState: vi.fn(),
+    fetchItsCorridors: vi.fn(),
+    fetchItsActiveIncidents: vi.fn(),
+  },
+}));
+
+vi.mock('../livemap/api', async () => {
+  const actual = await vi.importActual<typeof import('../livemap/api')>('../livemap/api');
+  return { ...actual, ...itsApi };
+});
 
 function renderDashboard(ui: React.ReactElement = <DashboardPage />) {
   const queryClient = new QueryClient({
@@ -128,6 +133,15 @@ describe('DashboardPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     fetchIncidentSummary.mockResolvedValue(mockIncidentSummary);
+    itsApi.fetchItsTopology.mockResolvedValue({ nodes: topologyFixture });
+    itsApi.fetchItsFieldState.mockResolvedValue(forecastState);
+    itsApi.fetchItsCorridors.mockResolvedValue({
+      corridors: [
+        { id: 'truong-chinh', name: 'Trường Chinh', sites: ['nga-tu-so', 'nga-tu-vong'] },
+        { id: 'tay-son', name: 'Tây Sơn', sites: ['nga-tu-so'] },
+      ],
+    });
+    itsApi.fetchItsActiveIncidents.mockResolvedValue({ incidents: [{ ...powerOutageIncident, predictive: true }] });
   });
 
   it('renders the operational overview heading while data is pending', () => {
@@ -149,8 +163,7 @@ describe('DashboardPage', () => {
       '/?severity=critical',
     );
     expect(screen.getByRole('region', { name: 'Áp lực sự cố' })).toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'Tín hiệu telemetry' })).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'Khoảng thời gian' })).toHaveValue('15');
+    expect(screen.getByRole('region', { name: 'Hạ tầng giao thông' })).toBeInTheDocument();
     expect(screen.getByText(/nhiều cảnh báo có thể liên quan đến một sự cố/i)).toBeInTheDocument();
   });
 
@@ -231,8 +244,11 @@ describe('DashboardPage', () => {
     });
     renderDashboard();
 
-    const telemetry = screen.getByRole('region', { name: 'Tín hiệu telemetry' });
-    expect(await within(telemetry).findByRole('status')).toHaveAttribute('data-state', 'unavailable');
+    const telemetry = screen.getByRole('region', { name: 'Hạ tầng giao thông' });
+    await waitFor(() => {
+      const states = within(telemetry).getAllByRole('status');
+      expect(states.some((el) => el.getAttribute('data-state') === 'unavailable')).toBe(true);
+    });
   });
 
   it('shows a fetch error with retry', async () => {
@@ -245,37 +261,15 @@ describe('DashboardPage', () => {
     expect(retry).toHaveFocus();
   });
 
-  it('does not use an em dash as a stand-in for missing or zero values', async () => {
-    vi.mocked(api.fetchDashboardOverview).mockResolvedValue({
-      ...mockOverviewData,
-      services: [
-        ...mockOverviewData.services,
-        {
-          name: 'geo',
-          type: 'Go',
-          port: 8080,
-          status: 'UP',
-          endpoint: 'http://localhost:8080',
-        },
-      ],
-    });
-    renderDashboard();
-
-    await screen.findByText('geo');
-    expect(screen.getByText('geo')).toBeInTheDocument();
-    expect(screen.queryByText('—')).not.toBeInTheDocument();
-    expect(screen.queryByText('–')).not.toBeInTheDocument();
-  });
-
   it('keeps telemetry explorers below the operational overview', async () => {
     vi.mocked(api.fetchDashboardOverview).mockResolvedValue(mockOverviewData);
     renderDashboard();
 
     const pressure = await screen.findByRole('region', { name: 'Áp lực sự cố' });
-    const telemetry = screen.getByRole('region', { name: 'Tín hiệu telemetry' });
+    const telemetry = screen.getByRole('region', { name: 'Hạ tầng giao thông' });
     expect(pressure.compareDocumentPosition(telemetry) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-    expect(within(telemetry).getByRole('button', { name: /số liệu & dịch vụ/i })).toBeInTheDocument();
+    expect(within(telemetry).getByRole('button', { name: /tổng quan its/i })).toBeInTheDocument();
     expect(within(telemetry).getByRole('button', { name: /promql/i })).toBeInTheDocument();
     expect(within(telemetry).getByRole('button', { name: /nhật ký loki/i })).toBeInTheDocument();
 
@@ -284,19 +278,47 @@ describe('DashboardPage', () => {
     expect(promqlTab).toHaveFocus();
     fireEvent.click(promqlTab);
     expect(screen.getByPlaceholderText(/promql/i)).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Khoảng thời gian' })).toHaveValue('15');
 
     fireEvent.click(within(telemetry).getByRole('button', { name: /nhật ký loki/i }));
     expect(screen.getByLabelText(/dịch vụ/i)).toBeInTheDocument();
   });
 
-  it('scopes overview to the selected AIOpsLab application', async () => {
+  it('no longer offers AIOpsLab applications and loads overview without app scope', async () => {
     vi.mocked(api.fetchDashboardOverview).mockResolvedValue(mockOverviewData);
     renderDashboard();
-    await screen.findByRole('option', { name: 'Social Network' });
-    const select = screen.getByRole('combobox', { name: 'Ứng dụng' });
-    fireEvent.change(select, { target: { value: 'social-network' } });
-    await waitFor(() => expect(api.fetchDashboardOverview).toHaveBeenLastCalledWith({
-      applicationId: 'social-network', sourceId: 'aiopslab-cluster',
-    }));
+    await screen.findByRole('list', { name: 'Trạng thái thiết bị' });
+    expect(screen.queryByRole('combobox', { name: 'Ứng dụng' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/hotel reservation|social network/i)).not.toBeInTheDocument();
+    expect(api.fetchDashboardOverview).toHaveBeenCalledWith();
+  });
+
+  it('renders ITS field health and filters by corridor', async () => {
+    vi.mocked(api.fetchDashboardOverview).mockResolvedValue(mockOverviewData);
+    renderDashboard();
+    const health = await screen.findByLabelText('Điểm sức khỏe trung bình');
+    expect(health).toHaveTextContent('6 thiết bị');
+    expect(screen.queryByText('—')).not.toBeInTheDocument();
+    expect(screen.queryByText('–')).not.toBeInTheDocument();
+
+    await screen.findByRole('option', { name: 'Tây Sơn' });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Tuyến' }), { target: { value: 'tay-son' } });
+    expect(screen.getByLabelText('Điểm sức khỏe trung bình')).toHaveTextContent('4 thiết bị');
+    expect(screen.getByRole('region', { name: 'Theo site' })).toBeInTheDocument();
+  });
+
+  it('counts predictive ITS incidents in the incident card', async () => {
+    vi.mocked(api.fetchDashboardOverview).mockResolvedValue(mockOverviewData);
+    renderDashboard();
+    const pressure = screen.getByRole('region', { name: 'Áp lực sự cố' });
+    expect(await within(pressure).findByRole('link', { name: '1 sự cố dự báo' })).toHaveAttribute('href', '/map');
+  });
+
+  it('explains when the ITS module is disabled', async () => {
+    itsApi.fetchItsTopology.mockRejectedValue(new ItsModuleDisabledError());
+    vi.mocked(api.fetchDashboardOverview).mockResolvedValue(mockOverviewData);
+    renderDashboard();
+    const region = screen.getByRole('region', { name: 'Hạ tầng giao thông' });
+    expect(await within(region).findByText('Module ITS chưa bật')).toBeInTheDocument();
   });
 });

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { type InfiniteData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowDown, CircleCheck, LockKeyhole, Menu, Radar, RotateCw } from 'lucide-react';
+import { ArrowDown, Menu, Radar, RotateCw } from 'lucide-react';
 import { AssistantTimeline } from './AssistantTimeline';
 import { AgentActivity } from './AgentActivity';
 import { ChatComposer } from './ChatComposer';
@@ -27,6 +27,9 @@ import type {
 } from './types';
 import type { ChatSessionSummary, SessionListResponse, SessionScope } from './sessionTypes';
 import { toolLabel } from './toolPresentation';
+import { fetchChatModelOptions, updateSessionModel } from '../llm/api';
+import { ModelPicker } from '../llm/ModelPicker';
+import type { ChatModelOptions, LlmSelection } from '../llm/types';
 import './assistant.css';
 
 export const sessionKeys = {
@@ -78,6 +81,8 @@ export const AssistantPage: React.FC = () => {
   const [busyError, setBusyError] = useState<{ activeRunId?: string } | null>(null);
   const [isCreatingSession, setIsCreatingSession] = useState(false);
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
+  const [draftSelection, setDraftSelection] = useState<LlmSelection | null>(null);
+  const [pendingModelSessionId, setPendingModelSessionId] = useState<string | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
   const orderRef = useRef(0);
   const scrollerRef = useRef<HTMLElement | null>(null);
@@ -103,6 +108,12 @@ export const AssistantPage: React.FC = () => {
     enabled: Boolean(sessionId),
   });
   const activeSession = activeSessionData ?? sessions.find((s) => s.id === sessionId);
+  const modelOptionsQuery = useQuery({
+    queryKey: ['llm', 'chat-options'],
+    queryFn: fetchChatModelOptions,
+    staleTime: 30_000,
+  });
+  const modelOptions = modelOptionsQuery.data ?? { items: [], assistant_default: null } satisfies ChatModelOptions;
 
   const { data: serverEvents } = useQuery({
     queryKey: sessionKeys.events(sessionId!),
@@ -157,9 +168,31 @@ export const AssistantPage: React.FC = () => {
 
   // Opening a session starts at its latest message.
   useEffect(() => {
+    setPendingModelSessionId(null);
     stickToBottomRef.current = true;
     setShowJumpToLatest(false);
   }, [sessionId]);
+
+  const handleModelChange = async (selection: LlmSelection | null) => {
+    if (!sessionId || !activeSession) {
+      setDraftSelection(selection);
+      return;
+    }
+    const targetId = sessionId;
+    setPendingModelSessionId(targetId);
+    setError(null);
+    try {
+      const updated = await updateSessionModel(targetId, selection, activeSession.llm_selection_revision ?? 0);
+      queryClient.setQueryData(sessionKeys.detail(targetId), (old: any) =>
+        old ? { ...old, llm_selection: updated.llm_selection, llm_selection_revision: updated.llm_selection_revision } : old,
+      );
+    } catch (changeError) {
+      setError(changeError instanceof Error ? changeError.message : 'Không thể đổi model cho cuộc chat này.');
+      queryClient.invalidateQueries({ queryKey: sessionKeys.detail(targetId) });
+    } finally {
+      setPendingModelSessionId((current) => current === targetId ? null : current);
+    }
+  };
 
   // Follow streamed output only while the operator is at the bottom.
   useEffect(() => {
@@ -188,7 +221,7 @@ export const AssistantPage: React.FC = () => {
   const handleNewSession = async () => {
     try {
       setIsCreatingSession(true);
-      const newSession = await createSession({ type: 'SYSTEM' });
+      const newSession = await createSession({ type: 'SYSTEM' }, draftSelection);
       queryClient.invalidateQueries({ queryKey: sessionKeys.all });
       navigate(`/assistant/${newSession.id}`);
     } catch (err) {
@@ -248,7 +281,9 @@ export const AssistantPage: React.FC = () => {
       event.type === 'verification_completed' ||
       event.type === 'answer_started' ||
       event.type === 'answer_delta' ||
-      event.type === 'error'
+      event.type === 'error' ||
+      event.type === 'run_started' ||
+      event.type === 'run_completed'
     ) {
       setTimeline((items) => reduceAssistantEvent(items, event));
     }
@@ -300,7 +335,7 @@ export const AssistantPage: React.FC = () => {
     let targetSessionId = sessionId;
     if (!targetSessionId) {
       try {
-        const newSession = await createSession(draftScope);
+        const newSession = await createSession(draftScope, draftSelection);
         targetSessionId = newSession.id;
         queryClient.invalidateQueries({ queryKey: sessionKeys.all });
         navigate(`/assistant/${newSession.id}`, { replace: true });
@@ -413,11 +448,6 @@ export const AssistantPage: React.FC = () => {
                 {activeSession?.kind === 'INCIDENT' ? 'Sự cố vận hành' : 'Điều tra riêng'}
               </p>
               <h1>{activeSession?.title || 'Phân tích vận hành'}</h1>
-              <p className="assistant-header-description">
-                {activeSession?.kind === 'INCIDENT'
-                  ? 'Kênh trao đổi và đối soát xử lý sự cố.'
-                  : 'Điều tra tín hiệu hệ thống dựa trên dữ liệu quan sát được.'}
-              </p>
             </div>
           </div>
           <div className="assistant-header-meta">
@@ -426,12 +456,6 @@ export const AssistantPage: React.FC = () => {
               onChange={handleScopeChange}
               disabled={running || Boolean(activeSession && activeSession.kind === 'INCIDENT')}
             />
-            <span className="assistant-capability">
-              <LockKeyhole size={12} /> Có kiểm soát phê duyệt
-            </span>
-            <span className="assistant-capability">
-              <CircleCheck size={12} /> Sẵn sàng
-            </span>
           </div>
         </header>
 
@@ -469,12 +493,7 @@ export const AssistantPage: React.FC = () => {
                 <span className="assistant-empty-mark">
                   <Radar size={22} />
                 </span>
-                <p className="assistant-eyebrow">Điều tra dựa trên dữ liệu</p>
                 <h2>Bắt đầu một phiên điều tra.</h2>
-                <p>
-                  Mô tả tín hiệu cần kiểm tra. Trợ lý sẽ nêu hướng phân tích, truy vấn nguồn dữ liệu phù
-                  hợp và trình bày kết luận theo đúng thứ tự thực thi.
-                </p>
                 <div className="assistant-suggestions">
                   {SUGGESTIONS.map((suggestion) => (
                     <button
@@ -516,6 +535,17 @@ export const AssistantPage: React.FC = () => {
           onChange={setInput}
           onSubmit={() => void send()}
           onCancel={() => controllerRef.current?.abort()}
+          modelSelector={(
+            <ModelPicker
+              value={sessionId ? activeSession?.llm_selection ?? null : draftSelection}
+              options={modelOptions}
+              disabled={running || activeSession?.status === 'CLOSED' || modelOptionsQuery.isLoading || Boolean(modelOptionsQuery.error)}
+              pending={pendingModelSessionId === sessionId}
+              error={modelOptionsQuery.error ? 'error' : null}
+              onRetry={() => void modelOptionsQuery.refetch()}
+              onChange={(selection) => void handleModelChange(selection)}
+            />
+          )}
         />
       </div>
     </div>

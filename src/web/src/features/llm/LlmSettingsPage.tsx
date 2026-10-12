@@ -24,6 +24,21 @@ import '../integrations/integrations.css';
 import './llm.css';
 
 const CUSTOM_MODEL = '__custom__';
+const DEFAULT_MODEL: Record<LlmProviderKind, string> = {
+  openai_compatible: 'minimax-m3',
+  gemini: 'gemini-2.5-flash',
+  litellm: '',
+};
+const PROVIDER_TITLE: Record<LlmProviderKind, string> = {
+  openai_compatible: 'AI Gateway nội bộ',
+  gemini: 'Google Gemini',
+  litellm: 'LiteLLM',
+};
+const KEY_PLACEHOLDER: Record<LlmProviderKind, string> = {
+  openai_compatible: 'sk-…',
+  gemini: 'AIza…',
+  litellm: 'API key của provider',
+};
 
 interface Draft {
   provider: LlmProviderKind;
@@ -69,7 +84,7 @@ export const LlmSettingsPage: React.FC = () => {
 
   const [draft, setDraft] = useState<Draft | null>(null);
   const [showKey, setShowKey] = useState(false);
-  const [remoteModels, setRemoteModels] = useState<LlmModelInfo[] | null>(null);
+  const [remote, setRemote] = useState<{ provider: LlmProviderKind; items: LlmModelInfo[] } | null>(null);
   const [customModel, setCustomModel] = useState(false);
   const [testResult, setTestResult] = useState<LlmTestResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -79,18 +94,38 @@ export const LlmSettingsPage: React.FC = () => {
     if (settings && draft === null) setDraft(draftFrom(settings));
   }, [settings, draft]);
 
-  const models = useMemo(
-    () => remoteModels ?? catalogQuery.data?.models ?? [],
-    [remoteModels, catalogQuery.data],
-  );
+  const provider = draft?.provider ?? 'openai_compatible';
+  const remoteModels = remote?.provider === provider ? remote.items : null;
+  const models = useMemo(() => {
+    if (remoteModels) return remoteModels;
+    const catalog = catalogQuery.data;
+    return (provider === 'gemini' ? catalog?.gemini_models : catalog?.models) ?? [];
+  }, [remoteModels, catalogQuery.data, provider]);
   const chatModels = models.filter((model) => model.kind === 'chat');
   const modelListed = draft ? chatModels.some((model) => model.id === draft.model) : false;
-  const showCustomInput = draft?.provider === 'litellm' || customModel || (draft !== null && !modelListed);
+  const canListModels = provider === 'openai_compatible' || provider === 'gemini';
+  const showCustomInput = !canListModels || customModel || (draft !== null && !modelListed);
 
   const update = (patch: Partial<Draft>) => {
     setDraft((current) => (current ? { ...current, ...patch } : current));
     setTestResult(null);
     setSaved(false);
+  };
+
+  const switchProvider = (next: LlmProviderKind) => {
+    if (!draft || next === draft.provider) return;
+    const savedForNext = settings?.source === 'database' && settings.provider === next;
+    setCustomModel(false);
+    update({
+      provider: next,
+      baseUrl: savedForNext
+        ? settings.base_url ?? ''
+        : next === 'openai_compatible' ? settings?.gateway_base_url ?? '' : '',
+      model: savedForNext ? settings.model : DEFAULT_MODEL[next],
+      // Keys are provider-specific: never send the one typed for another provider.
+      apiKey: '',
+      clearApiKey: false,
+    });
   };
 
   const onFailure = (failure: Error) => setError(failure.message);
@@ -116,10 +151,13 @@ export const LlmSettingsPage: React.FC = () => {
   });
 
   const modelsMutation = useMutation({
-    mutationFn: () => listLlmModels(toRequest(draft as Draft)),
+    mutationFn: async () => {
+      const request = toRequest(draft as Draft);
+      return { provider: request.provider, items: (await listLlmModels(request)).items };
+    },
     onSuccess: (result) => {
       setError(null);
-      setRemoteModels(result.items);
+      setRemote(result);
     },
     onError: onFailure,
   });
@@ -128,7 +166,7 @@ export const LlmSettingsPage: React.FC = () => {
     mutationFn: resetLlmSettings,
     onSuccess: (next) => {
       setError(null);
-      setRemoteModels(null);
+      setRemote(null);
       setDraft(draftFrom(next));
       queryClient.setQueryData(['llm', 'settings'], next);
     },
@@ -143,16 +181,16 @@ export const LlmSettingsPage: React.FC = () => {
 
   const busy = saveMutation.isPending || testMutation.isPending || modelsMutation.isPending || resetMutation.isPending;
   const loadError = settingsQuery.error || catalogQuery.error;
-  const keyPlaceholder = settings?.source === 'database' && settings.api_key_configured
+  const keyPlaceholder = settings?.source === 'database' && settings.api_key_configured && settings.provider === provider
     ? `Đã lưu ${settings.api_key_hint ?? ''} — để trống để giữ nguyên`
-    : 'sk-…';
+    : KEY_PLACEHOLDER[provider];
 
   return (
     <div className="integrations-page llm-page">
       <PageHeader
         eyebrow="Hệ thống"
         title="Mô hình AI"
-        description="Chọn model và API key mà trợ lý, RCA và các agent dùng qua AI Gateway nội bộ (OpenAI-compatible)."
+        description="Chọn provider, model và API key mà trợ lý, RCA và các agent dùng — AI Gateway nội bộ, Google Gemini hoặc provider bất kỳ qua LiteLLM."
         actions={
           <button
             type="button"
@@ -229,7 +267,7 @@ export const LlmSettingsPage: React.FC = () => {
           <Toolbar>
             <div className="integrations-panel-copy">
               <p className="integrations-kicker">Kết nối</p>
-              <h2 id="llm-connection-title">AI Gateway</h2>
+              <h2 id="llm-connection-title">{PROVIDER_TITLE[provider]}</h2>
               <p>API key được mã hoá khi lưu và không bao giờ trả về trình duyệt.</p>
             </div>
           </Toolbar>
@@ -247,13 +285,15 @@ export const LlmSettingsPage: React.FC = () => {
                 id="llm-provider"
                 className="select"
                 value={draft.provider}
-                onChange={(event) => update({ provider: event.target.value as LlmProviderKind })}
+                onChange={(event) => switchProvider(event.target.value as LlmProviderKind)}
               >
                 <option value="openai_compatible">OpenAI-compatible (AI Gateway nội bộ)</option>
+                <option value="gemini">Google Gemini (AI Studio API key)</option>
                 <option value="litellm">LiteLLM — model ID có tiền tố provider</option>
               </select>
             </div>
 
+            {provider !== 'gemini' ? (
             <div className="integrations-field">
               <label htmlFor="llm-base-url">Base URL</label>
               <div className="llm-inline">
@@ -267,13 +307,24 @@ export const LlmSettingsPage: React.FC = () => {
                 <button
                   type="button"
                   className="button"
-                  onClick={() => update({ provider: 'openai_compatible', baseUrl: settings?.gateway_base_url ?? '' })}
+                  onClick={() => {
+                    if (provider === 'openai_compatible') update({ baseUrl: settings?.gateway_base_url ?? '' });
+                    else {
+                      switchProvider('openai_compatible');
+                      update({ baseUrl: settings?.gateway_base_url ?? '' });
+                    }
+                  }}
                 >
                   <Undo2 size={14} /> Gateway nội bộ
                 </button>
               </div>
-              <small>Không phân giải được tên miền trong mạng nội bộ? Trỏ stream-netmind.viettel.vn → 10.255.62.213 (hosts / extra_hosts).</small>
+              <small>
+                {provider === 'litellm'
+                  ? 'Tuỳ chọn — để trống để LiteLLM dùng endpoint mặc định của provider.'
+                  : 'Không phân giải được tên miền trong mạng nội bộ? Trỏ stream-netmind.viettel.vn → 10.255.62.213 (hosts / extra_hosts).'}
+              </small>
             </div>
+            ) : null}
 
             <div className="integrations-field">
               <label htmlFor="llm-api-key">API key</label>
@@ -312,7 +363,7 @@ export const LlmSettingsPage: React.FC = () => {
             <div className="integrations-field">
               <label htmlFor="llm-model">Model</label>
               <div className="llm-inline">
-                {draft.provider === 'openai_compatible' ? (
+                {canListModels ? (
                   <select
                     id="llm-model"
                     className="select"
@@ -335,9 +386,9 @@ export const LlmSettingsPage: React.FC = () => {
                   type="button"
                   className="button"
                   onClick={() => modelsMutation.mutate()}
-                  disabled={busy || draft.provider !== 'openai_compatible'}
+                  disabled={busy || !canListModels}
                 >
-                  <ListRestart size={14} /> Lấy từ gateway
+                  <ListRestart size={14} /> {modelsMutation.isPending ? 'Đang lấy…' : 'Lấy danh sách model'}
                 </button>
               </div>
               {showCustomInput ? (
@@ -346,13 +397,17 @@ export const LlmSettingsPage: React.FC = () => {
                   className="select mono"
                   value={draft.model}
                   onChange={(event) => update({ model: event.target.value })}
-                  placeholder={draft.provider === 'litellm' ? 'gemini/gemini-2.0-flash' : 'minimax-m3'}
+                  placeholder={provider === 'litellm' ? 'anthropic/claude-sonnet-5' : DEFAULT_MODEL[provider]}
                 />
               ) : null}
               <small>
                 {remoteModels
-                  ? `${remoteModels.length} model key này được phép gọi.`
-                  : 'Danh sách mặc định của gateway; bấm “Lấy từ gateway” để xem model key được phép dùng.'}
+                  ? `${chatModels.length} model chat key này được phép gọi.`
+                  : provider === 'gemini'
+                    ? 'Danh sách gợi ý; nhập API key rồi bấm “Lấy danh sách model” để tải toàn bộ model Gemini key được dùng.'
+                    : provider === 'litellm'
+                      ? 'Nhập model ID kèm tiền tố provider của LiteLLM.'
+                      : 'Danh sách mặc định của gateway; bấm “Lấy danh sách model” để xem model key được phép dùng.'}
               </small>
             </div>
 

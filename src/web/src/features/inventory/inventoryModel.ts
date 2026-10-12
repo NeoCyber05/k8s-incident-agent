@@ -77,6 +77,7 @@ export interface MetricRow {
   direction: 'above' | 'below';
   warning: string;
   critical: string;
+  meaning?: 'device_health' | 'environment';
   simNormalMin: string;
   simNormalMax: string;
   simFaultMin: string;
@@ -95,6 +96,7 @@ export function metricRowFromSpec(spec: ItsMetricSpec): MetricRow {
   return {
     key: spec.key, label_vi: spec.label_vi, unit: spec.unit, direction: spec.direction,
     warning: String(spec.warning), critical: String(spec.critical),
+    meaning: spec.meaning ?? 'device_health',
     simNormalMin, simNormalMax, simFaultMin, simFaultMax,
   };
 }
@@ -169,6 +171,7 @@ export function buildDeviceTypeBody(values: DeviceTypeFormValues): Record<string
         direction: row.direction,
         warning: Number(row.warning),
         critical: Number(row.critical),
+        ...(row.meaning === 'environment' ? { meaning: row.meaning } : {}),
         ...(normal || fault ? { sim } : {}),
       };
     }),

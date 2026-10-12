@@ -6,6 +6,7 @@ import { StatusBadge } from '../../components/StatusBadge';
 import { AgentTraceView } from './AgentTraceView';
 import { IncidentLogViewer } from './IncidentLogViewer';
 import { useRcaTrace } from './useRcaTrace';
+import { ModelExecutionInfo } from '../llm/ModelExecutionInfo';
 import './alerts.css';
 
 interface Props { rcaRun?: RcaRun; onReanalyze?: () => void; isReanalyzing?: boolean; }
@@ -211,7 +212,8 @@ export const RcaResult: React.FC<Props> = ({ rcaRun, onReanalyze, isReanalyzing 
 
           <div className="rca-run-meta">
             <StatusBadge tone={stateTone(rcaRun.state)}>{stateLabel(rcaRun.state)}</StatusBadge>
-            <span className="muted">RCA v{rcaRun.analysis_version} · {rcaRun.model || 'LLM Agent'}</span>
+            <span className="muted">RCA v{rcaRun.analysis_version}</span>
+            <ModelExecutionInfo execution={rcaRun.llm_execution} />
           </div>
 
           <h4 className="section-heading">Nguyên nhân khả dĩ · xếp theo chứng cứ</h4>

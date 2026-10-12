@@ -2,6 +2,7 @@ import React from 'react';
 import { ActionCard } from './ActionCard';
 import { AgentMessage } from './AgentMessage';
 import { ToolCallCard } from './ToolCallCard';
+import { ModelExecutionInfo } from '../llm/ModelExecutionInfo';
 import type { ActionTimelineItem, TimelineItem } from './types';
 
 interface AssistantTimelineProps {
@@ -33,6 +34,9 @@ export const AssistantTimeline: React.FC<AssistantTimelineProps> = ({ items, onA
               {actorLabel ? <span className="assistant-user-actor-badge">{actorLabel}</span> : null}
               <div className="assistant-user-bubble">{item.content}</div>
             </div>
+            <span className="assistant-user-avatar" aria-hidden="true">
+              {(actorLabel ?? 'web-operator').replace(/^@/, '').charAt(0).toUpperCase()}
+            </span>
           </div>
         );
       }
@@ -40,6 +44,12 @@ export const AssistantTimeline: React.FC<AssistantTimelineProps> = ({ items, onA
         return <AgentMessage key={`${item.kind}-${item.sequence}-${index}`} content={item.content} variant={item.kind === 'answer' ? 'answer' : 'narration'} />;
       }
       if (item.kind === 'tool') return <ToolCallCard key={`tool-${item.sequence}-${item.id}`} item={item} />;
+      if (item.kind === 'model') return (
+        <div className="assistant-model-event" data-testid="assistant-model-event" key={`model-${item.runId}`}>
+          <span>Lần gọi này</span>
+          <ModelExecutionInfo execution={item.execution} compact />
+        </div>
+      );
       if (item.kind === 'action') {
         return (
           <ActionCard

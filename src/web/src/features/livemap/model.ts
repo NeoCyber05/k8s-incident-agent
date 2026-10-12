@@ -269,9 +269,11 @@ export function buildMapModel(
 
   const bounds = boundsOf(nodes.map((node) => node.geo));
 
+  const membersBySite = new Map<string, MapNode[]>();
+  for (const node of nodes) { const members = membersBySite.get(node.site) ?? []; members.push(node); membersBySite.set(node.site, members); }
   const sites: SiteSummary[] = [];
   for (const site of topology.filter((node) => node.kind === 'site')) {
-    const members = nodes.filter((node) => node.site === site.id);
+    const members = membersBySite.get(site.id) ?? [];
     if (members.length === 0) continue;
     const memberDevices = members.filter((node) => node.kind !== 'cabinet');
     const known = members.map((node) => node.health).filter((health) => health !== 'unknown');
@@ -427,7 +429,7 @@ export function metricRows(node: MapNode): MetricRow[] {
       { label: 'Quạt tản nhiệt', value: fmt(fan, 0, ' rpm'), tone: fan === 0 && mains === 1 ? 'warning' : undefined },
     ];
   }
-  const rows: MetricRow[] = [{ label: 'PoE', value: fmt(m.its_switch_port_poe_watts, 1, ' W') }];
+  const rows: MetricRow[] = (node.typeInfo?.poe_watts ?? 0) > 0 ? [{ label: 'PoE', value: fmt(m.its_switch_port_poe_watts, 1, ' W') }] : [];
   if (node.kind === 'camera') {
     const bitrate = m.its_camera_bitrate_kbps;
     const baseline = m.its_camera_bitrate_baseline_kbps;

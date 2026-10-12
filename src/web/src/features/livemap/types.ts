@@ -8,6 +8,7 @@ export interface ItsMetricSpec {
   direction: 'above' | 'below';
   warning: number;
   critical: number;
+  meaning?: 'device_health' | 'environment';
   sim?: { normal?: [number, number]; fault?: [number, number] };
 }
 
@@ -42,6 +43,24 @@ export interface ItsTopologyNode {
 
 export interface ItsTopologyResponse {
   nodes: ItsTopologyNode[];
+}
+
+/** One asset from the MongoDB 2dsphere projection, nearest first. */
+export interface ItsNearbyAsset {
+  id: string;
+  kind: ItsNodeKind;
+  site_id: string;
+  display_name: string | null;
+  device_type: string | null;
+  lat: number;
+  lon: number;
+  distance_m: number;
+}
+
+export interface ItsNearbyResponse {
+  node_id: string;
+  radius_m: number;
+  assets: ItsNearbyAsset[];
 }
 
 export type ItsGrade = 'good' | 'fair' | 'poor' | 'unknown';

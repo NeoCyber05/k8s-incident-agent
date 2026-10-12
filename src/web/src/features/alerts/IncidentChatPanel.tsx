@@ -1,11 +1,13 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { ExternalLink, MessageSquare } from 'lucide-react';
+import { Bot, ExternalLink, MessageSquare } from 'lucide-react';
 import type { AlertIncidentSummary } from '../../api/types';
 import { AssistantTimeline } from '../assistant/AssistantTimeline';
 import { AgentActivity } from '../assistant/AgentActivity';
 import { ChatComposer } from '../assistant/ChatComposer';
+import type { QuickPrompt } from '../assistant/ChatComposer';
+import { KnownServicesContext } from '../assistant/serviceMentions';
 import { fetchSessionEvents, streamSession } from '../assistant/sessionApi';
 import { reduceAssistantEvent } from '../assistant/reduceAssistantEvent';
 import type {
@@ -16,11 +18,33 @@ import type {
 } from '../assistant/types';
 import { toolLabel } from '../assistant/toolPresentation';
 
-export interface IncidentChatPanelProps {
-  incident: AlertIncidentSummary;
+export interface ChatDraft {
+  text: string;
+  nonce: number;
 }
 
-export const IncidentChatPanel: React.FC<IncidentChatPanelProps> = ({ incident }) => {
+export interface IncidentChatPanelProps {
+  incident: AlertIncidentSummary;
+  /** Prefills the composer, e.g. from "Hỏi Agent" in the investigation drawer. */
+  draft?: ChatDraft | null;
+  /** True while the RCA run is still collecting or analyzing. */
+  analysisRunning?: boolean;
+  /** Service names rendered as chips inside agent answers. */
+  services?: string[];
+}
+
+const QUICK_PROMPTS: QuickPrompt[] = [
+  { label: 'Giải thích kết luận', prompt: 'Giải thích ngắn gọn nguyên nhân gốc và chứng cứ quan trọng nhất.' },
+  { label: 'Giả thuyết bị loại', prompt: 'Những giả thuyết nào đã bị loại bỏ và vì sao?' },
+  { label: 'Khắc phục an toàn', prompt: 'Đề xuất trình tự khắc phục an toàn, kèm cách kiểm chứng sau mỗi bước.' },
+];
+
+export const IncidentChatPanel: React.FC<IncidentChatPanelProps> = ({
+  incident,
+  draft,
+  analysisRunning = false,
+  services = [],
+}) => {
   const queryClient = useQueryClient();
   const [input, setInput] = useState('');
   const [timeline, setTimeline] = useState<TimelineItem[]>([]);
@@ -29,6 +53,12 @@ export const IncidentChatPanel: React.FC<IncidentChatPanelProps> = ({ incident }
   const [error, setError] = useState<string | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
   const orderRef = useRef(0);
+  const servicesKey = services.join('|');
+  const knownServices = useMemo(() => new Set(services.filter(Boolean)), [servicesKey]);
+
+  useEffect(() => {
+    if (draft?.text) setInput(draft.text);
+  }, [draft]);
 
   const [secondsRemaining, setSecondsRemaining] = useState<number>(() => {
     if (!incident.recovery_close_after) return 600;
@@ -225,14 +255,25 @@ export const IncidentChatPanel: React.FC<IncidentChatPanelProps> = ({ incident }
         <div className="incident-chat-scroll">
           {timeline.length === 0 ? (
             <div className="incident-chat-empty">
-              <p>Chưa có trao đổi nào cho sự cố này.</p>
-              <p className="incident-chat-empty-sub">
-                Gửi tin nhắn hoặc phối hợp xử lý trực tiếp tại đây.
-              </p>
+              <span className="incident-chat-empty-avatar" aria-hidden="true">
+                <Bot size={18} strokeWidth={1.8} />
+              </span>
+              <div>
+                <p>
+                  {analysisRunning
+                    ? 'Tôi đang điều tra các giả thuyết… Bạn cần hỗ trợ gì trong lúc chờ?'
+                    : 'Chưa có trao đổi nào cho sự cố này.'}
+                </p>
+                <p className="incident-chat-empty-sub">
+                  Hỏi về giả thuyết, chứng cứ hoặc bước khắc phục — hoặc phối hợp xử lý trực tiếp tại đây.
+                </p>
+              </div>
             </div>
           ) : (
             <div className="incident-chat-timeline-container">
-              <AssistantTimeline items={timeline} onActionUpdated={handleActionUpdated} />
+              <KnownServicesContext.Provider value={knownServices}>
+                <AssistantTimeline items={timeline} onActionUpdated={handleActionUpdated} />
+              </KnownServicesContext.Provider>
               {running ? <AgentActivity phase={activityPhase} /> : null}
             </div>
           )}
@@ -248,6 +289,9 @@ export const IncidentChatPanel: React.FC<IncidentChatPanelProps> = ({ incident }
             onChange={setInput}
             onSubmit={() => void send()}
             onCancel={() => controllerRef.current?.abort()}
+            placeholder="Hỏi Agent về sự cố này…"
+            quickPrompts={isClosed ? [] : QUICK_PROMPTS}
+            autoFocusKey={draft?.nonce}
           />
         </div>
       </div>

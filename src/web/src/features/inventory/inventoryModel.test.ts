@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildDeviceBody, buildDeviceTypeBody, duplicateMetricKey, emptyMetricRow, finiteOrNull, freePorts, metricRowError,
+  buildDeviceBody, buildDeviceTypeBody, duplicateMetricKey, emptyMetricRow, finiteOrNull, freePorts, metricRowError, metricRowFromSpec,
 } from './inventoryModel';
 import type { DeviceRecord } from './types';
 
@@ -80,6 +80,13 @@ describe('inventoryModel', () => {
     expect(metricRowError({ ...base, direction: 'above' })).toMatch(/cảnh báo/);
     expect(metricRowError({ ...base, direction: 'below' })).toBeNull();
     expect(metricRowError({ ...base, key: 'Bad Key' })).toMatch(/Mã metric/);
+  });
+
+  it('keeps environmental meaning when editing and saving a sensor type', () => {
+    const spec = { key: 'water_level_m', label_vi: 'Mực nước', unit: 'm', direction: 'above' as const, warning: 0.3, critical: 0.6, meaning: 'environment' as const };
+    const row = metricRowFromSpec(spec);
+    const body = buildDeviceTypeBody({ label_vi: 'Mực nước', icon: 'gauge', poe_watts: '0', allowed_actions: [], metrics: [row] });
+    expect(body.metrics).toEqual([spec]);
   });
 
   it('rejects non-finite thresholds and invalid simulation ranges', () => {

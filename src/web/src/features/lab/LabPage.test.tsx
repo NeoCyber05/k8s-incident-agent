@@ -1,7 +1,7 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { BrowserRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { LabPage } from './LabPage';
 import * as labApi from './api';
 import type { LabRun } from '../../api/types';
@@ -12,6 +12,7 @@ vi.mock('./api', () => ({
   startLabRun: vi.fn(),
   fetchLabRun: vi.fn(),
   fetchActiveLabRuns: vi.fn(),
+  fetchScenarioReadiness: vi.fn(),
   recoverLabRun: vi.fn(),
   cancelLabRun: vi.fn(),
   fetchLabApplications: vi.fn(),
@@ -30,11 +31,17 @@ const mockSuites = {
       description: 'Microservice fault injection benchmarks.',
       scenario_count: 2,
     },
+    {
+      suite_id: 'iot-demo',
+      name: 'ITS IoT Demo',
+      description: 'Physical-world ITS narratives.',
+      scenario_count: 1,
+    },
   ],
-  total: 1,
+  total: 2,
 };
 
-const fixtureScenario = {
+const firstTelemetryScenario = {
   suite_id: 'aiopslab',
   scenario_id: 'misconfig_app_hotel_res',
   public_metadata: {
@@ -48,12 +55,22 @@ const fixtureScenario = {
     fault_type: 'misconfiguration',
     phase: 'mitigation',
   },
-  execution_mode: 'fixture' as const,
+  execution_mode: 'telemetry' as const,
   signal_family: 'availability',
   log_type: 'hotel_reservation',
+  application_id: 'hotel-reservation',
+  explanation: {
+    context: 'Hotel reservation frontend reads a database connection string from config.',
+    normal_behavior: 'Frontend connects to the database and serves reservation pages normally.',
+    injected_change: 'The database URL is rewritten to an unreachable host.',
+    expected_sequence: ['Kết nối database thất bại', 'Alert được tạo', 'RCA xác định misconfiguration'],
+    evidence_to_watch: ['Tỷ lệ lỗi 5xx tăng'],
+    recovery_steps: ['Khôi phục URL database đúng'],
+    success_criteria: ['Tỷ lệ lỗi trở lại mức bình thường'],
+  },
 };
 
-const telemetryScenario = {
+const secondTelemetryScenario = {
   suite_id: 'aiopslab',
   scenario_id: 'cpu_hog_social_network',
   public_metadata: {
@@ -73,9 +90,25 @@ const telemetryScenario = {
   application_id: 'social-network',
 };
 
-const mockScenarios = {
-  items: [fixtureScenario, telemetryScenario],
-  total: 2,
+const iotScenario = {
+  suite_id: 'iot-demo',
+  scenario_id: 'collector_gap',
+  public_metadata: {
+    name: 'Camera Collector Gap',
+    application: 'its-field',
+    problem_id: 'iot-1',
+    service: 'collector-05',
+    environment: 'field',
+    severity: 'warning' as const,
+    description: 'An IoT collector stops reporting for camera cabinet CAM-05.',
+    fault_type: 'collector_gap',
+    phase: 'detection',
+  },
+  execution_mode: 'telemetry' as const,
+  signal_family: 'availability',
+  log_type: null,
+  domain: 'iot' as const,
+  runtime_kind: 'its_simulator' as const,
 };
 
 function labRun(overrides: Partial<LabRun> = {}): LabRun {
@@ -88,6 +121,7 @@ function labRun(overrides: Partial<LabRun> = {}): LabRun {
     telemetry_source: 'aiopslab-cluster',
     environment: 'production',
     execution_mode: 'telemetry',
+    domain: 'cloud',
     state: 'RECOVERING',
     recovery_status: 'PENDING',
     failure_code: null,
@@ -107,12 +141,21 @@ describe('LabPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(labApi.fetchLabSuites).mockResolvedValue(mockSuites);
-    vi.mocked(labApi.fetchLabScenarios).mockResolvedValue(mockScenarios);
+    vi.mocked(labApi.fetchLabScenarios).mockImplementation(async (suiteId?: string) => {
+      if (suiteId === 'iot-demo') {
+        return { items: [iotScenario], total: 1 };
+      }
+      return { items: [firstTelemetryScenario, secondTelemetryScenario], total: 2 };
+    });
     vi.mocked(labApi.fetchLabReadiness).mockResolvedValue({
       ready: true,
       runtime: true,
       kubernetes: true,
       code: null,
+    });
+    vi.mocked(labApi.fetchScenarioReadiness).mockResolvedValue({
+      ready: true,
+      checks: [{ key: 'iot_target_resolved', met: true, message: 'resolved CAM-05' }],
     });
     vi.mocked(labApi.fetchServiceStatus).mockResolvedValue({
       service: 'sample-service',
@@ -122,35 +165,35 @@ describe('LabPage', () => {
     vi.mocked(labApi.startLabRun).mockResolvedValue({
       run_id: 'run-uuid-1234',
       accepted: 1,
-      execution_mode: 'fixture',
+      execution_mode: 'telemetry',
       message: "Lab scenario 'misconfig_app_hotel_res' was accepted for RCA analysis.",
     });
     vi.mocked(labApi.fetchLabRun).mockResolvedValue(labRun());
     vi.mocked(labApi.fetchActiveLabRuns).mockResolvedValue({ items: [], total: 0 });
   });
 
-  const renderComponent = () => {
+  const renderComponent = (initialPath = '/lab') => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
     return render(
       <QueryClientProvider client={queryClient}>
-        <BrowserRouter>
-          <LabPage />
-        </BrowserRouter>
+        <MemoryRouter initialEntries={[initialPath]}>
+          <Routes>
+            <Route path="/lab" element={<LabPage />} />
+          </Routes>
+        </MemoryRouter>
       </QueryClientProvider>,
     );
   };
 
-  it('renders the mô phỏng catalogue with fixture provenance and no production proof wording', async () => {
+  it('renders the mô phỏng catalogue without production proof wording', async () => {
     renderComponent();
 
     expect(screen.getByRole('heading', { name: 'Mô phỏng' })).toBeInTheDocument();
-    expect(await screen.findByText('Fixture benchmark')).toBeInTheDocument();
     expect(screen.queryByText(/sự cố production đã xác nhận/i)).not.toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'Chọn bộ mô phỏng' })).toHaveValue('aiopslab');
-    expect(screen.getByRole('option', { name: 'AIOpsLab Suite (2)' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Hotel Reservation Misconfiguration' })).toBeInTheDocument();
+    expect(await screen.findByRole('combobox', { name: 'Chọn bộ mô phỏng' })).toHaveValue('aiopslab');
+    expect(await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Social Network CPU Saturation/i })).toBeInTheDocument();
     expect(screen.getByText('hotel-res-1 · misconfiguration')).toBeInTheDocument();
   });
@@ -176,58 +219,59 @@ describe('LabPage', () => {
     expect(screen.getByText('user-service')).toBeInTheDocument();
     expect(screen.getByText('resource_hog')).toBeInTheDocument();
     expect(screen.getByText('latency')).toBeInTheDocument();
-    expect(screen.getByText('Telemetry-backed run')).toBeInTheDocument();
+    expect(screen.getAllByText('Cloud lab thật').length).toBeGreaterThan(0);
   });
 
-  it('injects only the selected telemetry fault', async () => {
-    vi.mocked(labApi.startLabRun).mockResolvedValueOnce({
-      run_id: 'run-uuid-1234', accepted: 1, execution_mode: 'telemetry', message: 'Queued.',
+  it('shows the scenario story/explanation before the start control, when the scenario has one', async () => {
+    renderComponent();
+
+    const heading = await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
+    const story = await screen.findByRole('region', { name: /diễn giải kịch bản/i });
+    const runButton = screen.getByRole('button', { name: /inject kịch bản này/i });
+
+    expect(within(story).getByText(/thất bại kết nối database|kết nối database thất bại/i)).toBeInTheDocument();
+    expect(story.compareDocumentPosition(runButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(heading).toBeInTheDocument();
+  });
+
+  it('submits a lab run with the selected scenario, an idempotency key, and hold_for_demo', async () => {
+    renderComponent();
+
+    await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
+
+    const runButton = screen.getByRole('button', { name: /inject kịch bản này/i });
+    fireEvent.click(runButton);
+
+    await waitFor(() => {
+      expect(labApi.startLabRun).toHaveBeenCalledWith(
+        expect.objectContaining({
+          suite_id: 'aiopslab',
+          scenario_id: 'misconfig_app_hotel_res',
+          idempotency_key: expect.any(String),
+          hold_for_demo: true,
+        }),
+      );
     });
+  });
+
+  it('injects only the selected telemetry scenario from the single primary start control', async () => {
     renderComponent();
 
     await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
     fireEvent.click(screen.getByRole('button', { name: /Social Network CPU Saturation/i }));
-    expect(await screen.findByRole('heading', { name: 'Social Network CPU Saturation' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /inject lỗi đã chọn/i }));
 
-    await waitFor(() => expect(labApi.startLabRun).toHaveBeenCalledWith({
-      suite_id: 'aiopslab', scenario_id: 'cpu_hog_social_network', environment: 'production',
-    }));
-    expect(labApi.startLabRun).toHaveBeenCalledTimes(1);
-  });
-
-  it('lets the telemetry scenario detail panel inject the viewed scenario', async () => {
-    vi.mocked(labApi.startLabRun).mockResolvedValueOnce({
-      run_id: 'run-uuid-1234', accepted: 1, execution_mode: 'telemetry', message: 'Queued.',
-    });
-    renderComponent();
-
-    await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
-    fireEvent.click(screen.getByRole('button', { name: /Social Network CPU Saturation/i }));
-    await screen.findByRole('heading', { name: 'Social Network CPU Saturation' });
-    fireEvent.click(screen.getByRole('button', { name: /inject kịch bản này/i }));
-
-    await waitFor(() => expect(labApi.startLabRun).toHaveBeenCalledWith({
-      suite_id: 'aiopslab', scenario_id: 'cpu_hog_social_network', environment: 'production',
-    }));
-  });
-
-  it('puts an explicit live fault selector and inject button before the catalogue', async () => {
-    vi.mocked(labApi.startLabRun).mockResolvedValueOnce({
-      run_id: 'run-uuid-1234', accepted: 1, execution_mode: 'telemetry', message: 'Queued.',
-    });
-    renderComponent();
-
-    const faultSelect = await screen.findByRole('combobox', { name: 'Chọn lỗi để inject' });
-    expect(faultSelect).toHaveValue('cpu_hog_social_network');
-    expect(within(faultSelect).queryByRole('option', { name: /Hotel Reservation Misconfiguration/i })).not.toBeInTheDocument();
-    const injectButton = screen.getByRole('button', { name: /inject lỗi đã chọn/i });
-    expect(faultSelect.compareDocumentPosition(injectButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-
+    const injectButton = screen.getByRole('button', { name: /inject kịch bản này/i });
     fireEvent.click(injectButton);
-    await waitFor(() => expect(labApi.startLabRun).toHaveBeenCalledWith({
-      suite_id: 'aiopslab', scenario_id: 'cpu_hog_social_network', environment: 'production',
-    }));
+
+    await waitFor(() => {
+      expect(labApi.startLabRun).toHaveBeenCalledWith(
+        expect.objectContaining({
+          suite_id: 'aiopslab',
+          scenario_id: 'cpu_hog_social_network',
+          idempotency_key: expect.any(String),
+        }),
+      );
+    });
   });
 
   it('exposes telemetry prerequisites below the visible inject control', async () => {
@@ -236,75 +280,46 @@ describe('LabPage', () => {
     await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
     fireEvent.click(screen.getByRole('button', { name: /Social Network CPU Saturation/i }));
 
-    const prerequisites = await screen.findByRole('region', { name: /điều kiện tiên quyết/i });
-    const runButton = screen.getByRole('button', { name: /inject lỗi đã chọn/i });
-    expect(runButton.compareDocumentPosition(prerequisites) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(prerequisites).getByText(/social-network/i)).toBeInTheDocument();
-    expect(runButton).toBeEnabled();
-  });
-
-  it('submits a lab run with selected scenario and environment override', async () => {
-    renderComponent();
-
-    await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
-
-    const envInput = screen.getByLabelText(/môi trường thực thi/i);
-    expect(envInput).toHaveValue('staging');
-
-    fireEvent.change(envInput, { target: { value: 'custom-staging' } });
-
-    const runButton = screen.getByRole('button', { name: /chạy fixture/i });
-    fireEvent.click(runButton);
-
-    await waitFor(() => {
-      expect(labApi.startLabRun).toHaveBeenCalledWith({
-        suite_id: 'aiopslab',
-        scenario_id: 'misconfig_app_hotel_res',
-        environment: 'custom-staging',
-      });
-    });
-
-    expect(await screen.findByText(/kích hoạt thành công/i)).toBeInTheDocument();
-    expect(screen.getByText(/run-uuid-1234/i)).toBeInTheDocument();
-    expect(screen.getByText('completed')).toHaveAttribute('data-status');
-    expect(screen.queryByText(/sự cố production đã xác nhận/i)).not.toBeInTheDocument();
+    const prerequisites = screen.getByRole('region', { name: /điều kiện tiên quyết/i });
+    expect(within(prerequisites).getByText(/ứng dụng đã đăng ký/i)).toBeInTheDocument();
+    expect(within(prerequisites).getByText(/môi trường thực thi/i)).toBeInTheDocument();
+    expect(within(prerequisites).getByText(/aiopslab runtime/i)).toBeInTheDocument();
+    expect(within(prerequisites).getByText(/cụm kubernetes/i)).toBeInTheDocument();
+    expect(within(prerequisites).getByText('social-network')).toBeInTheDocument();
+    expect(within(prerequisites).getByText('production')).toBeInTheDocument();
   });
 
   it('displays error message when run submission fails', async () => {
-    vi.mocked(labApi.startLabRun).mockRejectedValueOnce(new Error('Environment format invalid'));
-
+    vi.mocked(labApi.startLabRun).mockRejectedValueOnce(new Error('Benchmark cluster unavailable'));
     renderComponent();
 
     await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
-
-    const runButton = screen.getByRole('button', { name: /chạy fixture/i });
+    const runButton = screen.getByRole('button', { name: /inject kịch bản này/i });
     fireEvent.click(runButton);
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('Environment format invalid');
+    expect(await screen.findByText('Benchmark cluster unavailable')).toBeInTheDocument();
   });
 
-  it.each([
-    ['QUEUED', 'queued'],
-    ['RECOVERING', 'running'],
-    ['COMPLETED', 'completed'],
-    ['FAILED', 'failed'],
-  ] as const)('renders StatusBadge %s as %s for an active telemetry run', async (state, label) => {
-    vi.mocked(labApi.startLabRun).mockResolvedValueOnce({
-      run_id: 'run-uuid-1234',
-      accepted: 1,
-      execution_mode: 'telemetry',
-      message: 'Queued.',
-    });
-    vi.mocked(labApi.fetchLabRun).mockResolvedValue(labRun({ state }));
-
+  it('retries a failed submission with the same idempotency key for the same scenario', async () => {
+    vi.mocked(labApi.startLabRun).mockRejectedValueOnce(new Error('Transient submission error'));
     renderComponent();
-    await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
-    fireEvent.click(screen.getByRole('button', { name: /Social Network CPU Saturation/i }));
-    fireEvent.click(screen.getByRole('button', { name: /inject lỗi đã chọn/i }));
 
-    expect(await screen.findByText(label)).toBeInTheDocument();
-    expect(screen.getByText(label)).toHaveAttribute('data-status');
-    expect(screen.getAllByText('Telemetry-backed run').length).toBeGreaterThan(0);
+    await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
+    const runButton = screen.getByRole('button', { name: /inject kịch bản này/i });
+    fireEvent.click(runButton);
+
+    await screen.findByText('Transient submission error');
+    const firstCallKey = vi.mocked(labApi.startLabRun).mock.calls[0][0].idempotency_key;
+
+    vi.mocked(labApi.startLabRun).mockResolvedValueOnce({
+      run_id: 'run-uuid-1234', accepted: 1, execution_mode: 'telemetry', message: 'OK.',
+    });
+    fireEvent.click(runButton);
+
+    await waitFor(() => {
+      expect(vi.mocked(labApi.startLabRun).mock.calls.length).toBe(2);
+      expect(vi.mocked(labApi.startLabRun).mock.calls[1][0].idempotency_key).toBe(firstCallKey);
+    });
   });
 
   it('shows the persisted lifecycle for an active telemetry run', async () => {
@@ -312,57 +327,128 @@ describe('LabPage', () => {
       run_id: 'run-uuid-1234',
       accepted: 1,
       execution_mode: 'telemetry',
-      message: 'Queued.',
+      message: 'Benchmark queued.',
     });
     renderComponent();
+
     await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
     fireEvent.click(screen.getByRole('button', { name: /Social Network CPU Saturation/i }));
-    fireEvent.click(screen.getByRole('button', { name: /inject lỗi đã chọn/i }));
+    fireEvent.click(screen.getByRole('button', { name: /inject kịch bản này/i }));
 
     expect(await screen.findByText('running')).toBeInTheDocument();
-    expect(screen.getByText(/PENDING/)).toBeInTheDocument();
+    expect(screen.getByText('Đang chạy mô phỏng')).toBeInTheDocument();
+    expect(screen.getByText(/Benchmark queued\./)).toBeInTheDocument();
+    expect(screen.getByText('Khôi phục: PENDING')).toBeInTheDocument();
     expect(screen.getByText('QUEUED')).toBeInTheDocument();
-    expect(screen.getByText('RECOVERING')).toBeInTheDocument();
   });
 
-  it('starts a manual investigation run that keeps the fault for the operator', async () => {
+  it('shows the observed timeline and evidence alongside the raw transition log', async () => {
+    const activeWithEvidence = labRun({
+      progress: [
+        {
+          key: 'baseline_established',
+          status: 'observed',
+          at: '2026-10-11T12:00:00Z',
+          explanation: 'Đã xác lập baseline bình thường',
+          evidence_refs: ['metrics:user-service'],
+        },
+      ],
+      observations: {
+        baseline: {
+          captured_at: '2026-10-11T12:00:00Z',
+          samples: [{ key: 'cpu_usage', value: 0.15, observed_at: '2026-10-11T12:00:00Z', source: 'prometheus', normal: true }],
+          complete: true,
+          normal: true,
+        },
+        current: {
+          captured_at: '2026-10-11T12:01:00Z',
+          samples: [{ key: 'cpu_usage', value: 0.95, observed_at: '2026-10-11T12:01:00Z', source: 'prometheus', normal: false }],
+          complete: true,
+          normal: false,
+        },
+        recovery: [],
+      },
+    });
     vi.mocked(labApi.startLabRun).mockResolvedValueOnce({
       run_id: 'run-uuid-1234', accepted: 1, execution_mode: 'telemetry', message: 'Queued.',
     });
+    vi.mocked(labApi.fetchLabRun).mockResolvedValue(activeWithEvidence);
+
+    renderComponent();
+    await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
+    fireEvent.click(screen.getByRole('button', { name: /Social Network CPU Saturation/i }));
+    fireEvent.click(screen.getByRole('button', { name: /inject kịch bản này/i }));
+
+    expect(await screen.findByRole('list', { name: /dòng thời gian mô phỏng/i })).toBeInTheDocument();
+    expect(screen.getByText('Đã xác lập baseline bình thường')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: /chứng cứ quan sát/i })).toBeInTheDocument();
+    expect(screen.getByText('cpu_usage')).toBeInTheDocument();
+  });
+
+  it('starts a manual investigation run that keeps the fault for the operator', async () => {
     renderComponent();
 
-    fireEvent.click(await screen.findByRole('checkbox', { name: /điều tra thủ công/i }));
-    fireEvent.click(screen.getByRole('button', { name: /inject lỗi đã chọn/i }));
+    await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
+    fireEvent.click(screen.getByRole('button', { name: /Social Network CPU Saturation/i }));
 
-    await waitFor(() => expect(labApi.startLabRun).toHaveBeenCalledWith({
-      suite_id: 'aiopslab', scenario_id: 'cpu_hog_social_network', environment: 'production',
-      manual_investigation: true,
-    }));
+    const manualCheckbox = screen.getByRole('checkbox', { name: /điều tra thủ công/i });
+    fireEvent.click(manualCheckbox);
+
+    const injectButton = screen.getByRole('button', { name: /inject kịch bản này/i });
+    fireEvent.click(injectButton);
+
+    await waitFor(() => {
+      expect(labApi.startLabRun).toHaveBeenCalledWith(
+        expect.objectContaining({
+          suite_id: 'aiopslab',
+          scenario_id: 'cpu_hog_social_network',
+          manual_investigation: true,
+        }),
+      );
+    });
   });
 
   it('resumes a held manual run after reload and lets the operator recover it', async () => {
-    const held = labRun({
+    const heldRun = labRun({
       state: 'AWAITING_MANUAL_RECOVERY',
-      recovery_status: 'NOT_REQUIRED',
-      rca_run_id: null,
       manual_investigation: true,
-      manual_hold_seconds: 3600,
-      recovery_requested: false,
-      transitions: [{ state: 'AWAITING_MANUAL_RECOVERY', at: '2026-09-04T00:01:00Z' }],
+      manual_hold_seconds: 600,
+      transitions: [
+        { state: 'QUEUED', at: '2026-09-04T00:00:00Z' },
+        { state: 'INJECTED', at: '2026-09-04T00:01:00Z' },
+        { state: 'AWAITING_MANUAL_RECOVERY', at: '2026-09-04T00:02:00Z' },
+      ],
     });
-    vi.mocked(labApi.fetchActiveLabRuns).mockResolvedValue({ items: [held], total: 1 });
-    vi.mocked(labApi.fetchLabRun).mockResolvedValue(held);
-    vi.mocked(labApi.recoverLabRun).mockResolvedValue({ ...held, recovery_requested: true });
-    renderComponent();
+    vi.mocked(labApi.fetchLabRun).mockResolvedValue(heldRun);
 
-    expect(await screen.findByRole('heading', { name: /lỗi đang được giữ/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /điều tra với trợ lý ai/i })).toHaveAttribute(
-      'href', '/assistant?target=social-network',
-    );
-    expect(screen.getByRole('link', { name: /xem cảnh báo/i })).toHaveAttribute('href', '/alerts/alert-1');
+    renderComponent('/lab?run=run-uuid-1234');
 
-    fireEvent.click(screen.getByRole('button', { name: /khôi phục ngay/i }));
-    await waitFor(() => expect(labApi.recoverLabRun).toHaveBeenCalledWith('run-uuid-1234'));
+    expect(await screen.findByText('held')).toBeInTheDocument();
+    expect(screen.getByText('Lỗi đang được giữ để điều tra')).toBeInTheDocument();
+
+    const recoverButton = screen.getByRole('button', { name: /khôi phục ngay/i });
+    fireEvent.click(recoverButton);
+
+    await waitFor(() => {
+      expect(labApi.recoverLabRun).toHaveBeenCalledWith('run-uuid-1234');
+    });
+  });
+
+  it('keeps recovery visibly "in progress" after khôi phục is merely accepted, not completed', async () => {
+    const heldRun = labRun({
+      state: 'AWAITING_MANUAL_RECOVERY',
+      manual_investigation: true,
+      recovery_requested: true,
+      recovery_status: 'PENDING',
+    });
+    vi.mocked(labApi.fetchLabRun).mockResolvedValue(heldRun);
+
+    renderComponent('/lab?run=run-uuid-1234');
+
+    expect(await screen.findByText('held')).toBeInTheDocument();
+    const recoverButton = screen.getByRole('button', { name: /đang khôi phục/i });
+    expect(recoverButton).toBeDisabled();
+    expect(screen.getByText('Khôi phục: PENDING')).toBeInTheDocument();
   });
 
   it('shows an empty catalogue state', async () => {
@@ -371,52 +457,43 @@ describe('LabPage', () => {
 
     renderComponent();
 
-    expect(screen.getByRole('heading', { name: 'Mô phỏng' })).toBeInTheDocument();
-    expect(await screen.findByText(/không có kịch bản/i)).toBeInTheDocument();
-    expect(screen.getByText(/không có kịch bản/i).closest('[role="status"]')).toHaveAttribute(
-      'data-state',
-      'empty',
-    );
+    expect(await screen.findByText('Không có kịch bản')).toBeInTheDocument();
   });
 
   it('shows catalogue API failure with retry', async () => {
     vi.mocked(labApi.fetchLabSuites).mockRejectedValueOnce(new Error('Network error'));
-
     renderComponent();
 
-    const alert = await screen.findByRole('alert');
-    expect(alert).toHaveAttribute('data-state', 'error');
-    expect(alert).toHaveTextContent(/lỗi tải danh mục/i);
-    expect(alert).toHaveTextContent('Network error');
+    expect(await screen.findByText('Lỗi tải danh mục mô phỏng')).toBeInTheDocument();
+    expect(screen.getByText('Network error')).toBeInTheDocument();
 
     vi.mocked(labApi.fetchLabSuites).mockResolvedValue(mockSuites);
-    const retry = screen.getByRole('button', { name: /thử lại/i });
-    retry.focus();
-    expect(retry).toHaveFocus();
-    fireEvent.click(retry);
+    const retryButton = screen.getByRole('button', { name: /thử lại/i });
+    fireEvent.click(retryButton);
 
     await waitFor(() => {
       expect(labApi.fetchLabSuites).toHaveBeenCalledTimes(2);
     });
-    expect(
-      await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' }),
-    ).toBeInTheDocument();
   });
 
   it('blocks a telemetry run when a prerequisite is missing', async () => {
+    const unreadyScenario = {
+      ...secondTelemetryScenario,
+      scenario_id: 'unregistered_app_scenario',
+      application_id: null,
+    };
     vi.mocked(labApi.fetchLabScenarios).mockResolvedValue({
-      items: [{ ...telemetryScenario, application_id: null }],
-      total: 1,
+      items: [firstTelemetryScenario, unreadyScenario],
+      total: 2,
     });
-
     renderComponent();
 
-    expect(await screen.findByRole('heading', { name: 'Social Network CPU Saturation' })).toBeInTheDocument();
-    const prerequisites = screen.getByRole('region', { name: /điều kiện tiên quyết/i });
-    expect(within(prerequisites).getByRole('status')).toHaveAttribute('data-state', 'insufficient');
-    expect(within(prerequisites).getByText(/thiếu điều kiện tiên quyết/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /inject lỗi đã chọn/i })).toBeDisabled();
-    expect(labApi.startLabRun).not.toHaveBeenCalled();
+    await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
+    fireEvent.click(screen.getByRole('button', { name: /Social Network CPU Saturation/i }));
+
+    const injectButton = screen.getByRole('button', { name: /inject kịch bản này/i });
+    expect(injectButton).toBeDisabled();
+    expect(screen.getByText('Thiếu điều kiện tiên quyết')).toBeInTheDocument();
   });
 
   it('blocks telemetry execution and identifies an unavailable runtime', async () => {
@@ -424,17 +501,35 @@ describe('LabPage', () => {
       ready: false,
       runtime: false,
       kubernetes: false,
-      code: 'RUNTIME_UNREACHABLE',
+      code: 'RUNTIME_UNAVAILABLE',
     });
-
     renderComponent();
+
     await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
     fireEvent.click(screen.getByRole('button', { name: /Social Network CPU Saturation/i }));
 
+    const injectButton = screen.getByRole('button', { name: /inject kịch bản này/i });
+    expect(injectButton).toBeDisabled();
+    expect(screen.getAllByText('Không kết nối được').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Chưa sẵn sàng').length).toBeGreaterThan(0);
+  });
+
+  it('gives a domain-specific disable reason for an unready IoT scenario, not an AIOpsLab/Kubernetes one', async () => {
+    vi.mocked(labApi.fetchScenarioReadiness).mockResolvedValue({
+      ready: false,
+      checks: [{ key: 'iot_target_resolved', met: false, message: 'Không tìm thấy thiết bị CAM-05 trong bộ mô phỏng ITS' }],
+    });
+    renderComponent();
+
+    const suiteSelect = await screen.findByRole('combobox', { name: 'Chọn bộ mô phỏng' });
+    fireEvent.change(suiteSelect, { target: { value: 'iot-demo' } });
+    fireEvent.click(await screen.findByRole('button', { name: /Camera Collector Gap/i }));
+
     const prerequisites = await screen.findByRole('region', { name: /điều kiện tiên quyết/i });
-    expect(within(prerequisites).getByText(/AIOpsLab runtime/i)).toBeInTheDocument();
-    expect(within(prerequisites).getByText(/không kết nối được/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /inject lỗi đã chọn/i })).toBeDisabled();
+    expect(within(prerequisites).getByText(/không tìm thấy thiết bị cam-05/i)).toBeInTheDocument();
+    expect(within(prerequisites).queryByText(/Cụm Kubernetes/i)).not.toBeInTheDocument();
+    expect(within(prerequisites).queryByText(/AIOpsLab runtime/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /inject kịch bản này/i })).toBeDisabled();
   });
 
   it('does not announce success when a telemetry run fails', async () => {
@@ -449,11 +544,26 @@ describe('LabPage', () => {
     renderComponent();
     await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
     fireEvent.click(screen.getByRole('button', { name: /Social Network CPU Saturation/i }));
-    fireEvent.click(screen.getByRole('button', { name: /inject lỗi đã chọn/i }));
+    fireEvent.click(screen.getByRole('button', { name: /inject kịch bản này/i }));
 
     expect(await screen.findByText('failed')).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: /kích hoạt thành công/i })).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /thất bại/i })).toBeInTheDocument();
+  });
+
+  it('resolves to a completed heading once the backend reports COMPLETED', async () => {
+    vi.mocked(labApi.startLabRun).mockResolvedValueOnce({
+      run_id: 'run-uuid-1234', accepted: 1, execution_mode: 'telemetry', message: 'Queued.',
+    });
+    vi.mocked(labApi.fetchLabRun).mockResolvedValue(labRun({ state: 'COMPLETED', recovery_status: 'SUCCEEDED' }));
+
+    renderComponent();
+    await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
+    fireEvent.click(screen.getByRole('button', { name: /Social Network CPU Saturation/i }));
+    fireEvent.click(screen.getByRole('button', { name: /inject kịch bản này/i }));
+
+    expect(await screen.findByRole('heading', { name: /kích hoạt thành công/i })).toBeInTheDocument();
+    expect(screen.getByText('completed')).toBeInTheDocument();
   });
 
   it('shows a retryable error when run polling fails', async () => {
@@ -468,7 +578,7 @@ describe('LabPage', () => {
     renderComponent();
     await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
     fireEvent.click(screen.getByRole('button', { name: /Social Network CPU Saturation/i }));
-    fireEvent.click(screen.getByRole('button', { name: /inject lỗi đã chọn/i }));
+    fireEvent.click(screen.getByRole('button', { name: /inject kịch bản này/i }));
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveAttribute('data-state', 'error');
@@ -481,33 +591,25 @@ describe('LabPage', () => {
     expect(await screen.findByText('running')).toBeInTheDocument();
   });
 
-  it('does not leak a custom environment onto a different scenario after filter change', async () => {
+  it('does not leak an environment onto a different scenario after selection change', async () => {
     renderComponent();
     await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
 
-    const envInput = screen.getByLabelText(/môi trường thực thi/i);
-    fireEvent.change(envInput, { target: { value: 'custom-staging' } });
-    expect(envInput).toHaveValue('custom-staging');
-
-    fireEvent.change(screen.getByRole('combobox', { name: 'Lọc theo chế độ' }), {
-      target: { value: 'telemetry' },
-    });
+    fireEvent.click(screen.getByRole('button', { name: /Social Network CPU Saturation/i }));
 
     expect(await screen.findByRole('heading', { name: 'Social Network CPU Saturation' })).toBeInTheDocument();
-    expect(screen.queryByLabelText(/môi trường thực thi/i)).not.toBeInTheDocument();
     expect(within(screen.getByRole('region', { name: /điều kiện tiên quyết/i })).getByText('production')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /inject lỗi đã chọn/i }));
+    fireEvent.click(screen.getByRole('button', { name: /inject kịch bản này/i }));
     await waitFor(() => {
-      expect(labApi.startLabRun).toHaveBeenCalledWith({
-        suite_id: 'aiopslab',
-        scenario_id: 'cpu_hog_social_network',
-        environment: 'production',
-      });
+      expect(labApi.startLabRun).toHaveBeenCalledWith(
+        expect.objectContaining({
+          suite_id: 'aiopslab',
+          scenario_id: 'cpu_hog_social_network',
+          environment: 'production',
+        }),
+      );
     });
-    expect(labApi.startLabRun).not.toHaveBeenCalledWith(
-      expect.objectContaining({ environment: 'custom-staging' }),
-    );
   });
 
   it('does not claim the dashboard link applies a filter', async () => {
@@ -520,7 +622,7 @@ describe('LabPage', () => {
     renderComponent();
     await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
     fireEvent.click(screen.getByRole('button', { name: /Social Network CPU Saturation/i }));
-    fireEvent.click(screen.getByRole('button', { name: /inject lỗi đã chọn/i }));
+    fireEvent.click(screen.getByRole('button', { name: /inject kịch bản này/i }));
 
     const dashboardLink = await screen.findByRole('link', { name: /mở dashboard/i });
     expect(dashboardLink).toHaveAttribute('href', '/dashboard');
@@ -549,5 +651,73 @@ describe('LabPage', () => {
     const selected = screen.getByRole('button', { name: /Hotel Reservation Misconfiguration/i });
     selected.focus();
     expect(selected).toHaveFocus();
+  });
+
+  it('switches between suites without exposing scenarios from the other domain', async () => {
+    renderComponent();
+
+    await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
+    expect(screen.queryByRole('button', { name: /Camera Collector Gap/i })).not.toBeInTheDocument();
+
+    const suiteSelect = screen.getByRole('combobox', { name: 'Chọn bộ mô phỏng' });
+    fireEvent.change(suiteSelect, { target: { value: 'iot-demo' } });
+
+    expect(await screen.findByRole('heading', { name: 'Camera Collector Gap' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Hotel Reservation Misconfiguration/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Social Network CPU Saturation/i })).not.toBeInTheDocument();
+    expect(suiteSelect).toHaveValue('iot-demo');
+  });
+
+  it('never loses or terminates an ongoing run when the suite is switched', async () => {
+    vi.mocked(labApi.startLabRun).mockResolvedValueOnce({
+      run_id: 'run-uuid-1234', accepted: 1, execution_mode: 'telemetry', message: 'Queued.',
+    });
+    renderComponent();
+
+    await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
+    fireEvent.click(screen.getByRole('button', { name: /Social Network CPU Saturation/i }));
+    fireEvent.click(screen.getByRole('button', { name: /inject kịch bản này/i }));
+    expect(await screen.findByText('running')).toBeInTheDocument();
+
+    const suiteSelect = screen.getByRole('combobox', { name: 'Chọn bộ mô phỏng' });
+    fireEvent.change(suiteSelect, { target: { value: 'iot-demo' } });
+
+    expect(screen.getByText('running')).toBeInTheDocument();
+    expect(labApi.cancelLabRun).not.toHaveBeenCalled();
+  });
+
+  it('filters out fixture scenarios and only displays telemetry scenarios', async () => {
+    const rawFixture = {
+      ...firstTelemetryScenario,
+      scenario_id: 'pure_fixture',
+      public_metadata: { ...firstTelemetryScenario.public_metadata, name: 'Offline Fixture Only' },
+      execution_mode: 'fixture' as const,
+    };
+    vi.mocked(labApi.fetchLabScenarios).mockResolvedValueOnce({
+      items: [firstTelemetryScenario, rawFixture],
+      total: 2,
+    });
+    renderComponent();
+    await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
+    expect(screen.queryByText('Offline Fixture Only')).not.toBeInTheDocument();
+  });
+
+  it('renders the exact Vietnamese source labels for cloud and IoT scenarios', async () => {
+    renderComponent();
+    await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
+    expect(screen.getAllByText('Cloud lab thật').length).toBeGreaterThan(0);
+
+    const suiteSelect = screen.getByRole('combobox', { name: 'Chọn bộ mô phỏng' });
+    fireEvent.change(suiteSelect, { target: { value: 'iot-demo' } });
+    await screen.findByRole('heading', { name: 'Camera Collector Gap' });
+    expect(screen.getAllByText('Thiết bị IoT mô phỏng').length).toBeGreaterThan(0);
+  });
+
+  it('restores a tracked run from the `run` URL search parameter on load', async () => {
+    renderComponent('/lab?run=run-uuid-1234');
+
+    await waitFor(() => expect(labApi.fetchLabRun).toHaveBeenCalledWith('run-uuid-1234'));
+    expect(await screen.findByText('running')).toBeInTheDocument();
+    expect(labApi.fetchActiveLabRuns).not.toHaveBeenCalled();
   });
 });

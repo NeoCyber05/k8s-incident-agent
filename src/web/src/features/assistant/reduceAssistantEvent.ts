@@ -5,6 +5,7 @@ import type {
   TimelineItem,
   ToolTimelineItem,
 } from './types';
+import type { LlmExecutionSnapshot } from '../llm/types';
 
 function textOf(event: AssistantStreamEvent): string {
   const value = event.payload.message ?? event.payload.content;
@@ -19,6 +20,14 @@ function asRecord(value: unknown): Record<string, unknown> {
 
 function asString(value: unknown, fallback = ''): string {
   return typeof value === 'string' ? value : fallback;
+}
+
+function executionOf(value: unknown): LlmExecutionSnapshot | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const execution = value as Partial<LlmExecutionSnapshot>;
+  return typeof execution.requested_model === 'string' && typeof execution.provider === 'string'
+    ? execution as LlmExecutionSnapshot
+    : null;
 }
 
 function mergeAction(existing: ActionTimelineItem | undefined, event: AssistantStreamEvent): ActionTimelineItem {
@@ -71,6 +80,21 @@ function upsertAction(items: TimelineItem[], event: AssistantStreamEvent): Timel
 
 export function reduceAssistantEvent(items: TimelineItem[], event: AssistantStreamEvent): TimelineItem[] {
   switch (event.type) {
+    case 'run_started':
+    case 'run_completed': {
+      const execution = executionOf(event.payload.llm_execution);
+      if (!execution) return items;
+      const existing = items.find((item) => item.kind === 'model' && item.runId === event.run_id);
+      const modelItem = {
+        kind: 'model' as const,
+        sequence: existing?.sequence ?? event.sequence,
+        runId: event.run_id,
+        execution,
+      };
+      return existing
+        ? items.map((item) => item.kind === 'model' && item.runId === event.run_id ? modelItem : item)
+        : [...items, modelItem];
+    }
     case 'user_message': {
       const content = asString(event.payload.content ?? event.payload.message);
       const actor =

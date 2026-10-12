@@ -7,13 +7,35 @@ import {
   LabSuitesResponse,
   StartLabRunRequest,
   LabReadiness,
+  LabScenarioReadiness,
+  LabDomain,
 } from '../../api/types';
 
 const API_BASE = '/api/v1/lab';
 
+export interface ScenarioReadinessQuery {
+  domain?: LabDomain;
+  suiteId: string;
+  scenarioId: string;
+}
+
+/** Legacy shape: AIOpsLab runtime/Kubernetes readiness only, no query params. */
 export async function fetchLabReadiness(): Promise<LabReadiness> {
   const res = await fetch(`${API_BASE}/readiness`);
   if (!res.ok) throw new Error(`Failed to check lab readiness: ${res.statusText}`);
+  return res.json();
+}
+
+/**
+ * Scenario-scoped readiness: routes through the scenario's own runtime
+ * driver (Cloud/AIOpsLab or IoT/ITS simulator) and returns its own checks --
+ * e.g. an IoT scenario never depends on AIOpsLab/Kubernetes being up.
+ */
+export async function fetchScenarioReadiness(query: ScenarioReadinessQuery): Promise<LabScenarioReadiness> {
+  const params = new URLSearchParams({ suite_id: query.suiteId, scenario_id: query.scenarioId });
+  if (query.domain) params.set('domain', query.domain);
+  const res = await fetch(`${API_BASE}/readiness?${params.toString()}`);
+  if (!res.ok) throw new Error(`Failed to check scenario readiness: ${res.statusText}`);
   return res.json();
 }
 
@@ -62,8 +84,12 @@ export async function fetchLabRun(runId: string): Promise<LabRun> {
   return res.json();
 }
 
-export async function fetchActiveLabRuns(): Promise<LabRunsResponse> {
-  const res = await fetch(`${API_BASE}/runs?active=true`);
+export function fetchActiveLabRuns(): Promise<LabRunsResponse>;
+export function fetchActiveLabRuns(domain: LabDomain): Promise<LabRunsResponse>;
+export async function fetchActiveLabRuns(domain?: LabDomain): Promise<LabRunsResponse> {
+  const params = new URLSearchParams({ active: 'true' });
+  if (domain) params.set('domain', domain);
+  const res = await fetch(`${API_BASE}/runs?${params.toString()}`);
   if (!res.ok) throw new Error(`Failed to fetch active lab runs: ${res.statusText}`);
   return res.json();
 }

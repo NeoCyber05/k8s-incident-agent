@@ -23,6 +23,8 @@ export interface ChatSessionSummary {
   created_at?: string;
   updated_at?: string;
   closed_at?: string | null;
+  llm_selection?: import('../llm/types').LlmSelection | null;
+  llm_selection_revision?: number;
 }
 
 export interface SessionActor {

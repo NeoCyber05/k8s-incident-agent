@@ -3,6 +3,8 @@ import { Outlet } from 'react-router-dom';
 import { AppSidebar } from './AppSidebar';
 import { MobileNavDrawer, MobileNavigationButton } from './MobileNavDrawer';
 import { useSidebarState } from './useSidebarState';
+import { AttentionProvider } from '../features/attention/AttentionProvider';
+import { AttentionBubble } from '../features/attention/AttentionBubble';
 import './shell.css';
 
 function useMediaQuery(query: string) {
@@ -27,13 +29,16 @@ export const AppLayout: React.FC = () => {
   const isTabletRail = useMediaQuery('(max-width: 1120px)');
 
   return (
-    <div className="app-shell operations-shell" data-sidebar-collapsed={isCollapsed}>
-      <AppSidebar isCollapsed={isCollapsed} showCollapseControl={!isTabletRail} onToggleCollapsed={toggleCollapsed} />
-      <div className="operations-main">
-        <header className="mobile-shell-header"><MobileNavigationButton onOpen={() => setIsMobileDrawerOpen(true)} /><div><strong>AIOps</strong><span> · Trung tâm vận hành</span></div></header>
-        <main className="workspace"><Outlet /></main>
+    <AttentionProvider>
+      <div className="app-shell operations-shell" data-sidebar-collapsed={isCollapsed}>
+        <AppSidebar isCollapsed={isCollapsed} showCollapseControl={!isTabletRail} onToggleCollapsed={toggleCollapsed} />
+        <div className="operations-main">
+          <header className="mobile-shell-header"><MobileNavigationButton onOpen={() => setIsMobileDrawerOpen(true)} /><div><strong>AIOps</strong><span> · Trung tâm vận hành</span></div></header>
+          <main className="workspace"><Outlet /></main>
+        </div>
+        <MobileNavDrawer isOpen={isMobileDrawerOpen} onClose={() => setIsMobileDrawerOpen(false)} />
+        <AttentionBubble />
       </div>
-      <MobileNavDrawer isOpen={isMobileDrawerOpen} onClose={() => setIsMobileDrawerOpen(false)} />
-    </div>
+    </AttentionProvider>
   );
 };

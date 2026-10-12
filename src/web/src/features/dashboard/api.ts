@@ -21,26 +21,6 @@ export async function fetchDashboardOverview(params?: {
   return res.json();
 }
 
-export async function fetchCanonicalSignalRange(params: {
-  signal: 'traffic' | 'errors' | 'latency_p95' | 'saturation';
-  applicationId: string;
-  sourceId: string;
-  start: number;
-  end: number;
-  step?: string;
-}): Promise<TelemetryQueryRangeResponse> {
-  const q = new URLSearchParams({
-    application_id: params.applicationId,
-    source_id: params.sourceId,
-    start: String(params.start),
-    end: String(params.end),
-    step: params.step || '15s',
-  });
-  const res = await fetch(`${API_BASE}/telemetry/signals/${params.signal}/query_range?${q}`);
-  if (!res.ok) throw new Error(`Failed to query canonical signal: ${res.statusText}`);
-  return res.json();
-}
-
 export async function fetchTelemetryQueryRange(params: {
   query: string;
   start: number;

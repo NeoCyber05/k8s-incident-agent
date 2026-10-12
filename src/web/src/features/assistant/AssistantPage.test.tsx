@@ -10,6 +10,7 @@ import { SessionApiError } from './sessionApi';
 import { reduceAssistantEvent as reduceEvent } from './reduceAssistantEvent';
 import type { AssistantStreamEvent } from './types';
 import type { ChatSessionSummary, SessionEventItem } from './sessionTypes';
+import * as llmApi from '../llm/api';
 
 function actionEvent(
   type: AssistantStreamEvent['type'],
@@ -50,6 +51,18 @@ vi.mock('./sessionApi', () => {
     streamSession: vi.fn(),
   };
 });
+
+vi.mock('../llm/api', () => ({
+  fetchChatModelOptions: vi.fn().mockResolvedValue({
+    items: [{
+      connection_id: 'gemini', name: 'Ops Gemini', provider: 'gemini', default_model: 'gemini-flash',
+      models_source: 'catalog', models_updated_at: null,
+      models: [{ id: 'gemini-pro', name: 'Gemini Pro', vendor: 'Google', kind: 'chat' }],
+    }],
+    assistant_default: null,
+  }),
+  updateSessionModel: vi.fn(),
+}));
 
 vi.mock('../targets/api', () => ({
   fetchTargets: vi.fn().mockResolvedValue([
@@ -98,6 +111,17 @@ describe('AssistantPage', () => {
     vi.mocked(sessionApi.fetchSessions).mockResolvedValue({ items: [] });
     vi.mocked(sessionApi.fetchSessionEvents).mockResolvedValue([]);
     vi.mocked(sessionApi.streamSession).mockResolvedValue(undefined);
+    vi.mocked(llmApi.fetchChatModelOptions).mockResolvedValue({
+      items: [{
+        connection_id: 'gemini', name: 'Ops Gemini', provider: 'gemini', default_model: 'gemini-flash',
+        models_source: 'catalog', models_updated_at: null,
+        models: [{ id: 'gemini-pro', name: 'Gemini Pro', vendor: 'Google', kind: 'chat' }],
+      }],
+      assistant_default: null,
+    });
+    vi.mocked(llmApi.updateSessionModel).mockResolvedValue({
+      id: 's-model', llm_selection: null, llm_selection_revision: 8,
+    });
   });
 
   it('renders a practical empty state and suggestion buttons', () => {
@@ -162,6 +186,52 @@ describe('AssistantPage', () => {
     renderAssistant();
     fireEvent.click(screen.getByRole('button', { name: /dịch vụ có mức sử dụng cpu/i }));
     expect((screen.getByRole('textbox', { name: /yêu cầu điều tra/i }) as HTMLTextAreaElement).value).toContain('CPU');
+  });
+
+  it('pins a model chosen before the first message to that new chat only', async () => {
+    vi.mocked(sessionApi.createSession).mockResolvedValue({
+      id: 'new-chat', kind: 'ADHOC', status: 'ACTIVE', title: 'Cuộc hội thoại mới',
+      scope: { type: 'SYSTEM' }, has_operator_activity: false, last_activity_at: '2026-10-11T10:00:00Z',
+      llm_selection: { connection_id: 'gemini', model: 'gemini-pro' }, llm_selection_revision: 0,
+    });
+    vi.mocked(sessionApi.fetchSession).mockResolvedValue({
+      id: 'new-chat', kind: 'ADHOC', status: 'ACTIVE', title: 'Cuộc hội thoại mới',
+      scope: { type: 'SYSTEM' }, has_operator_activity: false, last_activity_at: '2026-10-11T10:00:00Z',
+      llm_selection: { connection_id: 'gemini', model: 'gemini-pro' }, llm_selection_revision: 0,
+    });
+
+    renderAssistant();
+    await screen.findByRole('option', { name: 'Gemini Pro · gemini-pro' });
+    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'gemini|gemini-pro' } });
+    fireEvent.change(screen.getByRole('textbox', { name: /yêu cầu điều tra/i }), {
+      target: { value: 'Kiểm tra lỗi checkout' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /gửi yêu cầu/i }));
+
+    await waitFor(() => expect(sessionApi.createSession).toHaveBeenCalledWith(
+      { type: 'SYSTEM' }, { connection_id: 'gemini', model: 'gemini-pro' },
+    ));
+    expect(llmApi.updateSessionModel).not.toHaveBeenCalled();
+  });
+
+  it('changes a session model with its revision without editing the system binding', async () => {
+    const mockSession: ChatSessionSummary = {
+      id: 's-model', kind: 'ADHOC', status: 'ACTIVE', title: 'Phiên riêng',
+      scope: { type: 'SYSTEM' }, has_operator_activity: false, last_activity_at: '2026-10-11T10:00:00Z',
+      llm_selection: null, llm_selection_revision: 7,
+    };
+    vi.mocked(sessionApi.fetchSessions).mockResolvedValue({ items: [mockSession] });
+    vi.mocked(sessionApi.fetchSession).mockResolvedValue(mockSession);
+
+    renderAssistant('/assistant/s-model');
+    await screen.findByRole('heading', { name: 'Phiên riêng' });
+    await screen.findByRole('option', { name: 'Gemini Pro · gemini-pro' });
+    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'gemini|gemini-pro' } });
+
+    await waitFor(() => expect(llmApi.updateSessionModel).toHaveBeenCalledWith(
+      's-model', { connection_id: 'gemini', model: 'gemini-pro' }, 7,
+    ));
+    expect(sessionApi.updateSessionScope).not.toHaveBeenCalled();
   });
 
   it('shows analysis activity while the streamed turn is pending', async () => {
@@ -238,7 +308,7 @@ describe('AssistantPage', () => {
 
   it('does not show environment classification copy', () => {
     renderAssistant();
-    expect(screen.getByText(/có kiểm soát phê duyệt/i)).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Tin nhắn / Yêu cầu điều tra' })).toBeInTheDocument();
     expect(screen.queryByText(/production|lab|local|sandbox|mô phỏng|fixture/i)).not.toBeInTheDocument();
   });
 

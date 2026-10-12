@@ -1,0 +1,61 @@
+/* ---------- Nav / tab attention dot ---------- */
+.sidebar-nav-link { position: relative; }
+.nav-attention-dot { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; height: 16px; padding: 0 6px 0 5px; border-radius: 999px; background: var(--danger-soft); color: var(--token-danger); font: 700 10px var(--token-mono); line-height: 1; }
+.nav-attention-dot::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.nav-attention-dot.is-predictive { background: var(--warning-soft); color: var(--token-warning); }
+.map-view-tabs .nav-attention-dot { margin-left: 2px; }
+.app-sidebar .sidebar-nav-link .nav-attention-dot,
+.app-sidebar[data-collapsed="true"] .sidebar-nav-link .nav-attention-dot { display: inline-flex; }
+.app-sidebar[data-collapsed="true"] .sidebar-nav-link .nav-attention-dot { position: absolute; top: 6px; right: 10px; width: 8px; height: 8px; padding: 0; background: currentColor; }
+.app-sidebar[data-collapsed="true"] .sidebar-nav-link .nav-attention-dot::before { display: none; }
+@media (max-width: 1120px) {
+  .app-sidebar .sidebar-nav-link .nav-attention-dot { position: absolute; top: 6px; right: 10px; width: 8px; height: 8px; padding: 0; background: currentColor; }
+  .app-sidebar .sidebar-nav-link .nav-attention-dot::before { display: none; }
+}
+
+/* ---------- Floating bubble ---------- */
+.attention-root { position: fixed; right: 20px; bottom: 20px; z-index: 900; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; pointer-events: none; }
+.attention-root > * { pointer-events: auto; }
+.attention-root.is-lifted { bottom: 96px; }
+.attention-bubble { position: relative; width: 56px; height: 56px; display: grid; place-items: center; border: 1px solid var(--token-line); border-radius: 50%; background: var(--surface); color: var(--token-muted); box-shadow: 0 6px 18px rgb(0 0 0 / 35%); cursor: pointer; }
+.attention-bubble:focus-visible { outline: 2px solid var(--token-accent); outline-offset: 3px; }
+.attention-bubble[data-tone="real"] { background: var(--token-danger); border-color: var(--token-danger); color: #fff; }
+.attention-bubble[data-tone="predictive"] { background: var(--token-warning); border-color: var(--token-warning); color: #111; }
+.attention-bubble[data-tone="error"] { color: var(--token-warning); }
+.attention-bubble[data-tone="real"]::after { content: ''; position: absolute; inset: -4px; border: 2px solid var(--token-danger); border-radius: 50%; animation: attention-pulse 1.6s ease-out infinite; }
+.attention-bubble-counts { display: flex; align-items: center; gap: 3px; font: 700 16px var(--token-mono); }
+.attention-bubble-counts i { padding: 0 4px; border-radius: 999px; background: var(--token-warning); color: #111; font-style: normal; font-size: 10px; line-height: 14px; }
+.attention-bubble[data-tone="predictive"] .attention-bubble-counts i { padding: 0; background: transparent; color: inherit; font-size: 15px; }
+
+/* ---------- Toasts ---------- */
+.attention-toasts { display: flex; flex-direction: column; gap: 8px; }
+.attention-toast { width: min(320px, calc(100vw - 40px)); padding: 10px 12px; border: 1px solid var(--token-line); border-left: 3px solid var(--token-danger); border-radius: var(--token-radius); background: var(--surface); color: var(--token-text); box-shadow: 0 8px 24px rgb(0 0 0 / 35%); animation: attention-slide-in 180ms ease-out; }
+.attention-toast[data-tone="predictive"] { border-left-color: var(--token-warning); }
+.attention-toast-heading { display: flex; align-items: center; gap: 6px; color: var(--token-danger); font-size: 11px; letter-spacing: .04em; text-transform: uppercase; }
+.attention-toast[data-tone="predictive"] .attention-toast-heading { color: var(--token-warning); }
+.attention-toast-heading span { margin-left: auto; color: var(--token-muted); text-transform: none; letter-spacing: 0; }
+.attention-toast p { margin: 6px 0 8px; font-size: 13px; line-height: 1.4; }
+.attention-toast-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.attention-toast-actions a { color: var(--token-accent); font-size: 12px; font-weight: 650; }
+.attention-toast-actions button { display: inline-flex; padding: 2px; border: 0; background: transparent; color: var(--token-muted); cursor: pointer; }
+
+/* ---------- Panel ---------- */
+.attention-panel { width: min(340px, calc(100vw - 40px)); border: 1px solid var(--token-line); border-radius: var(--token-radius); background: var(--surface); color: var(--token-text); box-shadow: 0 8px 24px rgb(0 0 0 / 35%); }
+.attention-panel header, .attention-panel footer { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; font-size: 12px; }
+.attention-panel header { border-bottom: 1px solid var(--token-line); }
+.attention-panel footer { border-top: 1px solid var(--token-line); }
+.attention-panel footer a { color: var(--token-accent); font-weight: 650; }
+.attention-panel ul { margin: 0; padding: 4px 0; list-style: none; }
+.attention-panel li a { display: flex; align-items: center; gap: 8px; padding: 8px 12px; color: var(--token-text); font-size: 12px; text-decoration: none; }
+.attention-panel li a:hover { background: var(--accent-soft); }
+.attention-panel li a > i { flex: 0 0 8px; height: 8px; border-radius: 50%; background: var(--token-danger); }
+.attention-panel li a[data-tone="predictive"] > i { background: var(--token-warning); }
+.attention-panel-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attention-tag { flex: 0 0 auto; padding: 1px 6px; border: 1px solid var(--token-line); border-radius: 999px; color: var(--token-muted); font-size: 10px; }
+.attention-tag.is-predictive { border-color: var(--token-warning); color: var(--token-warning); }
+.attention-panel-empty { margin: 0; padding: 14px 12px; color: var(--token-muted); font-size: 12px; }
+
+@keyframes attention-pulse { from { opacity: .8; transform: scale(1); } to { opacity: 0; transform: scale(1.35); } }
+@keyframes attention-slide-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .attention-bubble[data-tone="real"]::after, .attention-toast { animation: none; } }
+@media (max-width: 760px) { .attention-root { right: 12px; bottom: 12px; } .attention-root.is-lifted { bottom: 88px; } }

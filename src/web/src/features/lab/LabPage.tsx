@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowRight, MessageSquareText, Play, RotateCw, ShieldCheck } from 'lucide-react';
 import { PageHeader } from '../../components/PageHeader';
 import { StatePanel } from '../../components/StatePanel';
@@ -13,25 +13,34 @@ import {
   fetchLabRun,
   fetchLabScenarios,
   fetchLabSuites,
+  fetchScenarioReadiness,
   recoverLabRun,
   startLabRun,
 } from './api';
-import { LabReadiness, LabRun, LabRunReceipt, LabScenario } from '../../api/types';
+import { LabDomain, LabProgressEvent, LabReadiness, LabRun, LabRunReceipt, LabScenario, LabSuite } from '../../api/types';
+import {
+  resolveIdempotencyKey,
+  scenarioKeyOf,
+  sourceLabel,
+  sourceLabelTone,
+  type IdempotencyState,
+} from './demoModel';
+import { ScenarioStory } from './ScenarioStory';
+import { RunTimeline } from './RunTimeline';
+import { RunEvidence } from './RunEvidence';
 import './lab.css';
 
 const TERMINAL_RUN_STATES = ['COMPLETED', 'FAILED', 'TIMED_OUT', 'CANCELLED'];
 const HELD_RUN_STATE = 'AWAITING_MANUAL_RECOVERY';
 
-type ProvenanceLabel = 'Fixture benchmark' | 'Telemetry-backed run';
+function getSuiteDomain(suite?: LabSuite): LabDomain {
+  if (!suite) return 'cloud';
+  if (suite.domain) return suite.domain;
+  if (suite.suite_id.includes('iot') || suite.suite_id.includes('predictive')) return 'iot';
+  return 'cloud';
+}
+
 type RunBadgeLabel = 'queued' | 'running' | 'held' | 'completed' | 'failed';
-
-function provenanceLabel(mode: string | undefined): ProvenanceLabel {
-  return mode === 'telemetry' ? 'Telemetry-backed run' : 'Fixture benchmark';
-}
-
-function provenanceTone(mode: string | undefined): StatusBadgeTone {
-  return mode === 'telemetry' ? 'warning' : 'info';
-}
 
 function runBadge(state: string): { label: RunBadgeLabel; tone: StatusBadgeTone } {
   const normalized = state.toUpperCase();
@@ -65,11 +74,18 @@ function severityTone(severity: string): StatusBadgeTone {
   return 'info';
 }
 
+interface PrerequisiteItem {
+  id: string;
+  label: string;
+  value: string;
+  met: boolean;
+}
+
 function telemetryPrerequisites(
   scenario: LabScenario,
   environmentInput: string,
   readiness: LabReadiness | undefined,
-) {
+): PrerequisiteItem[] {
   const applicationId = scenario.application_id?.trim() ?? '';
   const environment = environmentInput.trim();
   return [
@@ -101,10 +117,9 @@ function telemetryPrerequisites(
 }
 
 export const LabPage: React.FC = () => {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [selectedSuiteId, setSelectedSuiteId] = useState<string>('');
   const [selectedScenarioId, setSelectedScenarioId] = useState<string>('');
-  const [selectedApp, setSelectedApp] = useState<string>('all');
-  const [selectedMode, setSelectedMode] = useState<string>('all');
   const [environmentOverride, setEnvironmentOverride] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [runReceipt, setRunReceipt] = useState<LabRunReceipt | null>(null);
@@ -112,6 +127,9 @@ export const LabPage: React.FC = () => {
   const [manualInvestigation, setManualInvestigation] = useState<boolean>(false);
   const [isRecovering, setIsRecovering] = useState<boolean>(false);
   const [recoverError, setRecoverError] = useState<string | null>(null);
+  const idempotencyRef = useRef<IdempotencyState | null>(null);
+
+  const runIdFromUrl = searchParams.get('run');
 
   const { data: readiness } = useQuery({
     queryKey: ['lab-readiness'],
@@ -119,15 +137,30 @@ export const LabPage: React.FC = () => {
     refetchInterval: 10_000,
   });
 
-  // Resume an in-flight run (e.g. a held manual investigation) after navigating away.
-  const { data: activeRunsData } = useQuery({
-    queryKey: ['lab-runs-active'],
-    queryFn: fetchActiveLabRuns,
-    enabled: !runReceipt,
+  const {
+    data: suitesData,
+    isLoading: isSuitesLoading,
+    error: suitesError,
+    refetch: refetchSuites,
+    isFetching: isSuitesFetching,
+  } = useQuery({
+    queryKey: ['lab-suites'],
+    queryFn: fetchLabSuites,
   });
-  const trackedRunId = runReceipt
-    ? (runReceipt.execution_mode === 'telemetry' ? runReceipt.run_id : undefined)
-    : activeRunsData?.items[0]?.run_id;
+
+  const suites = suitesData?.items ?? [];
+  const activeSuiteId = selectedSuiteId || suites[0]?.suite_id || '';
+  const activeSuite = suites.find((suite) => suite.suite_id === activeSuiteId) ?? suites[0];
+  const domain: LabDomain = getSuiteDomain(activeSuite);
+
+  const { data: activeRunsData } = useQuery({
+    queryKey: ['lab-runs-active', domain],
+    queryFn: () => fetchActiveLabRuns(domain),
+    enabled: !runIdFromUrl && !runReceipt,
+  });
+
+  const trackedRunId = runIdFromUrl
+    ?? (runReceipt ? runReceipt.run_id : activeRunsData?.items[0]?.run_id);
 
   const {
     data: activeRun,
@@ -145,20 +178,6 @@ export const LabPage: React.FC = () => {
   });
 
   const {
-    data: suitesData,
-    isLoading: isSuitesLoading,
-    error: suitesError,
-    refetch: refetchSuites,
-    isFetching: isSuitesFetching,
-  } = useQuery({
-    queryKey: ['lab-suites'],
-    queryFn: fetchLabSuites,
-  });
-
-  const suites = suitesData?.items ?? [];
-  const activeSuiteId = selectedSuiteId || suites[0]?.suite_id || '';
-
-  const {
     data: scenariosData,
     isLoading: isScenariosLoading,
     error: scenariosError,
@@ -171,27 +190,15 @@ export const LabPage: React.FC = () => {
   });
 
   const scenarios = scenariosData?.items ?? [];
-  const telemetryScenarios = scenarios.filter((scenario) => scenario.execution_mode === 'telemetry');
-
-  const appCategories = useMemo(
-    () => ['all', ...Array.from(new Set(scenarios.map((scenario) => scenario.public_metadata.application)))],
+  // Only telemetry scenarios are displayed and runnable; fixtures are excluded
+  const activeScenarios = useMemo(
+    () => scenarios.filter((scenario) => scenario.execution_mode === 'telemetry'),
     [scenarios],
   );
 
-  const filteredScenarios = scenarios.filter((scenario) => {
-    const appMatch = selectedApp === 'all' || scenario.public_metadata.application === selectedApp;
-    const modeMatch = selectedMode === 'all' || scenario.execution_mode === selectedMode;
-    return appMatch && modeMatch;
-  });
-
   const currentScenario: LabScenario | undefined =
-    filteredScenarios.find((scenario) => scenario.scenario_id === selectedScenarioId) ?? filteredScenarios[0];
+    activeScenarios.find((scenario) => scenario.scenario_id === selectedScenarioId) ?? activeScenarios[0];
   const environmentInput = environmentOverride ?? currentScenario?.public_metadata.environment ?? '';
-  const quickScenario = telemetryScenarios.find((scenario) => scenario.scenario_id === selectedScenarioId) ?? telemetryScenarios[0];
-  const quickEnvironment = quickScenario?.public_metadata.environment ?? '';
-  const quickPrerequisites = quickScenario
-    ? telemetryPrerequisites(quickScenario, quickEnvironment, readiness) : [];
-  const canQuickStart = Boolean(quickScenario) && !isSubmitting && quickPrerequisites.every((item) => item.met);
 
   useEffect(() => {
     const visibleId = currentScenario?.scenario_id ?? '';
@@ -200,15 +207,36 @@ export const LabPage: React.FC = () => {
     setEnvironmentOverride(null);
   }, [currentScenario?.scenario_id, selectedScenarioId]);
 
-  const prerequisites =
-    currentScenario?.execution_mode === 'telemetry'
-      ? telemetryPrerequisites(currentScenario, environmentInput, readiness)
-      : [];
+  const { data: scenarioReadinessData } = useQuery({
+    queryKey: ['lab-scenario-readiness', domain, currentScenario?.suite_id, currentScenario?.scenario_id],
+    queryFn: () => fetchScenarioReadiness({
+      domain,
+      suiteId: currentScenario!.suite_id,
+      scenarioId: currentScenario!.scenario_id,
+    }),
+    enabled: Boolean(currentScenario) && domain === 'iot',
+  });
+
+  const isIotScenario = domain === 'iot';
+  const iotReadinessLoading = isIotScenario && scenarioReadinessData === undefined;
+
+  const prerequisites: PrerequisiteItem[] = !currentScenario
+    ? []
+    : isIotScenario
+      ? (scenarioReadinessData?.checks ?? []).map((check) => ({
+          id: check.key,
+          label: check.key,
+          value: check.message,
+          met: check.met,
+        }))
+      : telemetryPrerequisites(currentScenario, environmentInput, readiness);
+
   const missingPrerequisite = prerequisites.some((item) => !item.met);
   const canStart =
     Boolean(currentScenario) &&
     !isSubmitting &&
-    (currentScenario?.execution_mode === 'fixture' || !missingPrerequisite);
+    !missingPrerequisite &&
+    !iotReadinessLoading;
 
   const handleRetryCatalogue = () => {
     void refetchSuites();
@@ -219,15 +247,29 @@ export const LabPage: React.FC = () => {
     if (!scenario || isSubmitting) return;
     setIsSubmitting(true);
     setRunReceipt(null);
+
+    const scenarioKey = scenarioKeyOf(scenario);
+    const isRetryOfSameScenario = Boolean(runError) && idempotencyRef.current?.scenarioKey === scenarioKey;
+    const previousRunCleanedUp = !activeRun || TERMINAL_RUN_STATES.includes(activeRun.state);
+    const resolvedIdempotency = resolveIdempotencyKey(idempotencyRef.current, scenarioKey, {
+      retry: isRetryOfSameScenario,
+      previousRunCleanedUp,
+    });
+    idempotencyRef.current = resolvedIdempotency;
+
     setRunError(null);
     try {
       const receipt = await startLabRun({
         suite_id: scenario.suite_id,
         scenario_id: scenario.scenario_id,
         environment: selectedEnvironment.trim() || undefined,
-        ...(manualInvestigation && scenario.execution_mode === 'telemetry' ? { manual_investigation: true } : {}),
+        idempotency_key: resolvedIdempotency.key,
+        ...(manualInvestigation ? { manual_investigation: true } : { hold_for_demo: true }),
       });
       setRunReceipt(receipt);
+      const next = new URLSearchParams(searchParams);
+      next.set('run', receipt.run_id);
+      setSearchParams(next);
     } catch (err) {
       setRunError((err as Error).message || 'Kích hoạt benchmark thất bại.');
     } finally {
@@ -251,18 +293,25 @@ export const LabPage: React.FC = () => {
   const isLoading = isSuitesLoading || (Boolean(activeSuiteId) && isScenariosLoading && scenarios.length === 0);
   const fetchError = suitesError || scenariosError;
   const isRefreshing = isSuitesFetching || isScenariosFetching;
-  const fixtureCount = scenarios.filter((scenario) => scenario.execution_mode === 'fixture').length;
-  const telemetryCount = scenarios.filter((scenario) => scenario.execution_mode === 'telemetry').length;
-  const displayedRunState = activeRun?.state ?? (runReceipt?.execution_mode === 'fixture' ? 'COMPLETED' : runReceipt ? 'QUEUED' : null);
-  const displayedRunMode = activeRun?.execution_mode ?? runReceipt?.execution_mode;
+  const displayedRunState = activeRun?.state ?? (runReceipt ? 'QUEUED' : null);
   const runBadgeView = displayedRunState ? runBadge(displayedRunState) : null;
+  const runProvenance = activeRun
+    ? { execution_mode: activeRun.execution_mode, domain: activeRun.domain }
+    : runReceipt
+      ? { execution_mode: runReceipt.execution_mode, domain: currentScenario?.domain }
+      : null;
+  const progressEvents: LabProgressEvent[] = activeRun?.progress ?? activeRun?.progress_events ?? [];
+  const baselineObservation = activeRun?.observations?.baseline ?? activeRun?.baseline_observation ?? null;
+  const currentObservation = activeRun?.observations?.current ?? activeRun?.current_observation ?? null;
+  const hasObservations = Boolean(baselineObservation || currentObservation);
+
+  const cloudSuites = suites.filter((s) => getSuiteDomain(s) === 'cloud');
+  const iotSuites = suites.filter((s) => getSuiteDomain(s) === 'iot');
 
   return (
     <div className="lab-page">
       <PageHeader
-        eyebrow="Vận hành"
         title="Mô phỏng"
-        description="Chọn một kịch bản lỗi rồi inject một lần. Các dịch vụ tiếp tục chạy; hệ thống theo dõi tín hiệu, phát hiện, RCA và khôi phục theo luồng thực tế."
         actions={
           <button
             type="button"
@@ -276,57 +325,11 @@ export const LabPage: React.FC = () => {
         }
       />
 
-      {selectedMode !== 'fixture' && telemetryScenarios.length > 0 ? (
-        <section className="lab-inject-bar" aria-label="Chọn lỗi inject">
-          <div className="lab-field">
-            <label htmlFor="lab-fault-select">Chọn lỗi để inject</label>
-            <select
-              id="lab-fault-select"
-              className="select"
-              aria-label="Chọn lỗi để inject"
-              value={quickScenario.scenario_id}
-              onChange={(event) => {
-                setSelectedApp('all');
-                setSelectedMode('telemetry');
-                setSelectedScenarioId(event.target.value);
-                setEnvironmentOverride(null);
-              }}
-            >
-              {telemetryScenarios.map((scenario) => (
-                <option key={scenario.scenario_id} value={scenario.scenario_id}>
-                  {scenario.public_metadata.application}: {scenario.public_metadata.fault_type} ({scenario.public_metadata.service})
-                </option>
-              ))}
-            </select>
-          </div>
-          <button
-            type="button"
-            className="button button-primary"
-            onClick={() => void handleStartRun(quickScenario, quickEnvironment)}
-            disabled={!canQuickStart}
-          >
-            {isSubmitting ? <RotateCw size={15} className="is-spinning" /> : <Play size={15} />}
-            <span>{isSubmitting ? 'Đang inject…' : 'Inject lỗi đã chọn'}</span>
-          </button>
-          <label className="lab-manual-toggle">
-            <input
-              type="checkbox"
-              checked={manualInvestigation}
-              onChange={(event) => setManualInvestigation(event.target.checked)}
-            />
-            <span>Điều tra thủ công: giữ lỗi, không chạy RCA tự động</span>
-          </label>
-          <p>Ứng dụng tiếp tục chạy. Mỗi lần chỉ inject lỗi đang chọn.</p>
-        </section>
-      ) : null}
-
       <section aria-label="Tóm tắt mô phỏng">
         <StatusSummary
           items={[
             { label: 'Bộ mô phỏng', value: suites.length },
-            { label: 'Kịch bản', value: scenarios.length },
-            { label: 'Fixture', value: fixtureCount },
-            { label: 'Telemetry', value: telemetryCount },
+            { label: 'Kịch bản khả dụng', value: activeScenarios.length },
           ]}
         />
       </section>
@@ -342,7 +345,11 @@ export const LabPage: React.FC = () => {
               {runBadgeView && !isActiveRunError ? (
                 <StatusBadge tone={runBadgeView.tone}>{runBadgeView.label}</StatusBadge>
               ) : null}
-              <StatusBadge tone={provenanceTone(displayedRunMode)}>{provenanceLabel(displayedRunMode)}</StatusBadge>
+              {runProvenance ? (
+                <StatusBadge tone={sourceLabelTone(sourceLabel(runProvenance))}>
+                  {sourceLabel(runProvenance)}
+                </StatusBadge>
+              ) : null}
             </div>
           </div>
           {runReceipt ? (
@@ -365,6 +372,14 @@ export const LabPage: React.FC = () => {
           {activeRun ? (
             <>
               <p className="lab-run-copy">Khôi phục: {activeRun.recovery_status}</p>
+              {progressEvents.length > 0 ? <RunTimeline events={progressEvents} /> : null}
+              {hasObservations || activeRun.prediction_evidence ? (
+                <RunEvidence
+                  baseline={baselineObservation}
+                  current={currentObservation}
+                  prediction={activeRun.prediction_evidence}
+                />
+              ) : null}
               <dl className="lab-run-transitions">
                 {activeRun.transitions.slice(-12).map((transition) => (
                   <div className="lab-fact" key={`${transition.state}-${transition.at}`}>
@@ -432,7 +447,6 @@ export const LabPage: React.FC = () => {
       ) : null}
 
       <section className="lab-catalogue" aria-label="Danh mục kịch bản mô phỏng">
-        <p className="lab-selection-help">Mỗi lần chạy chỉ inject lỗi đang chọn. Chọn chế độ Telemetry để tác động lên ứng dụng đang chạy.</p>
         <Toolbar>
           <div className="lab-filters">
             {suites.length > 0 ? (
@@ -445,49 +459,37 @@ export const LabPage: React.FC = () => {
                   value={activeSuiteId}
                   onChange={(event) => {
                     setSelectedSuiteId(event.target.value);
-                    setSelectedApp('all');
-                    setSelectedMode('all');
+                    setSelectedScenarioId('');
                     setEnvironmentOverride(null);
                   }}
                 >
-                  {suites.map((suite) => (
-                    <option key={suite.suite_id} value={suite.suite_id}>
-                      {suite.name} ({suite.scenario_count})
-                    </option>
-                  ))}
+                  {cloudSuites.length > 0 && iotSuites.length > 0 ? (
+                    <>
+                      <optgroup label="Cloud Services">
+                        {cloudSuites.map((suite) => (
+                          <option key={suite.suite_id} value={suite.suite_id}>
+                            {suite.name} ({suite.scenario_count})
+                          </option>
+                        ))}
+                      </optgroup>
+                      <optgroup label="Hạ tầng IoT">
+                        {iotSuites.map((suite) => (
+                          <option key={suite.suite_id} value={suite.suite_id}>
+                            {suite.name} ({suite.scenario_count})
+                          </option>
+                        ))}
+                      </optgroup>
+                    </>
+                  ) : (
+                    suites.map((suite) => (
+                      <option key={suite.suite_id} value={suite.suite_id}>
+                        {suite.name} ({suite.scenario_count})
+                      </option>
+                    ))
+                  )}
                 </select>
               </div>
             ) : null}
-            <div className="lab-field">
-              <label htmlFor="lab-app-filter">Ứng dụng</label>
-              <select
-                id="lab-app-filter"
-                className="select"
-                aria-label="Lọc theo ứng dụng"
-                value={selectedApp}
-                onChange={(event) => setSelectedApp(event.target.value)}
-              >
-                {appCategories.map((app) => (
-                  <option key={app} value={app}>
-                    {app === 'all' ? 'Tất cả ứng dụng' : app}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="lab-field">
-              <label htmlFor="lab-mode-filter">Chế độ</label>
-              <select
-                id="lab-mode-filter"
-                className="select"
-                aria-label="Lọc theo chế độ"
-                value={selectedMode}
-                onChange={(event) => setSelectedMode(event.target.value)}
-              >
-                <option value="all">Mọi chế độ</option>
-                <option value="fixture">Fixture</option>
-                <option value="telemetry">Telemetry</option>
-              </select>
-            </div>
           </div>
         </Toolbar>
 
@@ -512,18 +514,18 @@ export const LabPage: React.FC = () => {
           />
         ) : null}
 
-        {!isLoading && !fetchError && filteredScenarios.length === 0 ? (
+        {!isLoading && !fetchError && activeScenarios.length === 0 ? (
           <StatePanel
             state="empty"
             title="Không có kịch bản"
-            description="Catalogue hiện trống hoặc bộ lọc không khớp kịch bản nào."
+            description="Catalogue hiện trống hoặc không có kịch bản khả dụng nào."
           />
         ) : null}
 
-        {!isLoading && !fetchError && filteredScenarios.length > 0 ? (
+        {!isLoading && !fetchError && activeScenarios.length > 0 ? (
           <div className="lab-layout">
             <ul className="lab-scenario-list" aria-label="Danh sách kịch bản">
-              {filteredScenarios.map((scenario) => {
+              {activeScenarios.map((scenario) => {
                 const isSelected = currentScenario?.scenario_id === scenario.scenario_id;
                 return (
                   <li key={scenario.scenario_id}>
@@ -538,8 +540,8 @@ export const LabPage: React.FC = () => {
                     >
                       <div className="lab-item-head">
                         <strong>{scenario.public_metadata.name}</strong>
-                        <StatusBadge tone={provenanceTone(scenario.execution_mode)}>
-                          {provenanceLabel(scenario.execution_mode)}
+                        <StatusBadge tone={sourceLabelTone(sourceLabel(scenario))}>
+                          {sourceLabel(scenario)}
                         </StatusBadge>
                       </div>
                       <span className="lab-item-meta">
@@ -578,10 +580,6 @@ export const LabPage: React.FC = () => {
                       <dd className="mono">{currentScenario.public_metadata.fault_type}</dd>
                     </div>
                     <div className="lab-fact">
-                      <dt>Chế độ thực thi</dt>
-                      <dd className="mono">{currentScenario.execution_mode}</dd>
-                    </div>
-                    <div className="lab-fact">
                       <dt>Tín hiệu</dt>
                       <dd className="mono">{currentScenario.signal_family}</dd>
                     </div>
@@ -593,75 +591,68 @@ export const LabPage: React.FC = () => {
                       <dt>Problem ID</dt>
                       <dd className="mono">{currentScenario.public_metadata.problem_id}</dd>
                     </div>
+                    <div className="lab-fact">
+                      <dt>Nguồn dữ liệu</dt>
+                      <dd>
+                        <StatusBadge tone={sourceLabelTone(sourceLabel(currentScenario))}>
+                          {sourceLabel(currentScenario)}
+                        </StatusBadge>
+                      </dd>
+                    </div>
                   </dl>
 
-                  {currentScenario.execution_mode === 'telemetry' ? (
-                    <section className="lab-prerequisites" aria-label="Điều kiện tiên quyết">
-                      <h3>Điều kiện tiên quyết</h3>
-                      <dl className="lab-prerequisite-list">
-                        {prerequisites.map((item) => (
-                          <div className="lab-prerequisite" key={item.id}>
-                            <dt>{item.label}</dt>
-                            <dd>
-                              {item.value}{' '}
-                              <StatusBadge tone={item.met ? 'success' : 'warning'}>
-                                {item.met ? 'Sẵn sàng' : 'Thiếu'}
-                              </StatusBadge>
-                            </dd>
-                          </div>
-                        ))}
-                      </dl>
-                      {missingPrerequisite ? (
-                        <StatePanel
-                          state="insufficient"
-                          title="Thiếu điều kiện tiên quyết"
-                          description="Kịch bản telemetry cần ứng dụng đã đăng ký và môi trường thực thi trước khi kích hoạt."
-                        />
-                      ) : null}
-                    </section>
-                  ) : null}
+                  {currentScenario.explanation ? <ScenarioStory explanation={currentScenario.explanation} /> : null}
+
+                  <section className="lab-prerequisites" aria-label="Điều kiện tiên quyết">
+                    <h3>Điều kiện tiên quyết</h3>
+                    <dl className="lab-prerequisite-list">
+                      {prerequisites.map((item) => (
+                        <div className="lab-prerequisite" key={item.id}>
+                          <dt>{item.label}</dt>
+                          <dd>
+                            {item.value}{' '}
+                            <StatusBadge tone={item.met ? 'success' : 'warning'}>
+                              {item.met ? 'Sẵn sàng' : 'Thiếu'}
+                            </StatusBadge>
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+                    {missingPrerequisite ? (
+                      <StatePanel
+                        state="insufficient"
+                        title="Thiếu điều kiện tiên quyết"
+                        description={
+                          isIotScenario
+                            ? 'Kịch bản IoT cần bộ mô phỏng ITS và các thiết bị liên quan sẵn sàng trước khi kích hoạt.'
+                            : 'Kịch bản cần ứng dụng đã đăng ký và môi trường thực thi trước khi kích hoạt.'
+                        }
+                      />
+                    ) : null}
+                  </section>
 
                   <div className="lab-run-control">
+                    <label className="lab-manual-toggle">
+                      <input
+                        type="checkbox"
+                        checked={manualInvestigation}
+                        onChange={(event) => setManualInvestigation(event.target.checked)}
+                      />
+                      <span>Điều tra thủ công: giữ lỗi, không chạy RCA tự động</span>
+                    </label>
                     <div className="lab-run-row">
-                      {currentScenario.execution_mode === 'fixture' ? (
-                        <div className="lab-field">
-                          <label htmlFor="lab-env-input">Môi trường thực thi (tùy chọn)</label>
-                          <input
-                            id="lab-env-input"
-                            aria-label="Môi trường thực thi"
-                            className="select"
-                            value={environmentInput}
-                            onChange={(event) => setEnvironmentOverride(event.target.value)}
-                            placeholder="ví dụ staging"
-                          />
-                        </div>
-                      ) : null}
-                      {currentScenario.execution_mode === 'fixture' ? (
-                        <button
-                          type="button"
-                          className="button button-primary"
-                          onClick={() => void handleStartRun()}
-                          disabled={!canStart}
-                        >
-                          {isSubmitting ? <RotateCw size={15} className="is-spinning" /> : <Play size={15} />}
-                          <span>{isSubmitting ? 'Đang chạy…' : 'Chạy fixture'}</span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="button button-primary"
-                          onClick={() => void handleStartRun()}
-                          disabled={!canStart}
-                        >
-                          {isSubmitting ? <RotateCw size={15} className="is-spinning" /> : <Play size={15} />}
-                          <span>{isSubmitting ? 'Đang inject…' : 'Inject kịch bản này'}</span>
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        className="button button-primary"
+                        onClick={() => void handleStartRun()}
+                        disabled={!canStart}
+                      >
+                        {isSubmitting ? <RotateCw size={15} className="is-spinning" /> : <Play size={15} />}
+                        <span>{isSubmitting ? 'Đang inject…' : 'Inject kịch bản này'}</span>
+                      </button>
                     </div>
                     <p className="lab-run-note">
-                      {currentScenario.execution_mode === 'telemetry'
-                        ? 'Telemetry-backed run chờ tín hiệu từ Prometheus và Alertmanager. Không tạo cảnh báo giả.'
-                        : 'Fixture benchmark tạo chứng cứ chuẩn hóa. Kết quả không phải bằng chứng production.'}
+                      Mô phỏng kích hoạt tín hiệu thời gian thực từ Prometheus và Alertmanager. Không tạo cảnh báo giả.
                     </p>
                   </div>
                 </>
