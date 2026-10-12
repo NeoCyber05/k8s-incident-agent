@@ -3,9 +3,10 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 import pytest
+from tests.mongo_seed import seed, fetch, flush
+from aiops_its.platform_kernel.mongo import commit_unit
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from aiops_its.apps.api import create_app
 from aiops_its.integrations.models import (
@@ -17,7 +18,6 @@ from aiops_its.integrations.models import (
     ProviderOperationModel,
 )
 from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.database import Base
 
 
 ADMIN_TOKEN = "integration-admin-test-token"
@@ -25,21 +25,17 @@ AUTH = {"Authorization": f"Bearer {ADMIN_TOKEN}"}
 
 
 @pytest.fixture
-async def integration_client(monkeypatch):
+async def integration_client(mongo_session_factory, monkeypatch):
     monkeypatch.setattr(settings, "INTEGRATIONS_ADMIN_TOKEN", ADMIN_TOKEN)
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+    factory = mongo_session_factory
     with TestClient(create_app(factory)) as client:
         yield client, factory
-    await engine.dispose()
 
 
 async def _seed_provider(factory, provider_id: str = "prometheus", version: str = "1.0.0") -> None:
     now = datetime.now(timezone.utc)
     async with factory() as session:
-        session.add(
+        await seed(session, 
             ProviderCatalogEntryModel(
                 provider_id=provider_id,
                 version=version,
@@ -55,13 +51,13 @@ async def _seed_provider(factory, provider_id: str = "prometheus", version: str 
                 updated_at=now,
             )
         )
-        await session.commit()
+        await flush(session)
 
 
 async def _mark_installed(factory, provider_id: str, version: str = "1.0.0") -> None:
     now = datetime.now(timezone.utc)
     async with factory() as session:
-        installation = await session.get(ProviderInstallationModel, provider_id)
+        installation = await fetch(session, ProviderInstallationModel, provider_id)
         if installation is None:
             installation = ProviderInstallationModel(
                 provider_id=provider_id,
@@ -73,13 +69,13 @@ async def _mark_installed(factory, provider_id: str, version: str = "1.0.0") -> 
                 created_at=now,
                 updated_at=now,
             )
-            session.add(installation)
+            await seed(session, installation)
         else:
             installation.installed_version = version
             installation.desired_version = version
             installation.status = "INSTALLED"
             installation.enabled = True
-        await session.commit()
+        await flush(session)
 
 
 def test_all_integration_routes_require_the_admin_bearer_token(integration_client) -> None:
@@ -157,9 +153,9 @@ async def test_upgrade_rollback_and_disable_mutations_return_queued_operations(
     await _seed_provider(factory, version="2.0.0")
     await _mark_installed(factory, "prometheus", "1.0.0")
     async with factory() as session:
-        installation = await session.get(ProviderInstallationModel, "prometheus")
+        installation = await fetch(session, ProviderInstallationModel, "prometheus")
         installation.previous_version = "1.0.0"
-        await session.commit()
+        await flush(session)
 
     requests = (
         ("upgrade", {"version": "2.0.0", "idempotency_key": "upgrade-1"}, "UPGRADE"),
@@ -225,7 +221,7 @@ async def test_connection_crud_and_test_never_serialize_secret_payloads(integrat
         }
     }
     async with factory() as session:
-        stored = await session.get(ProviderConnectionModel, "prometheus-prod")
+        stored = await fetch(session, ProviderConnectionModel, "prometheus-prod")
     assert stored.parameters == {"url": "https://prometheus.internal"}
     assert stored.encrypted_secrets["bearer_token"]["ciphertext_b64"] == encrypted["ciphertext_b64"]
     assert stored.secret_metadata == created.json()["secrets"]
@@ -318,4 +314,4 @@ async def test_operation_health_audit_and_connection_update_delete_shapes(integr
     assert audit.json()["total"] >= 3
     assert deleted.status_code == 204
     async with factory() as session:
-        assert await session.get(ProviderConnectionModel, "prometheus-prod") is None
+        assert await fetch(session, ProviderConnectionModel, "prometheus-prod") is None

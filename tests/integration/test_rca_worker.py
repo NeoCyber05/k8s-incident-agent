@@ -2,13 +2,13 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from tests.mongo_seed import flush
+from aiops_its.platform_kernel.mongo import commit_unit
 
 from aiops_its.alerts.domain import AlertRecord
 from aiops_its.alerts.events import AlertRaisedV1
 from aiops_its.alerts.repository import AlertRepository
 from aiops_its.apps.rca_worker import RcaWorker
-from aiops_its.platform_kernel.database import Base
 from aiops_its.platform_kernel.events import EventEnvelope
 from aiops_its.rca.domain import EvidenceReference, RcaRun, RcaState
 from aiops_its.rca.evidence import EvidenceBundle, EvidenceItem
@@ -18,17 +18,10 @@ from aiops_its.rca.service import RcaService
 
 
 @pytest.fixture
-async def test_session_factory():
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+async def test_session_factory(mongo_session_factory):
+    factory = mongo_session_factory
     yield factory
 
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
-    await engine.dispose()
 
 
 @pytest.fixture
@@ -82,7 +75,7 @@ async def test_rca_worker_processes_alert_event(test_session_factory, valid_llm_
         )
         alert.id = alert_id
         await AlertRepository(session).save(alert)
-        await session.commit()
+        await flush(session)
 
     envelope = EventEnvelope[AlertRaisedV1](
         event_id="evt-w-1",
@@ -106,6 +99,7 @@ async def test_rca_worker_processes_alert_event(test_session_factory, valid_llm_
         session_factory=test_session_factory,
         evidence_collector=collector,
         llm_provider=fake_llm,
+        use_langgraph=False,
     )
 
     await worker.process_alert_envelope(envelope)
@@ -139,7 +133,7 @@ async def test_rca_trace_steps_are_visible_before_the_run_completes(test_session
 
         run = RcaRun.create(alert_id=alert_id, analysis_version=1)
         await RcaRepository(session).save_run(run)
-        await session.commit()
+        await flush(session)
         run_id = run.id
 
     collector = MockCollector()

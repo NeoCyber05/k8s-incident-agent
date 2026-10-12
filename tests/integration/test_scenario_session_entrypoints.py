@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from aiops_its.actions.domain import ActionProposalSource, ActionState, TargetRef
 from aiops_its.actions.executors.aiopslab import AIOpsLabActionExecutor
@@ -12,7 +11,6 @@ from aiops_its.actions.executors.base import ExecutorRequest
 from aiops_its.actions.service import ActionService
 from aiops_its.agent.benchmark.runner import run_problem
 from aiops_its.apps.action_runner import create_action_runner_app
-from aiops_its.platform_kernel.database import Base
 
 import aiops_its.actions.models  # noqa: F401
 
@@ -58,14 +56,10 @@ def fake_runtime() -> FakeScenarioRuntime:
 
 
 @pytest.fixture
-async def db_session():
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+async def db_session(mongo_session_factory):
+    factory = mongo_session_factory
     async with factory() as session:
         yield session
-    await engine.dispose()
 
 
 @pytest.fixture

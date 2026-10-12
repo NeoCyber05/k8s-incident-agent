@@ -1,18 +1,17 @@
 from __future__ import annotations
 
-import asyncio
 from datetime import datetime, timedelta, timezone
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+import httpx
 
-from aiops_its.alerts.domain import compute_alert_content_hash
-from aiops_its.alerts.persistence import AlertRecordModel
+from aiops_its.alerts.domain import AlertRecord, AlertStatus
+from aiops_its.alerts.repository import AlertRepository
 from aiops_its.its.api import its_router
 from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.database import Base, get_db_session
+from aiops_its.platform_kernel.mongo import get_mongo_database
 
 
 @pytest.fixture
@@ -47,56 +46,36 @@ def test_heatmap_hidden_when_module_disabled(client, monkeypatch):
 
 
 @pytest.fixture
-def db_client(monkeypatch):
+async def db_client(monkeypatch, mongo_db):
     monkeypatch.setattr(settings, "ITS_MODULE_ENABLED", True)
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
 
-    async def create() -> None:
-        async with engine.begin() as connection:
-            await connection.run_sync(Base.metadata.create_all)
-
-    asyncio.run(create())
-    factory = async_sessionmaker(engine, expire_on_commit=False)
-
-    async def session():
-        async with factory() as db:
-            yield db
-
-    def make_alert(suffix: str, device_id: str) -> AlertRecordModel:
-        labels = {"domain": "its", "device_id": device_id}
-        return AlertRecordModel(
+    def make_alert(suffix: str, device_id: str) -> AlertRecord:
+        return AlertRecord(
             id=f"alert-{suffix}",
             fingerprint=f"fp-{suffix}",
             alert_name="its_device_offline",
             service="its",
             environment="test",
             severity="critical",
-            status="firing",
+            status=AlertStatus.FIRING,
             starts_at=datetime.now(timezone.utc) - timedelta(hours=1),
-            labels=labels,
+            labels={"domain": "its", "device_id": device_id},
             annotations={},
-            content_hash=compute_alert_content_hash(
-                severity="critical", service="its", environment="test", labels=labels, annotations={}
-            ),
         )
 
-    async def seed() -> None:
-        async with factory() as db:
-            db.add(make_alert("1", "CAM-01"))
-            db.add(make_alert("2", "CAM-01"))
-            await db.commit()
-
-    asyncio.run(seed())
+    repository = AlertRepository(mongo_db)
+    await repository.save(make_alert("1", "CAM-01"))
+    await repository.save(make_alert("2", "CAM-01"))
 
     app = FastAPI()
     app.include_router(its_router)
-    app.dependency_overrides[get_db_session] = session
-    yield TestClient(app)
-    asyncio.run(engine.dispose())
+    app.dependency_overrides[get_mongo_database] = lambda: mongo_db
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http:
+        yield http
 
 
-def test_heatmap_returns_alert_counts_per_node(db_client):
-    body = db_client.get("/api/v1/its/heatmap?hours=24").json()
+async def test_heatmap_returns_alert_counts_per_node(db_client):
+    body = (await db_client.get("/api/v1/its/heatmap?hours=24")).json()
     assert body["window_hours"] == 24
     points = body["points"]
     assert points, "expected at least one heatmap point"

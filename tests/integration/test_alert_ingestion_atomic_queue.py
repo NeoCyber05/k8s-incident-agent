@@ -1,36 +1,30 @@
-"""Atomic alert ingestion: Alert + RcaRun + NotificationAttempt + wake."""
+"""Atomic alert ingestion on MongoDB: Alert + RcaRun + NotificationAttempt in one transaction.
+
+Workers are woken by change streams on the queue collections, so ingestion
+itself publishes no wake-up hints.
+"""
 
 from __future__ import annotations
 
 import copy
 import json
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 import pytest
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from pymongo.errors import OperationFailure
 
-from aiops_its.alerts.persistence import AlertRecordModel
 from aiops_its.alerts.service import AlertService
 from aiops_its.notifications.domain import NotificationPhase, NotificationState
-from aiops_its.notifications.persistence import NotificationAttemptModel
-from aiops_its.platform_kernel.database import Base
-from aiops_its.platform_kernel.work_wake import WorkKind
+from aiops_its.platform_kernel.mongo_schema import ensure_schema
+from aiops_its.mongo_collections import all_collection_specs
 from aiops_its.rca.domain import RcaState
-from aiops_its.rca.persistence import RcaRunModel
 
 
 @pytest.fixture
-async def session_factory():
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
-    yield factory
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
-    await engine.dispose()
+async def db(mongo_db):
+    await ensure_schema(mongo_db, all_collection_specs())
+    return mongo_db
 
 
 @pytest.fixture
@@ -57,246 +51,125 @@ def _with_severity(payload: dict, severity: str) -> dict:
     return cloned
 
 
-@pytest.mark.asyncio
-async def test_new_firing_enqueues_alert_rca_and_initial(session_factory, firing_payload):
-    wake = AsyncMock()
-    with patch("aiops_its.alerts.service.publish_work_wakeup", wake):
-        async with session_factory() as session:
-            response = await AlertService(session).ingest_alertmanager_payload(firing_payload)
-            assert response.accepted == 1
-
-    async with session_factory() as session:
-        alerts = (await session.execute(select(AlertRecordModel))).scalars().all()
-        runs = (await session.execute(select(RcaRunModel))).scalars().all()
-        attempts = (await session.execute(select(NotificationAttemptModel))).scalars().all()
-        assert len(alerts) == 1
-        assert len(runs) == 1
-        assert len(attempts) == 1
-        assert runs[0].state == RcaState.QUEUED.value
-        assert attempts[0].phase == NotificationPhase.INITIAL.value
-        assert attempts[0].state == NotificationState.PENDING.value
-        assert attempts[0].run_id == runs[0].id
-        assert attempts[0].alert_id == alerts[0].id
-        assert alerts[0].content_hash
-        assert alerts[0].last_seen_at is not None
-
-    wake.assert_awaited()
-    kinds = set()
-    for call in wake.await_args_list:
-        kinds.update(arg for arg in call.args[1:] if isinstance(arg, WorkKind))
-    assert kinds == {WorkKind.RCA, WorkKind.NOTIFICATION}
+async def _counts(db) -> tuple[int, int, int]:
+    return (
+        await db.alerts.count_documents({}),
+        await db.rca_runs.count_documents({}),
+        await db.notification_attempts.count_documents({}),
+    )
 
 
-@pytest.mark.asyncio
-async def test_same_firing_same_hash_updates_last_seen_only(session_factory, firing_payload):
-    async with session_factory() as session:
-        await AlertService(session).ingest_alertmanager_payload(firing_payload)
+async def test_new_firing_enqueues_alert_rca_and_initial(db, firing_payload):
+    response = await AlertService(db).ingest_alertmanager_payload(firing_payload)
+    assert response.accepted == 1
 
-    async with session_factory() as session:
-        first = (await session.execute(select(AlertRecordModel))).scalar_one()
-        first_hash = first.content_hash
-        first_seen = first.last_seen_at
-        first_version = first.version
-
-    wake = AsyncMock()
-    with patch("aiops_its.alerts.service.publish_work_wakeup", wake):
-        async with session_factory() as session:
-            response = await AlertService(session).ingest_alertmanager_payload(firing_payload)
-            assert response.duplicate == 1
-            assert response.accepted == 0
-
-    async with session_factory() as session:
-        alert = (await session.execute(select(AlertRecordModel))).scalar_one()
-        runs = (await session.execute(select(func.count(RcaRunModel.id)))).scalar_one()
-        attempts = (await session.execute(select(func.count(NotificationAttemptModel.id)))).scalar_one()
-        assert runs == 1
-        assert attempts == 1
-        assert alert.content_hash == first_hash
-        assert alert.version == first_version
-        assert alert.last_seen_at >= first_seen
-
-    wake.assert_not_awaited()
+    alerts = await db.alerts.find({}).to_list(None)
+    runs = await db.rca_runs.find({}).to_list(None)
+    attempts = await db.notification_attempts.find({}).to_list(None)
+    assert (len(alerts), len(runs), len(attempts)) == (1, 1, 1)
+    assert runs[0]["state"] == RcaState.QUEUED.value
+    assert attempts[0]["phase"] == NotificationPhase.INITIAL.value
+    assert attempts[0]["state"] == NotificationState.PENDING.value
+    assert attempts[0]["run_id"] == runs[0]["_id"]
+    assert attempts[0]["alert_id"] == alerts[0]["_id"]
+    assert alerts[0]["content_hash"]
+    assert alerts[0]["last_seen_at"] is not None
 
 
-@pytest.mark.asyncio
-async def test_same_firing_changed_hash_updates_snapshot_without_rca(
-    session_factory, firing_payload
-):
-    async with session_factory() as session:
-        await AlertService(session).ingest_alertmanager_payload(firing_payload)
+async def test_same_firing_same_hash_updates_last_seen_only(db, firing_payload):
+    await AlertService(db).ingest_alertmanager_payload(firing_payload)
+    first = await db.alerts.find_one({})
 
-    async with session_factory() as session:
-        first = (await session.execute(select(AlertRecordModel))).scalar_one()
-        first_hash = first.content_hash
+    response = await AlertService(db).ingest_alertmanager_payload(firing_payload)
+    assert response.duplicate == 1
+    assert response.accepted == 0
 
-    changed = _with_severity(firing_payload, "warning")
-    wake = AsyncMock()
-    with patch("aiops_its.alerts.service.publish_work_wakeup", wake):
-        async with session_factory() as session:
-            response = await AlertService(session).ingest_alertmanager_payload(changed)
-            assert response.duplicate == 1
-
-    async with session_factory() as session:
-        alert = (await session.execute(select(AlertRecordModel))).scalar_one()
-        runs = (await session.execute(select(func.count(RcaRunModel.id)))).scalar_one()
-        attempts = (await session.execute(select(func.count(NotificationAttemptModel.id)))).scalar_one()
-        assert runs == 1
-        assert attempts == 1
-        assert alert.severity == "warning"
-        assert alert.content_hash != first_hash
-
-    wake.assert_not_awaited()
+    alert = await db.alerts.find_one({})
+    assert await _counts(db) == (1, 1, 1)
+    assert alert["content_hash"] == first["content_hash"]
+    assert alert["version"] == first["version"]
+    assert alert["last_seen_at"] >= first["last_seen_at"]
 
 
-@pytest.mark.asyncio
-async def test_firing_to_resolved_enqueues_resolved_attempt(session_factory, firing_payload):
-    async with session_factory() as session:
-        await AlertService(session).ingest_alertmanager_payload(firing_payload)
+async def test_same_firing_changed_hash_updates_snapshot_without_rca(db, firing_payload):
+    await AlertService(db).ingest_alertmanager_payload(firing_payload)
+    first = await db.alerts.find_one({})
 
-    resolved = _with_status(firing_payload, "resolved")
-    wake = AsyncMock()
-    with patch("aiops_its.alerts.service.publish_work_wakeup", wake):
-        async with session_factory() as session:
-            response = await AlertService(session).ingest_alertmanager_payload(resolved)
-            assert response.resolved == 1
+    response = await AlertService(db).ingest_alertmanager_payload(_with_severity(firing_payload, "warning"))
+    assert response.duplicate == 1
 
-    async with session_factory() as session:
-        alert = (await session.execute(select(AlertRecordModel))).scalar_one()
-        attempts = (await session.execute(select(NotificationAttemptModel))).scalars().all()
-        phases = sorted(a.phase for a in attempts)
-        assert alert.status == "RESOLVED"
-        assert phases == [
-            NotificationPhase.INITIAL.value,
-            NotificationPhase.RESOLVED.value,
-        ]
-        resolved_attempt = next(
-            a for a in attempts if a.phase == NotificationPhase.RESOLVED.value
-        )
-        assert resolved_attempt.state == NotificationState.PENDING.value
-
-    kinds = set()
-    for call in wake.await_args_list:
-        kinds.update(arg for arg in call.args[1:] if isinstance(arg, WorkKind))
-    assert kinds == {WorkKind.NOTIFICATION}
+    alert = await db.alerts.find_one({})
+    assert await _counts(db) == (1, 1, 1)
+    assert alert["severity"] == "warning"
+    assert alert["content_hash"] != first["content_hash"]
 
 
-@pytest.mark.asyncio
-async def test_same_resolved_enqueues_no_work(session_factory, firing_payload):
-    async with session_factory() as session:
-        service = AlertService(session)
-        await service.ingest_alertmanager_payload(firing_payload)
-        await service.ingest_alertmanager_payload(_with_status(firing_payload, "resolved"))
+async def test_firing_to_resolved_enqueues_resolved_attempt(db, firing_payload):
+    await AlertService(db).ingest_alertmanager_payload(firing_payload)
 
-    wake = AsyncMock()
-    with patch("aiops_its.alerts.service.publish_work_wakeup", wake):
-        async with session_factory() as session:
-            response = await AlertService(session).ingest_alertmanager_payload(
-                _with_status(firing_payload, "resolved")
-            )
-            assert response.duplicate == 1
-            assert response.resolved == 0
+    response = await AlertService(db).ingest_alertmanager_payload(_with_status(firing_payload, "resolved"))
+    assert response.resolved == 1
 
-    async with session_factory() as session:
-        attempts = (await session.execute(select(func.count(NotificationAttemptModel.id)))).scalar_one()
-        runs = (await session.execute(select(func.count(RcaRunModel.id)))).scalar_one()
-        assert attempts == 2  # INITIAL + RESOLVED from first resolve
-        assert runs == 1
-
-    wake.assert_not_awaited()
+    alert = await db.alerts.find_one({})
+    attempts = await db.notification_attempts.find({}).to_list(None)
+    assert alert["status"] == "RESOLVED"
+    assert sorted(a["phase"] for a in attempts) == [NotificationPhase.INITIAL.value, NotificationPhase.RESOLVED.value]
+    resolved_attempt = next(a for a in attempts if a["phase"] == NotificationPhase.RESOLVED.value)
+    assert resolved_attempt["state"] == NotificationState.PENDING.value
 
 
-@pytest.mark.asyncio
-async def test_resolved_to_firing_starts_next_rca_and_initial(session_factory, firing_payload):
-    async with session_factory() as session:
-        service = AlertService(session)
-        await service.ingest_alertmanager_payload(firing_payload)
-        await service.ingest_alertmanager_payload(_with_status(firing_payload, "resolved"))
+async def test_same_resolved_enqueues_no_work(db, firing_payload):
+    service = AlertService(db)
+    await service.ingest_alertmanager_payload(firing_payload)
+    await service.ingest_alertmanager_payload(_with_status(firing_payload, "resolved"))
 
-    wake = AsyncMock()
-    with patch("aiops_its.alerts.service.publish_work_wakeup", wake):
-        async with session_factory() as session:
-            response = await AlertService(session).ingest_alertmanager_payload(firing_payload)
-            assert response.accepted == 1
+    response = await AlertService(db).ingest_alertmanager_payload(_with_status(firing_payload, "resolved"))
+    assert response.duplicate == 1
+    assert response.resolved == 0
 
-    async with session_factory() as session:
-        runs = list(
-            (
-                await session.execute(
-                    select(RcaRunModel.analysis_version).order_by(RcaRunModel.analysis_version.asc())
-                )
-            ).scalars()
-        )
-        initials = (
-            await session.execute(
-                select(func.count(NotificationAttemptModel.id)).where(
-                    NotificationAttemptModel.phase == NotificationPhase.INITIAL.value
-                )
-            )
-        ).scalar_one()
-        assert runs == [1, 2]
-        assert initials == 2
-
-    kinds = set()
-    for call in wake.await_args_list:
-        kinds.update(arg for arg in call.args[1:] if isinstance(arg, WorkKind))
-    assert kinds == {WorkKind.RCA, WorkKind.NOTIFICATION}
+    assert await db.notification_attempts.count_documents({}) == 2  # INITIAL + RESOLVED from first resolve
+    assert await db.rca_runs.count_documents({}) == 1
 
 
-@pytest.mark.asyncio
-async def test_notification_enqueue_failure_rolls_back_alert_and_rca(
-    session_factory, firing_payload
-):
-    async with session_factory() as session:
-        service = AlertService(session)
-        with patch.object(
-            service.notification_repo,
-            "save",
-            side_effect=RuntimeError("forced notification failure"),
-        ):
-            with pytest.raises(RuntimeError, match="forced notification failure"):
-                await service.ingest_alertmanager_payload(firing_payload)
+async def test_resolved_to_firing_starts_next_rca_and_initial(db, firing_payload):
+    service = AlertService(db)
+    await service.ingest_alertmanager_payload(firing_payload)
+    await service.ingest_alertmanager_payload(_with_status(firing_payload, "resolved"))
 
-    async with session_factory() as session:
-        alerts = (await session.execute(select(func.count(AlertRecordModel.id)))).scalar_one()
-        runs = (await session.execute(select(func.count(RcaRunModel.id)))).scalar_one()
-        attempts = (
-            await session.execute(select(func.count(NotificationAttemptModel.id)))
-        ).scalar_one()
-        assert alerts == 0
-        assert runs == 0
-        assert attempts == 0
+    response = await AlertService(db).ingest_alertmanager_payload(firing_payload)
+    assert response.accepted == 1
+
+    versions = [doc["analysis_version"] async for doc in db.rca_runs.find({}).sort("analysis_version", 1)]
+    initials = await db.notification_attempts.count_documents({"phase": NotificationPhase.INITIAL.value})
+    assert versions == [1, 2]
+    assert initials == 2
 
 
-@pytest.mark.asyncio
-async def test_retried_transaction_does_not_duplicate_work_rows(session_factory, firing_payload):
-    """IntegrityError on first attempt rolls back; retry commits once."""
+async def test_notification_enqueue_failure_rolls_back_alert_and_rca(db, firing_payload):
+    service = AlertService(db)
+    with patch.object(service, "_enqueue_notification_mongo", side_effect=RuntimeError("forced notification failure")):
+        with pytest.raises(RuntimeError, match="forced notification failure"):
+            await service.ingest_alertmanager_payload(firing_payload)
+
+    # The alert and its RCA run were written in the same transaction, so nothing survives.
+    assert await _counts(db) == (0, 0, 0)
+
+
+async def test_retried_transaction_does_not_duplicate_work_rows(db, firing_payload):
+    """A transient transaction error is retried by with_transaction and commits exactly once."""
+    service = AlertService(db)
+    original = service._enqueue_rca_mongo
     calls = {"n": 0}
-    original_commit = None
 
-    async with session_factory() as session:
-        service = AlertService(session)
-        original_commit = session.commit
+    async def flaky_enqueue(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise OperationFailure("simulated", code=112, details={"errorLabels": ["TransientTransactionError"]})
+        return await original(*args, **kwargs)
 
-        async def flaky_commit():
-            calls["n"] += 1
-            if calls["n"] == 1:
-                from sqlalchemy.exc import IntegrityError
+    with patch.object(service, "_enqueue_rca_mongo", side_effect=flaky_enqueue):
+        response = await service.ingest_alertmanager_payload(firing_payload)
+        assert response.accepted == 1
 
-                await session.rollback()
-                raise IntegrityError("statement", {}, Exception("simulated"))
-            return await original_commit()
-
-        with patch.object(session, "commit", side_effect=flaky_commit):
-            response = await service.ingest_alertmanager_payload(firing_payload)
-            assert response.accepted == 1
-
-    async with session_factory() as session:
-        alerts = (await session.execute(select(func.count(AlertRecordModel.id)))).scalar_one()
-        runs = (await session.execute(select(func.count(RcaRunModel.id)))).scalar_one()
-        attempts = (
-            await session.execute(select(func.count(NotificationAttemptModel.id)))
-        ).scalar_one()
-        assert alerts == 1
-        assert runs == 1
-        assert attempts == 1
-        assert calls["n"] == 2
+    assert await _counts(db) == (1, 1, 1)
+    assert calls["n"] == 2

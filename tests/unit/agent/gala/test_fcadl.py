@@ -178,3 +178,129 @@ def test_fcadl_localizer_aggregation_and_determinism() -> None:
     assert ranking1.items[0].score == pytest.approx(ranking2.items[0].score)
     assert ranking1.items[1].service == ranking2.items[1].service
     assert ranking1.items[1].score == pytest.approx(ranking2.items[1].score)
+
+
+def test_fcadl_missing_data() -> None:
+    svc_a = ServiceKey("hotel", "benchmark", "default", "geo")
+    dep_graph = DependencyGraph(nodes=(svc_a,), edges=(), traversable_edges=(), context_edges=())
+    localizer = FcAdlLocalizer(config=GalaConfig())
+
+    # Case 1: Only 1 metric series (N < 2)
+    single_series = MetricSeries(
+        series_id="geo:lat",
+        service=svc_a,
+        metric_name="latency",
+        labels=(("service", "geo"),),
+        points=tuple(MetricPoint(timestamp=datetime.fromtimestamp(1000 + i * 15, tz=timezone.utc), value=10.0) for i in range(10)),
+        evidence_id="ev-1",
+    )
+    snap_single = IncidentSnapshot(
+        snapshot_id="snap-single",
+        alert_id="alert-1",
+        target_id="hotel",
+        environment="benchmark",
+        namespace="default",
+        window_start=datetime.fromtimestamp(1000, tz=timezone.utc),
+        window_end=datetime.fromtimestamp(1150, tz=timezone.utc),
+        tau=None,
+        metrics=(single_series,),
+        logs=(),
+        traces=(),
+        registry_dependencies=(),
+        base_evidence_ids=(),
+        unavailable_sources=(),
+    )
+    res_single = localizer.localize(snap_single, dep_graph)
+    assert res_single.status == "insufficient_data"
+
+    # Case 2: 2 series, but one series has > 20% null points (missing timestamps after alignment)
+    # Series 1 has 10 points
+    s1 = single_series
+    # Series 2 only has 2 points in the same time range -> null ratio = 8/10 = 80% > 20%
+    s2 = MetricSeries(
+        series_id="geo:cpu",
+        service=svc_a,
+        metric_name="cpu",
+        labels=(("service", "geo"),),
+        points=tuple(MetricPoint(timestamp=datetime.fromtimestamp(1000 + i * 15, tz=timezone.utc), value=5.0) for i in range(2)),
+        evidence_id="ev-2",
+    )
+    snap_null = IncidentSnapshot(
+        snapshot_id="snap-null",
+        alert_id="alert-1",
+        target_id="hotel",
+        environment="benchmark",
+        namespace="default",
+        window_start=datetime.fromtimestamp(1000, tz=timezone.utc),
+        window_end=datetime.fromtimestamp(1150, tz=timezone.utc),
+        tau=None,
+        metrics=(s1, s2),
+        logs=(),
+        traces=(),
+        registry_dependencies=(),
+        base_evidence_ids=(),
+        unavailable_sources=(),
+    )
+    res_null = localizer.localize(snap_null, dep_graph)
+    assert res_null.status == "insufficient_data"
+
+
+def test_fcadl_tau_split() -> None:
+    svc_a = ServiceKey("hotel", "benchmark", "default", "geo")
+    svc_b = ServiceKey("hotel", "benchmark", "default", "frontend")
+    dep_graph = DependencyGraph(nodes=(svc_a, svc_b), edges=(), traversable_edges=(), context_edges=())
+    localizer = FcAdlLocalizer(config=GalaConfig())
+
+    # Create 10 points at t = 1000, 1015, ..., 1135
+    def _make_series(svc: ServiceKey, name: str) -> MetricSeries:
+        return MetricSeries(
+            series_id=f"{svc.service_name}:{name}",
+            service=svc,
+            metric_name=name,
+            labels=(("service", svc.service_name),),
+            points=tuple(MetricPoint(timestamp=datetime.fromtimestamp(1000 + i * 15, tz=timezone.utc), value=float(i)) for i in range(10)),
+            evidence_id="ev-1",
+        )
+
+    series = (_make_series(svc_a, "lat"), _make_series(svc_b, "lat"))
+
+    # Case 1: tau is set very early (t = 1015) so normal window has only 1 point (< 3)
+    snap_early_tau = IncidentSnapshot(
+        snapshot_id="snap-early",
+        alert_id="alert-1",
+        target_id="hotel",
+        environment="benchmark",
+        namespace="default",
+        window_start=datetime.fromtimestamp(1000, tz=timezone.utc),
+        window_end=datetime.fromtimestamp(1150, tz=timezone.utc),
+        tau=datetime.fromtimestamp(1015, tz=timezone.utc),
+        metrics=series,
+        logs=(),
+        traces=(),
+        registry_dependencies=(),
+        base_evidence_ids=(),
+        unavailable_sources=(),
+    )
+    res_early = localizer.localize(snap_early_tau, dep_graph)
+    assert res_early.status == "insufficient_data"
+
+    # Case 2: tau is set very late (t = 1130) so abnormal window has only 1 point (< 3)
+    snap_late_tau = IncidentSnapshot(
+        snapshot_id="snap-late",
+        alert_id="alert-1",
+        target_id="hotel",
+        environment="benchmark",
+        namespace="default",
+        window_start=datetime.fromtimestamp(1000, tz=timezone.utc),
+        window_end=datetime.fromtimestamp(1150, tz=timezone.utc),
+        tau=datetime.fromtimestamp(1130, tz=timezone.utc),
+        metrics=series,
+        logs=(),
+        traces=(),
+        registry_dependencies=(),
+        base_evidence_ids=(),
+        unavailable_sources=(),
+    )
+    res_late = localizer.localize(snap_late_tau, dep_graph)
+    assert res_late.status == "insufficient_data"
+

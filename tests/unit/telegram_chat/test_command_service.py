@@ -5,7 +5,8 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from tests.mongo_seed import seed, fetch, flush
+from aiops_its.platform_kernel.mongo import commit_unit
 
 from aiops_its.actions.domain import (
     ActionProposalSource,
@@ -29,10 +30,10 @@ from aiops_its.chat_sessions.domain import (
 from aiops_its.chat_sessions.persistence import ChatSessionModel, IncidentCaseModel
 from aiops_its.chat_sessions.repository import SessionRepository
 from aiops_its.notifications.telegram import TelegramDeliveryReceipt
-from aiops_its.platform_kernel.database import Base
 from aiops_its.targets.models import OperationalTargetSummary
 from aiops_its.targets.resolver import OperationalTargetResolver
 from aiops_its.telegram_chat.action_models import TelegramActionCardModel
+from aiops_its.telegram_chat.action_repository import TelegramActionCardRepository
 from aiops_its.telegram_chat.commands import target_callback_token
 from aiops_its.telegram_chat.persistence import TelegramChatTargetModel, TelegramChatUpdateModel
 from aiops_its.telegram_chat.repository import TelegramChatRepository
@@ -99,13 +100,9 @@ class FakeTargetResolver:
 
 
 @pytest.fixture
-async def session_factory():
-    engine = create_async_engine("sqlite+aiosqlite://")
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+async def session_factory(mongo_session_factory):
+    factory = mongo_session_factory
     yield factory
-    await engine.dispose()
 
 
 def make_update(
@@ -152,7 +149,7 @@ async def test_menu_shows_current_target_incident_and_pending_counts(session_fac
         for i in range(2):
             inc_id = f"inc-{i}"
             sess_id = f"sess-inc-{i}"
-            session.add(
+            await seed(session, 
                 IncidentCaseModel(
                     id=inc_id,
                     correlation_key=f"corr-{i}",
@@ -164,7 +161,7 @@ async def test_menu_shows_current_target_incident_and_pending_counts(session_fac
                     updated_at=now,
                 )
             )
-            session.add(
+            await seed(session, 
                 ChatSessionModel(
                     id=sess_id,
                     incident_id=inc_id,
@@ -208,7 +205,7 @@ async def test_menu_shows_current_target_incident_and_pending_counts(session_fac
         await ActionRepository(session).create(req1)
 
         # Create action card binding for chat 2001
-        session.add(
+        await seed(session, 
             TelegramActionCardModel(
                 id="card-1",
                 action_request_id="act-1",
@@ -221,7 +218,7 @@ async def test_menu_shows_current_target_incident_and_pending_counts(session_fac
                 updated_at=now,
             )
         )
-        await session.commit()
+        await flush(session)
 
     update = make_update(text="/menu")
     handled = await service.handle_command(update, "/menu")
@@ -231,10 +228,10 @@ async def test_menu_shows_current_target_incident_and_pending_counts(session_fac
     assert "Trung tâm vận hành" in sent["text"]
     assert "hotel-reservation" in sent["text"]
     assert callback_labels(sent["kwargs"].get("reply_markup")) == [
-        "Mục tiêu",
-        "Sự cố · 2",
-        "Chờ duyệt · 1",
-        "Phiên mới",
+        "🚨 Sự cố · 2",
+        "⏳ Chờ duyệt · 1",
+        "🎯 Mục tiêu",
+        "🆕 Phiên mới",
     ]
 
 
@@ -255,10 +252,10 @@ async def test_start_command_copy_reflects_auto_read_and_approval_for_changes(se
     assert "phê duyệt" in sent["text"].lower()
     assert "Trung tâm vận hành" in sent["text"]
     assert callback_labels(sent["kwargs"].get("reply_markup")) == [
-        "Mục tiêu",
-        "Sự cố · 0",
-        "Chờ duyệt · 0",
-        "Phiên mới",
+        "🚨 Sự cố · 0",
+        "⏳ Chờ duyệt · 0",
+        "🎯 Mục tiêu",
+        "🆕 Phiên mới",
     ]
 
 
@@ -302,7 +299,7 @@ async def test_incidents_command_renders_incident_list(session_factory):
 
     now = datetime.now(timezone.utc)
     async with session_factory() as session:
-        session.add(
+        await seed(session, 
             IncidentCaseModel(
                 id="inc-99",
                 correlation_key="corr-99",
@@ -314,7 +311,7 @@ async def test_incidents_command_renders_incident_list(session_factory):
                 updated_at=now,
             )
         )
-        session.add(
+        await seed(session, 
             ChatSessionModel(
                 id="sess-inc-99",
                 incident_id="inc-99",
@@ -332,7 +329,7 @@ async def test_incidents_command_renders_incident_list(session_factory):
                 last_activity_at=now,
             )
         )
-        await session.commit()
+        await flush(session)
 
     update = make_update(text="/incidents")
     handled = await service.handle_command(update, "/incidents")
@@ -375,7 +372,7 @@ async def test_pending_command_filters_expired_and_unrelated_actions(session_fac
         req1.state = ActionState.AWAITING_APPROVAL
         req1.expires_at = now + timedelta(minutes=10)
         await ActionRepository(session).create(req1)
-        session.add(
+        await seed(session, 
             TelegramActionCardModel(
                 id="card-p1",
                 action_request_id="act-p1",
@@ -411,7 +408,7 @@ async def test_pending_command_filters_expired_and_unrelated_actions(session_fac
         req2.state = ActionState.AWAITING_APPROVAL
         req2.expires_at = now - timedelta(minutes=5)
         await ActionRepository(session).create(req2)
-        session.add(
+        await seed(session, 
             TelegramActionCardModel(
                 id="card-p2",
                 action_request_id="act-p2",
@@ -447,7 +444,7 @@ async def test_pending_command_filters_expired_and_unrelated_actions(session_fac
         req3.state = ActionState.AWAITING_APPROVAL
         req3.expires_at = now + timedelta(minutes=10)
         await ActionRepository(session).create(req3)
-        session.add(
+        await seed(session, 
             TelegramActionCardModel(
                 id="card-p3",
                 action_request_id="act-p3",
@@ -460,7 +457,7 @@ async def test_pending_command_filters_expired_and_unrelated_actions(session_fac
                 updated_at=now,
             )
         )
-        await session.commit()
+        await flush(session)
 
     update = make_update(chat_id=2001, text="/pending")
     handled = await service.handle_command(update, "/pending")
@@ -580,7 +577,7 @@ async def test_navigation_incident_callback_connects_to_discussion(session_facto
     now = datetime.now(timezone.utc)
     sess_id = "sess-inc-demo"
     async with session_factory() as session:
-        session.add(
+        await seed(session, 
             IncidentCaseModel(
                 id="inc-demo",
                 correlation_key="corr-demo",
@@ -592,7 +589,7 @@ async def test_navigation_incident_callback_connects_to_discussion(session_facto
                 updated_at=now,
             )
         )
-        session.add(
+        await seed(session, 
             ChatSessionModel(
                 id=sess_id,
                 incident_id="inc-demo",
@@ -610,15 +607,18 @@ async def test_navigation_incident_callback_connects_to_discussion(session_facto
                 last_activity_at=now,
             )
         )
-        await session.commit()
+        await flush(session)
 
     update = make_update(callback_data=f"nav:incident:{sess_id}", callback_query_id="cq-inc")
     handled = await service.handle_navigation(update)
     assert handled is True
-    assert len(telegram.sent) == 1
-    sent = telegram.sent[-1]
-    assert "Đang kết nối vào phiên thảo luận sự cố [Sự cố mạng diện rộng]" in sent["text"]
-    assert sent["kwargs"].get("reply_markup") == {"force_reply": True}
+    card = (telegram.sent or telegram.edited)[-1]
+    assert "Sự cố mạng diện rộng" in card["text"]
+    buttons = [b["callback_data"] for row in card["kwargs"]["reply_markup"]["inline_keyboard"] for b in row]
+    assert f"inc:fix:{sess_id}" in buttons
+    assert f"discuss:{sess_id}" in buttons
+    async with session_factory() as session:
+        assert await SessionRepository(session).is_session_bound_to_chat(sess_id, str(update.chat_id))
 
 
 @pytest.mark.asyncio
@@ -651,7 +651,7 @@ async def test_navigation_action_callback_renders_card(session_factory):
         )
         req.state = ActionState.AWAITING_APPROVAL
         await ActionRepository(session).create(req)
-        await session.commit()
+        await flush(session)
 
     update = make_update(callback_data="nav:action:act-card-1", callback_query_id="cq-act")
     handled = await service.handle_navigation(update)
@@ -659,6 +659,17 @@ async def test_navigation_action_callback_renders_card(session_factory):
     assert len(telegram.sent) == 1
     sent = telegram.sent[-1]
     assert "Khởi động lại workload" in sent["text"] or "restart_workload" in sent["text"]
+    # The pending view must let the operator decide, not just read.
+    assert any(
+        b["callback_data"].startswith("ac:")
+        for row in sent["kwargs"]["reply_markup"]["inline_keyboard"]
+        for b in row
+    )
+    assert "Tiếp tục duyệt" in str(sent["kwargs"]["reply_markup"])
+    async with session_factory() as session:
+        card = await TelegramActionCardRepository(session).get_for_action_chat("act-card-1", update.chat_id)
+    assert card is not None and card.message_id == int(sent["id"])
+    assert card.delivery_state == "DELIVERED"
 
 
 class FlakyTelegramClient(FakeTelegramClient):
@@ -673,13 +684,13 @@ async def test_failed_command_delivery_raises_so_worker_retries(session_factory)
     service = TelegramCommandService(session_factory, FlakyTelegramClient(), FakeTargetResolver())
     update = make_update(text="/help")
     async with session_factory() as session:
-        session.add(update)
-        await session.commit()
+        await seed(session, update)
+        await flush(session)
 
     with pytest.raises(TelegramDeliveryError) as raised:
         await service.handle_command(update, "/help")
 
     assert raised.value.retriable is True
     async with session_factory() as session:
-        stored = await session.get(TelegramChatUpdateModel, update.update_id)
+        stored = await fetch(session, TelegramChatUpdateModel, update.update_id)
     assert stored.state != TelegramUpdateState.COMPLETED.value

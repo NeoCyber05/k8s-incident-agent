@@ -1,11 +1,11 @@
 import pytest
+from tests.mongo_seed import fetch, flush
+from aiops_its.platform_kernel.mongo import commit_unit
 from fastapi.testclient import TestClient
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from aiops_its.alerts.persistence import AlertRecordModel
 from aiops_its.apps.api import create_app
-from aiops_its.platform_kernel.database import Base
 from aiops_its.platform_kernel.config import settings
 from aiops_its.rca.persistence import RcaRunModel
 from aiops_its.lab.models import LabRunModel
@@ -13,14 +13,10 @@ from aiops_its.lab.runtime_client import AIOpsLabRuntimeClient, AIOpsLabRuntimeE
 
 
 @pytest.fixture
-async def lab_client_and_factory():
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+async def lab_client_and_factory(mongo_session_factory):
+    factory = mongo_session_factory
     with TestClient(create_app(factory)) as client:
         yield client, factory
-    await engine.dispose()
 
 
 def test_lab_catalog_routes_are_public_and_private_fields_stay_private(lab_client_and_factory) -> None:
@@ -159,6 +155,7 @@ scenarios:
       phase: RCA
     execution_mode: telemetry
     signal_family: latency
+    application_id: shop-checkout
     expected_root_cause: Private answer
 """.strip(),
         encoding="utf-8",
@@ -175,6 +172,7 @@ scenarios:
             "name": "Custom Lab",
             "description": "Override catalogue.",
             "scenario_count": 1,
+            "domain": "cloud",
         }],
         "total": 1,
     }
@@ -199,9 +197,9 @@ async def test_manual_investigation_run_can_be_listed_and_recovered_by_operator(
     assert premature.status_code == 409
 
     async with factory() as session:
-        model = await session.get(LabRunModel, run_id)
+        model = await fetch(session, LabRunModel, run_id)
         model.state = "AWAITING_MANUAL_RECOVERY"
-        await session.commit()
+        await flush(session)
 
     recovered = client.post(f"/api/v1/lab/runs/{run_id}/recover")
     assert recovered.status_code == 202

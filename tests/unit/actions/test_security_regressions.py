@@ -4,8 +4,9 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock
 
 import pytest
+from tests.mongo_seed import fetch, flush
+from aiops_its.platform_kernel.mongo import commit_unit
 from pydantic import ValidationError
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from aiops_its.actions.domain import (
     ActionFailureCode,
@@ -19,7 +20,6 @@ from aiops_its.actions.registry import ActionNotRegistered, ScaleWorkloadArgs, b
 from aiops_its.actions.repository import ActionConflictError, ActionRepository
 from aiops_its.actions.service import ActionService, PreconditionGateway
 from aiops_its.actions.worker import ActionWorker
-from aiops_its.platform_kernel.database import Base
 
 import aiops_its.actions.models  # noqa: F401
 
@@ -37,13 +37,9 @@ class FixedPreconditions(PreconditionGateway):
 
 
 @pytest.fixture
-async def session_factory():
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+async def session_factory(mongo_session_factory):
+    factory = mongo_session_factory
     yield factory
-    await engine.dispose()
 
 
 @pytest.fixture
@@ -163,13 +159,13 @@ async def test_payload_change_and_duplicate_delivery_never_mutate(session_factor
             actor_id="op-1",
             reason="Mitigate confirmed outage",
         )
-        model = await session.get(
+        model = await fetch(session, 
             __import__("aiops_its.actions.models", fromlist=["ActionRequestModel"]).ActionRequestModel,
             request.id,
         )
         assert model is not None
         model.arguments = {**dict(model.arguments or {}), "replicas": 9}
-        await session.commit()
+        await flush(session)
 
     worker = ActionWorker(session_factory, runner=runner)
     assert await worker.run_once() is True

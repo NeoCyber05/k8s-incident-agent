@@ -6,7 +6,8 @@ from datetime import datetime, timezone
 from typing import Any
 import uuid
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from tests.mongo_seed import flush
+from aiops_its.platform_kernel.mongo import commit_unit
 
 from aiops_its.actions.domain import (
     ActionProposalSource,
@@ -19,7 +20,6 @@ from aiops_its.actions.repository import ActionRepository
 from aiops_its.actions.service import ActionService
 from aiops_its.notifications.telegram import TelegramDeliveryReceipt
 from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.database import Base
 from aiops_its.telegram_chat.action_integration import (
     TelegramActionTransitionRecorder,
     build_runtime_action_service,
@@ -79,15 +79,11 @@ class FakeTelegramClient:
 
 
 @pytest.fixture
-async def session_factory(monkeypatch):
+async def session_factory(mongo_session_factory, monkeypatch):
     monkeypatch.setattr(settings, "TELEGRAM_ALLOWED_CHAT_IDS", str(CHAT_ID))
     monkeypatch.setattr(settings, "TELEGRAM_ACTION_APPROVER_USER_IDS", str(APPROVER_USER_ID))
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+    factory = mongo_session_factory
     yield factory
-    await engine.dispose()
 
 
 @pytest.fixture
@@ -156,7 +152,7 @@ async def setup_action_flow(session_factory):
             card_message_id_snapshot=card.message_id,
             now=UTC_NOW,
         )
-        await session.commit()
+        await flush(session)
 
         return {
             "request_id": request.id,

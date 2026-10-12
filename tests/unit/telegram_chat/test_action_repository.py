@@ -3,9 +3,9 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import uuid
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from tests.mongo_seed import seed, flush
+from aiops_its.platform_kernel.mongo import commit_unit
 
-from aiops_its.platform_kernel.database import Base
 from aiops_its.actions.models import ActionRequestModel
 from aiops_its.telegram_chat.action_models import (
     CallbackIntent,
@@ -24,13 +24,9 @@ from aiops_its.telegram_chat.action_repository import (
 
 
 @pytest.fixture
-async def session_factory():
-    engine = create_async_engine("sqlite+aiosqlite://")
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+async def session_factory(mongo_session_factory):
+    factory = mongo_session_factory
     yield factory
-    await engine.dispose()
 
 
 @pytest.fixture
@@ -64,8 +60,8 @@ async def sample_action_request(session_factory):
             updated_at=datetime.now(timezone.utc),
             expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
         )
-        session.add(req)
-        await session.commit()
+        await seed(session, req)
+        await flush(session)
         return req
 
 
@@ -80,7 +76,7 @@ async def test_get_or_create_card_creates_and_updates_desired_version(session_fa
             reply_to_message_id=None,
             desired_lock_version=1,
         )
-        await session.commit()
+        await flush(session)
 
         assert card.id is not None
         assert card.action_request_id == sample_action_request.id
@@ -99,7 +95,7 @@ async def test_get_or_create_card_creates_and_updates_desired_version(session_fa
             reply_to_message_id=None,
             desired_lock_version=2,
         )
-        await session.commit()
+        await flush(session)
 
         assert updated_card.id == card.id
         assert updated_card.desired_action_lock_version == 2
@@ -116,7 +112,7 @@ async def test_callback_lifecycle_and_single_use_consumption(session_factory, sa
             reply_to_message_id=None,
             desired_lock_version=1,
         )
-        await session.commit()
+        await flush(session)
 
         expires_at = datetime.now(timezone.utc) + timedelta(minutes=15)
         cb = await repo.create_callback(
@@ -129,7 +125,7 @@ async def test_callback_lifecycle_and_single_use_consumption(session_factory, sa
             prompt_message_id=5001,
             card_message_id_snapshot=6001,
         )
-        await session.commit()
+        await flush(session)
 
         assert len(cb.id) == 22
         assert cb.card_id == card.id
@@ -150,7 +146,7 @@ async def test_callback_lifecycle_and_single_use_consumption(session_factory, sa
             now=now,
         )
         assert consumed.consumed_at == now
-        await session.commit()
+        await flush(session)
 
         # Second consume fails with CallbackConsumed
         with pytest.raises(CallbackConsumed):
@@ -168,7 +164,7 @@ async def test_consume_callback_validations(session_factory, sample_action_reque
             reply_to_message_id=None,
             desired_lock_version=1,
         )
-        await session.commit()
+        await flush(session)
 
         now = datetime.now(timezone.utc)
 
@@ -184,7 +180,7 @@ async def test_consume_callback_validations(session_factory, sample_action_reque
             fingerprint=sample_action_request.fingerprint,
             expires_at=now - timedelta(seconds=10),
         )
-        await session.commit()
+        await flush(session)
 
         with pytest.raises(CallbackExpired):
             await repo.consume_callback(expired_cb.id, user_id=3001, now=now)
@@ -197,7 +193,7 @@ async def test_consume_callback_validations(session_factory, sample_action_reque
             fingerprint=sample_action_request.fingerprint,
             expires_at=now + timedelta(minutes=5),
         )
-        await session.commit()
+        await flush(session)
 
         with pytest.raises(CallbackUserMismatch):
             await repo.consume_callback(bound_cb.id, user_id=9999, now=now)
@@ -211,7 +207,7 @@ async def test_consume_callback_validations(session_factory, sample_action_reque
             expires_at=now + timedelta(minutes=5),
             card_message_id_snapshot=7001,
         )
-        await session.commit()
+        await flush(session)
 
         with pytest.raises(CallbackMessageMismatch):
             await repo.consume_callback(
@@ -233,7 +229,7 @@ async def test_claim_due_card_and_delivery_lifecycle(session_factory, sample_act
             reply_to_message_id=None,
             desired_lock_version=1,
         )
-        await session.commit()
+        await flush(session)
 
         now = datetime.now(timezone.utc)
         # Claim due card
@@ -243,7 +239,7 @@ async def test_claim_due_card_and_delivery_lifecycle(session_factory, sample_act
         assert claim.action_request_id == sample_action_request.id
         assert claim.desired_action_lock_version == 1
         assert claim.attempt_count == 1
-        await session.commit()
+        await flush(session)
 
         # No more due cards
         second_claim = await repo.claim_due_card(worker_id="worker-2", lease_seconds=60, now=now)
@@ -270,7 +266,7 @@ async def test_claim_due_card_and_delivery_lifecycle(session_factory, sample_act
             now=now,
         )
         assert ok is True
-        await session.commit()
+        await flush(session)
 
         # Verify delivered state
         fetched = await repo.get_by_id(card.id)
@@ -292,7 +288,7 @@ async def test_mark_delivered_leaves_pending_if_desired_version_advanced(session
             reply_to_message_id=None,
             desired_lock_version=2,
         )
-        await session.commit()
+        await flush(session)
 
         now = datetime.now(timezone.utc)
         claim = await repo.claim_due_card(worker_id="worker-1", lease_seconds=60, now=now)
@@ -308,7 +304,7 @@ async def test_mark_delivered_leaves_pending_if_desired_version_advanced(session
             now=now,
         )
         assert ok is True
-        await session.commit()
+        await flush(session)
 
         fetched = await repo.get_by_id(card.id)
         assert fetched.delivery_state == "PENDING"
@@ -328,7 +324,7 @@ async def test_mark_retrying_and_stale_claim_recovery(session_factory, sample_ac
             reply_to_message_id=None,
             desired_lock_version=1,
         )
-        await session.commit()
+        await flush(session)
 
         now = datetime.now(timezone.utc)
         claim = await repo.claim_due_card(worker_id="worker-1", lease_seconds=30, now=now)
@@ -345,7 +341,7 @@ async def test_mark_retrying_and_stale_claim_recovery(session_factory, sample_ac
             now=now,
         )
         assert retried is True
-        await session.commit()
+        await flush(session)
 
         fetched = await repo.get_by_id(card.id)
         assert fetched.delivery_state == "RETRYING"
@@ -357,13 +353,13 @@ async def test_mark_retrying_and_stale_claim_recovery(session_factory, sample_ac
         # Simulate a stale claimed card
         claim2 = await repo.claim_due_card(worker_id="worker-1", lease_seconds=10, now=retry_at + timedelta(seconds=1))
         assert claim2 is not None
-        await session.commit()
+        await flush(session)
 
         # Recover stale claims when lease expires
         future_time = retry_at + timedelta(seconds=60)
         recovered_count = await repo.recover_stale_claims(now=future_time)
         assert recovered_count == 1
-        await session.commit()
+        await flush(session)
 
         fetched2 = await repo.get_by_id(card.id)
         assert fetched2.delivery_state == "PENDING"

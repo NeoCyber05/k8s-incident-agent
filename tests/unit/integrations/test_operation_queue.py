@@ -1,23 +1,20 @@
 from datetime import datetime, timezone
 
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from tests.mongo_seed import seed, flush
+from aiops_its.platform_kernel.mongo import commit_unit
 
 from aiops_its.integrations.models import ProviderOperationModel
 from aiops_its.integrations.repository import ProviderOperationRepository
-from aiops_its.platform_kernel.database import Base
 
 
 @pytest.mark.asyncio
-async def test_operation_queue_claims_work_and_persists_only_redacted_result_metadata() -> None:
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+async def test_operation_queue_claims_work_and_persists_only_redacted_result_metadata(mongo_session_factory) -> None:
+    factory = mongo_session_factory
     now = datetime.now(timezone.utc)
 
     async with factory() as session:
-        session.add(
+        await seed(session, 
             ProviderOperationModel(
                 id="operation-1",
                 operation_type="INSTALL",
@@ -33,7 +30,7 @@ async def test_operation_queue_claims_work_and_persists_only_redacted_result_met
                 updated_at=now,
             )
         )
-        await session.commit()
+        await flush(session)
         repository = ProviderOperationRepository(session)
 
         claimed = await repository.claim_next()
@@ -54,4 +51,3 @@ async def test_operation_queue_claims_work_and_persists_only_redacted_result_met
             "nested": {"authorization": "[REDACTED]"},
         }
 
-    await engine.dispose()

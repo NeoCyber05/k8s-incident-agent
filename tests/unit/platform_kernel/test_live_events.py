@@ -1,15 +1,14 @@
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from tests.mongo_seed import flush
+from aiops_its.platform_kernel.mongo import commit_unit, rollback_unit
 
 from aiops_its.platform_kernel import live_events
 from aiops_its.platform_kernel.live_events import MAX_NOTIFY_BYTES, publish_live_event
 
 
 @pytest.fixture
-async def factory():
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    yield async_sessionmaker(engine, expire_on_commit=False)
-    await engine.dispose()
+async def factory(mongo_session_factory):
+    yield mongo_session_factory
 
 
 @pytest.fixture(autouse=True)
@@ -26,7 +25,7 @@ async def test_event_is_dispatched_only_after_commit(factory):
     async with factory() as session:
         await publish_live_event(session, "incident.updated", {"incident_id": "i-1"})
         assert received == []
-        await session.commit()
+        await flush(session)
 
     assert received == [("incident.updated", {"incident_id": "i-1"})]
 
@@ -38,7 +37,7 @@ async def test_rolled_back_event_is_dropped(factory):
 
     async with factory() as session:
         await publish_live_event(session, "incident.updated", {"incident_id": "i-1"})
-        await session.rollback()
+        await rollback_unit(session)
 
     assert received == []
 

@@ -3,19 +3,16 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from tests.mongo_seed import seed, flush
+from aiops_its.platform_kernel.mongo import commit_unit
 
 from aiops_its.agent.tools.lab_runs import InspectLabRunsTool
 from aiops_its.lab.models import LabRun, LabRunModel, LabRunState
-from aiops_its.platform_kernel.database import Base
 
 
 @pytest.mark.asyncio
-async def test_inspect_lab_runs_reports_fault_and_alert_state() -> None:
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+async def test_inspect_lab_runs_reports_fault_and_alert_state(mongo_session_factory) -> None:
+    factory = mongo_session_factory
     run = LabRun.create(
         suite_id="aiopslab",
         scenario_id="k8s_target_port_misconfig",
@@ -31,8 +28,8 @@ async def test_inspect_lab_runs_reports_fault_and_alert_state() -> None:
     run.fault_injected = True
     run.alert_id = "alert-123"
     async with factory() as session:
-        session.add(LabRunModel.from_domain(run))
-        await session.commit()
+        await seed(session, LabRunModel.from_domain(run))
+        await flush(session)
 
     result = await InspectLabRunsTool(factory).execute(limit=5)
 
@@ -41,7 +38,6 @@ async def test_inspect_lab_runs_reports_fault_and_alert_state() -> None:
     assert result.data["runs"][0]["fault_injected"] is True
     assert result.data["runs"][0]["alert_id"] == "alert-123"
     assert "ALERT_DETECTED" in result.summary
-    await engine.dispose()
 
 
 def test_inspect_lab_runs_cannot_hide_terminal_simulation_failures() -> None:

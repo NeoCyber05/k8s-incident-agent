@@ -1,42 +1,33 @@
-from datetime import datetime, timezone
 import json
 from pathlib import Path
 
+import httpx
 import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from aiops_its.apps.api import create_app
-from aiops_its.platform_kernel import live_events
 from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.database import Base
 
 
 @pytest.fixture
-async def client_and_events():
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
-    events = []
-    with TestClient(create_app(session_factory=factory)) as client:
-        live_events.set_local_dispatch(lambda event, payload: events.append((event, payload)))
-        yield client, events
-    live_events.set_local_dispatch(None)
-    await engine.dispose()
+async def client_and_db(mongo_db):
+    app = create_app(db=mongo_db)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        yield client, mongo_db
 
 
-def test_new_alert_publishes_incident_and_rca_events_at_ingestion(client_and_events):
-    client, events = client_and_events
+async def test_new_alert_publishes_incident_and_rca_events_at_ingestion(client_and_db):
+    client, db = client_and_db
     payload = json.loads((Path(__file__).parent.parent / "fixtures" / "alertmanager" / "firing.json").read_text("utf-8"))
 
-    response = client.post(
+    response = await client.post(
         "/api/v1/webhooks/alertmanager",
         headers={"Authorization": f"Bearer {settings.WEBHOOK_SECRET}"},
         json=payload,
     )
 
     assert response.status_code == 202
+    # Live UI events are written to the outbox the change-stream relay tails.
+    events = [(doc["topic"].removeprefix("live."), doc["payload"]) async for doc in db.outbox_events.find({})]
     names = [name for name, _ in events]
     assert "incident.updated" in names
     assert "rca.updated" in names

@@ -1,10 +1,11 @@
 from datetime import datetime, timezone
 import pytest
+from tests.mongo_seed import seed, flush
+from aiops_its.platform_kernel.mongo import commit_unit
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from aiops_its.apps.outbox_relay import OutboxRelayWorker
-from aiops_its.platform_kernel.database import Base, OutboxEventModel
+from aiops_its.platform_kernel.database import OutboxEventModel
 from aiops_its.platform_kernel.events import EventEnvelope
 from aiops_its.platform_kernel.messaging import OutboxRepository
 
@@ -22,17 +23,10 @@ class FakePublisher:
 
 
 @pytest.fixture
-async def test_session_factory():
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+async def test_session_factory(mongo_session_factory):
+    factory = mongo_session_factory
     yield factory
 
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
-    await engine.dispose()
 
 
 @pytest.mark.asyncio
@@ -55,8 +49,8 @@ async def test_outbox_relay_publishes_and_marks_events(test_session_factory):
             created_at=datetime.now(timezone.utc),
             published_at=None,
         )
-        session.add_all([evt1, evt2])
-        await session.commit()
+        await seed(session, [evt1, evt2])
+        await flush(session)
 
     publisher = FakePublisher()
     worker = OutboxRelayWorker(session_factory=test_session_factory, publisher=publisher)

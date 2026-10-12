@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from aiops_its.platform_kernel.mongo import commit_unit
 
 from aiops_its.alerts.domain import AlertRecord
 from aiops_its.alerts.repository import AlertRepository
-from aiops_its.platform_kernel.database import Base
 from aiops_its.rca.domain import RcaRun, RcaState
 from aiops_its.rca.evidence import EvidenceBundle, EvidenceCollector, EvidenceItem
 from aiops_its.rca.providers import FakeLlmProvider, FakeStructuredProvider
@@ -18,17 +18,8 @@ from aiops_its.rca.service import RcaService
 
 
 @pytest.fixture
-async def test_session_factory():
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-
-    factory = async_sessionmaker(engine, expire_on_commit=False)
-    yield factory
-
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
-    await engine.dispose()
+def test_session_factory(mongo_session_factory):
+    return mongo_session_factory
 
 
 def _metric_item(name: str = "sample-service") -> EvidenceItem:
@@ -95,7 +86,7 @@ async def test_engine_precedence(engine: str, use_langgraph: bool, expected: str
         await AlertRepository(session).save(alert)
         run = RcaRun.create(alert_id=alert.id)
         await RcaRepository(session).save_run(run)
-        await session.commit()
+        await commit_unit(session)
 
     async def fake_legacy_graph(*args, **kwargs):
         calls.append("legacy_graph")
@@ -182,7 +173,7 @@ async def test_gala_runs_with_empty_base_bundle_when_trace_enrichment_exists(tes
         await AlertRepository(session).save(alert)
         run = RcaRun.create(alert_id=alert.id)
         await RcaRepository(session).save_run(run)
-        await session.commit()
+        await commit_unit(session)
 
     # Base collector returns only trace item (no metric/log)
     trace_item = _trace_item("sample-service")
@@ -234,7 +225,7 @@ async def test_gala_terminal_mapping_and_id_remapping(test_session_factory) -> N
         await AlertRepository(session).save(alert)
         run = RcaRun.create(alert_id=alert.id)
         await RcaRepository(session).save_run(run)
-        await session.commit()
+        await commit_unit(session)
 
     async def fake_gala_insufficient(*args, **kwargs):
         bundle = kwargs.get("bundle") or EvidenceBundle(alert_id="a1", window={}, items=[])
@@ -271,7 +262,7 @@ async def test_shadow_mode_execution(test_session_factory, monkeypatch) -> None:
         await AlertRepository(session).save(alert)
         run = RcaRun.create(alert_id=alert.id)
         await RcaRepository(session).save_run(run)
-        await session.commit()
+        await commit_unit(session)
 
     from aiops_its.platform_kernel.config import settings
     monkeypatch.setattr(settings, "GALA_SHADOW_ENABLED", True)

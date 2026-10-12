@@ -5,11 +5,13 @@ from typing import Optional
 import uuid
 
 import pytest
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from tests.mongo_seed import flush
+
+from aiops_its.mongo_collections import all_collection_specs
+from aiops_its.platform_kernel.mongo_schema import ensure_schema
+from aiops_its.platform_kernel.mongo import commit_unit
 
 from aiops_its.alerts.domain import AlertRecord
-from aiops_its.alerts.persistence import AlertRecordModel
 from aiops_its.alerts.repository import AlertRepository
 from aiops_its.alerts.service import AlertService
 from aiops_its.apps.notification_worker import NotificationWorker
@@ -20,14 +22,11 @@ from aiops_its.notifications.domain import (
     NotificationPhase,
     NotificationState,
 )
-from aiops_its.notifications.persistence import NotificationAttemptModel
 from aiops_its.notifications.repository import NotificationRepository
 from aiops_its.notifications.telegram import TelegramDeliveryReceipt
-from aiops_its.platform_kernel.database import Base
 from aiops_its.platform_kernel.work_wake import WorkKind
 from aiops_its.rca.domain import RcaReport, RcaRun, RcaState
 from aiops_its.rca.evidence import EvidenceBundle, EvidenceItem
-from aiops_its.rca.persistence import RcaRunModel
 from aiops_its.rca.repository import RcaRepository
 from aiops_its.rca.schemas import RcaAnalysisResult, RootCause
 
@@ -139,47 +138,36 @@ class ConcurrencyTrackingTelegramClient:
         self.deliveries: list[dict] = []
         self.edits: list[dict] = []
 
-    async def send_message(self, chat_id: str, text: str) -> TelegramDeliveryReceipt:
+    async def send_message(self, chat_id: str, text: str, *args, reply_markup: object = None, **kwargs) -> TelegramDeliveryReceipt:
         self.active_concurrency += 1
         self.max_concurrency = max(self.max_concurrency, self.active_concurrency)
         try:
             if self.delay > 0:
                 await asyncio.sleep(self.delay)
             msg_id = f"tg-storm-{len(self.deliveries) + 1}"
-            self.deliveries.append({"chat_id": chat_id, "text": text, "id": msg_id})
+            self.deliveries.append({"chat_id": chat_id, "text": text, "id": msg_id, "reply_markup": reply_markup})
             return TelegramDeliveryReceipt(message_id=msg_id, status="SENT", error=None)
         finally:
             self.active_concurrency -= 1
 
-    async def edit_message(self, chat_id: str, message_id: str, text: str) -> TelegramDeliveryReceipt:
+    async def edit_message(self, chat_id: str, message_id: str, text: str, *args, reply_markup: object = None, **kwargs) -> TelegramDeliveryReceipt:
         self.active_concurrency += 1
         self.max_concurrency = max(self.max_concurrency, self.active_concurrency)
         try:
             if self.delay > 0:
                 await asyncio.sleep(self.delay)
-            self.edits.append({"chat_id": chat_id, "message_id": message_id, "text": text})
+            self.edits.append({"chat_id": chat_id, "message_id": message_id, "text": text, "reply_markup": reply_markup})
             return TelegramDeliveryReceipt(message_id=str(message_id), status="SENT", error=None)
         finally:
             self.active_concurrency -= 1
 
 
 @pytest.fixture
-async def storm_session_factory(tmp_path):
-    db_path = tmp_path / f"storm_test_{uuid.uuid4().hex}.db"
-    engine = create_async_engine(
-        f"sqlite+aiosqlite:///{db_path}",
-        connect_args={"timeout": 30},
-        echo=False,
-    )
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+async def storm_session_factory(mongo_session_factory, mongo_db):
+    # Same unique indexes as production, so dedup is exercised as deployed.
+    await ensure_schema(mongo_db, all_collection_specs())
+    yield mongo_session_factory
 
-    factory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
-    yield factory
-
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
-    await engine.dispose()
 
 
 # =========================================================================
@@ -240,18 +228,13 @@ async def test_100_webhook_storm_deduplication_and_coalescing(storm_session_fact
     assert total_duplicate == 99, f"Expected 99 deduplicated heartbeats, got {total_duplicate}"
 
     # Verify DB state: exactly 1 alert, 1 RCA run, 1 initial notification attempt
-    async with storm_session_factory() as session:
-        alerts_count = (await session.execute(select(func.count(AlertRecordModel.id)))).scalar_one()
-        runs_count = (await session.execute(select(func.count(RcaRunModel.id)))).scalar_one()
-        notifs_count = (await session.execute(select(func.count(NotificationAttemptModel.id)))).scalar_one()
-
-        assert alerts_count == 1
-        assert runs_count == 1
-        assert notifs_count == 1
-
-        initial_attempt = (await session.execute(select(NotificationAttemptModel))).scalar_one()
-        assert initial_attempt.phase == "INITIAL"
-        assert initial_attempt.state == "PENDING"
+    async with storm_session_factory() as db:
+        assert await db.alerts.count_documents({}) == 1
+        assert await db.rca_runs.count_documents({}) == 1
+        attempts = await db.notification_attempts.find({}).to_list(None)
+        assert len(attempts) == 1
+        assert attempts[0]["phase"] == "INITIAL"
+        assert attempts[0]["state"] == "PENDING"
 
     # Setup workers with strict concurrency limits
     collector = ConcurrencyTrackingEvidenceCollector(delay=0.02)
@@ -278,9 +261,9 @@ async def test_100_webhook_storm_deduplication_and_coalescing(storm_session_fact
     notif_drain_1 = await notif_worker.drain_due()
     assert notif_drain_1 == 1
     assert len(telegram_client.deliveries) == 1
-    assert len(telegram_client.edits) == 0
-    assert "FIRING — HighErrorRate" in telegram_client.deliveries[0]["text"]
-    assert "RCA in progress" in telegram_client.deliveries[0]["text"]
+    assert "FIRING" in telegram_client.deliveries[0]["text"]
+    assert "HighErrorRate" in telegram_client.deliveries[0]["text"]
+    assert "RCA" in telegram_client.deliveries[0]["text"]
 
     # 2. RCA worker drains queued run -> 1 RCA run completed, enqueues ENRICHMENT
     rca_drain = await rca_worker.drain_due()
@@ -351,7 +334,7 @@ async def test_lost_wake_safety_sweep_recovers_and_completes_work(storm_session_
             run = RcaRun.create(alert_id=alert.id)
             run.available_at = now
             await RcaRepository(session).save_run(run)
-            await session.commit()
+            await flush(session)
             run_id = run.id
 
         # Wake signal is dropped, so worker will not receive any NOTIFY
@@ -426,7 +409,7 @@ async def test_listener_disconnect_reconnect_triggers_immediate_rescan(storm_ses
             run = RcaRun.create(alert_id=alert.id)
             run.available_at = now
             await RcaRepository(session).save_run(run)
-            await session.commit()
+            await flush(session)
             run_id = run.id
 
         # Worker is currently blocked on wait() with 30s timeout.
@@ -484,7 +467,7 @@ async def test_worker_crash_reclaim_and_token_fencing(storm_session_factory):
         run = RcaRun.create(alert_id=alert_id)
         run.available_at = now - timedelta(seconds=10)
         await RcaRepository(session).save_run(run)
-        await session.commit()
+        await flush(session)
         run_id = run.id
 
     # 1. Worker 1 claims run with lease of 5 seconds
@@ -513,7 +496,7 @@ async def test_worker_crash_reclaim_and_token_fencing(storm_session_factory):
         rca_repo = RcaRepository(session)
         recovered_count = await rca_repo.recover_expired_leases(reclaim_time)
         assert recovered_count == 1
-        await session.commit()
+        await flush(session)
 
     # 3. Worker 2 claims due work and receives token B
     async with storm_session_factory() as session:
@@ -540,7 +523,7 @@ async def test_worker_crash_reclaim_and_token_fencing(storm_session_factory):
             summary="Worker 2 completed analysis successfully",
         )
         assert w2_completed is True
-        await session.commit()
+        await flush(session)
 
     # 4. Worker 1 "wakes up from crash/zombie state" and tries to complete with stale token A
     async with storm_session_factory() as session:

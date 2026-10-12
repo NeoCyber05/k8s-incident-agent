@@ -2,7 +2,8 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from aiops_its.platform_kernel.mongo import commit_unit
 
 from aiops_its.alerts.domain import AlertRecord
 from aiops_its.alerts.repository import AlertRepository
@@ -10,7 +11,7 @@ from aiops_its.lab.evidence import BenchmarkFixtureEvidenceProvider
 from aiops_its.lab.runner import LabRunner, load_configured_lab_catalog
 from aiops_its.notifications.repository import NotificationRepository
 from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.database import Base, OutboxEventModel
+from aiops_its.platform_kernel.database import OutboxEventModel
 from aiops_its.rca.domain import EvidenceReference, RcaRun, RcaState
 from aiops_its.rca.evidence import EvidenceBundle, EvidenceCollector, EvidenceItem
 from aiops_its.rca.providers import FakeLlmProvider
@@ -25,17 +26,8 @@ from aiops_its.rca.trace import (
 
 
 @pytest.fixture
-async def test_session_factory():
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-
-    factory = async_sessionmaker(engine, expire_on_commit=False)
-    yield factory
-
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
-    await engine.dispose()
+def test_session_factory(mongo_session_factory):
+    return mongo_session_factory
 
 
 @pytest.fixture
@@ -197,7 +189,7 @@ async def test_rca_service_completed_flow(test_session_factory, valid_llm_json):
 
         run = RcaRun.create(alert_id=alert_id, analysis_version=1)
         await RcaRepository(session).save_run(run)
-        await session.commit()
+        await commit_unit(session)
         run_id = run.id
 
     evidence_item1 = EvidenceItem(
@@ -272,7 +264,7 @@ async def test_rca_service_can_promote_langgraph_behind_opt_in_seam(
         await AlertRepository(session).save(alert)
         run = RcaRun.create(alert_id=alert_id, analysis_version=1)
         await RcaRepository(session).save_run(run)
-        await session.commit()
+        await commit_unit(session)
         run_id = run.id
 
     evidence = EvidenceItem(
@@ -384,7 +376,7 @@ async def test_rca_service_creates_independent_oncall_attempt_when_enabled(
         await AlertRepository(session).save(alert)
         run = RcaRun.create(alert_id=alert_id, analysis_version=1)
         await RcaRepository(session).save_run(run)
-        await session.commit()
+        await commit_unit(session)
         run_id = run.id
 
     collector = MockEvidenceCollector(
@@ -436,7 +428,7 @@ async def test_rca_service_empty_evidence_leads_to_insufficient_data(test_sessio
 
         run = RcaRun.create(alert_id=alert_id, analysis_version=1)
         await RcaRepository(session).save_run(run)
-        await session.commit()
+        await commit_unit(session)
         run_id = run.id
 
     collector = MockEvidenceCollector(items=[], unavailable=["PROMETHEUS", "LOKI"])
@@ -511,7 +503,7 @@ async def test_rca_service_remaps_root_cause_and_trace_evidence_ids(
                 )
             ]
         )
-        await session.commit()
+        await commit_unit(session)
 
     item = EvidenceItem(
         id=source_evidence_id,
@@ -557,7 +549,7 @@ async def test_rca_service_persists_failed_synthesis_without_fabricated_causes(
         await AlertRepository(session).save(alert)
         run = RcaRun.create(alert_id=alert.id)
         await RcaRepository(session).save_run(run)
-        await session.commit()
+        await commit_unit(session)
 
     class FailedProvider:
         async def analyze(self, alert, bundle, feedback=None):
@@ -600,7 +592,7 @@ async def test_same_run_evidence_is_updated_for_retry(test_session_factory):
         await AlertRepository(session).save(alert)
         run = RcaRun.create(alert_id=alert.id)
         await RcaRepository(session).save_run(run)
-        await session.commit()
+        await commit_unit(session)
 
         repo = RcaRepository(session)
         await repo.save_evidences(
@@ -617,7 +609,7 @@ async def test_same_run_evidence_is_updated_for_retry(test_session_factory):
                 )
             ]
         )
-        await session.commit()
+        await commit_unit(session)
 
         await repo.save_evidences(
             [
@@ -633,7 +625,7 @@ async def test_same_run_evidence_is_updated_for_retry(test_session_factory):
                 )
             ]
         )
-        await session.commit()
+        await commit_unit(session)
 
         refreshed = await repo.get_run_by_id(run.id)
         assert refreshed.evidences[0].parameters == {"attempt": 2}

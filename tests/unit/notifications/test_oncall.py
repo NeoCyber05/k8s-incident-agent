@@ -1,7 +1,8 @@
 from datetime import datetime, timezone
 
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from tests.mongo_seed import flush
+from aiops_its.platform_kernel.mongo import commit_unit
 
 from aiops_its.alerts.domain import AlertRecord
 from aiops_its.alerts.repository import AlertRepository
@@ -9,7 +10,6 @@ from aiops_its.notifications.domain import NotificationAttempt, NotificationChan
 from aiops_its.notifications.oncall import OnCallDeliveryReceipt, format_oncall_payload
 from aiops_its.notifications.repository import NotificationRepository
 from aiops_its.notifications.service import NotificationService
-from aiops_its.platform_kernel.database import Base
 from aiops_its.rca.domain import RcaReport, RcaRun, RcaState
 from aiops_its.rca.repository import RcaRepository
 from aiops_its.platform_kernel.config import settings
@@ -36,13 +36,9 @@ class RetryableGateway:
 
 
 @pytest.fixture
-async def session_factory():
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+async def session_factory(mongo_session_factory):
+    factory = mongo_session_factory
     yield factory
-    await engine.dispose()
 
 
 async def _seed_completed_run(session_factory):
@@ -84,7 +80,7 @@ async def _seed_completed_run(session_factory):
             overall_confidence=0.92,
         )
         await RcaRepository(session).save_report(report)
-        await session.commit()
+        await flush(session)
     return alert_id, run_id
 
 

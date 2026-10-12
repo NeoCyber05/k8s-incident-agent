@@ -103,8 +103,9 @@ async def postgres_work_queue_env():
     )
     from aiops_its.platform_kernel.database import Base
 
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+    if getattr(Base, "metadata", None) is not None:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
 
     session_factory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
 

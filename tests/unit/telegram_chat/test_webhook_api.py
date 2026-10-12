@@ -1,27 +1,23 @@
 from __future__ import annotations
 
 import pytest
+from tests.mongo_seed import fetch, flush
+from aiops_its.platform_kernel.mongo import commit_unit
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from aiops_its.apps.api import create_app
 from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.database import Base
 from aiops_its.telegram_chat.persistence import TelegramChatUpdateModel
 
 
 @pytest.fixture
-async def app_and_factory(monkeypatch):
-    engine = create_async_engine("sqlite+aiosqlite://")
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+async def app_and_factory(mongo_session_factory, monkeypatch):
+    factory = mongo_session_factory
     monkeypatch.setattr(settings, "TELEGRAM_WEBHOOK_SECRET", "telegram-secret_123")
     monkeypatch.setattr(settings, "TELEGRAM_ALLOWED_CHAT_IDS", "2001")
     monkeypatch.setattr(settings, "TELEGRAM_ALLOWED_USER_IDS", "3001")
     yield create_app(factory), factory
-    await engine.dispose()
 
 
 def update_payload(*, update_id: int = 501, chat_id: int = 2001, user_id: int = 3001) -> dict:
@@ -100,7 +96,7 @@ async def test_webhook_enqueues_reply_to_message_id(app_and_factory):
     assert res.json() == {"ok": True, "accepted": True}
 
     async with factory() as session:
-        stored = await session.get(TelegramChatUpdateModel, 505)
+        stored = await fetch(session, TelegramChatUpdateModel, 505)
     assert stored is not None
     assert stored.reply_to_message_id == 99
 
@@ -124,7 +120,7 @@ async def test_webhook_enqueues_callback_query(app_and_factory):
             notification_thread_id=None,
             now=datetime.now(timezone.utc),
         )
-        await session.commit()
+        await flush(session)
 
     payload = {
         "update_id": 506,
@@ -146,7 +142,7 @@ async def test_webhook_enqueues_callback_query(app_and_factory):
     assert res.json() == {"ok": True, "accepted": True}
 
     async with factory() as session:
-        stored = await session.get(TelegramChatUpdateModel, 506)
+        stored = await fetch(session, TelegramChatUpdateModel, 506)
     assert stored is not None
     assert stored.callback_query_id == "cb_query_999"
     assert stored.callback_data == "discuss:12345678-1234-5678-1234-567812345678"
@@ -189,7 +185,7 @@ async def test_webhook_enqueues_well_formed_action_callback_without_loading_acti
     assert response.json() == {"ok": True, "accepted": True}
 
     async with factory() as session:
-        stored = await session.get(TelegramChatUpdateModel, 601)
+        stored = await fetch(session, TelegramChatUpdateModel, 601)
     assert stored is not None
     assert stored.callback_data == "ac:AbCdEfGhIjKlMnOpQrStUv"
 
@@ -220,7 +216,7 @@ async def test_webhook_enqueues_menu_and_navigation_callbacks(app_and_factory, c
     assert response.json() == {"ok": True, "accepted": True}
 
     async with factory() as session:
-        stored = await session.get(TelegramChatUpdateModel, update_id)
+        stored = await fetch(session, TelegramChatUpdateModel, update_id)
     assert stored is not None
     assert stored.callback_data == callback_data
 

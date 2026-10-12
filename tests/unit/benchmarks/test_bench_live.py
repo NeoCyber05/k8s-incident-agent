@@ -21,7 +21,7 @@ SETTINGS = LiveSettings(
 
 @pytest.fixture(scope="module")
 def topology():
-    return load_topology(default_topology_path())
+    return load_topology(default_topology_path(), profile='small')
 
 
 @pytest.fixture(scope="module")

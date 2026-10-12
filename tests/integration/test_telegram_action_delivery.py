@@ -9,6 +9,8 @@ import aiops_its.actions.models
 import aiops_its.chat_sessions.persistence
 import aiops_its.telegram_chat.action_models  # noqa: F401
 import pytest
+from tests.mongo_seed import flush
+from aiops_its.platform_kernel.mongo import commit_unit
 from aiops_its.actions.domain import (
     ActionProposalSource,
     ActionRequest,
@@ -21,13 +23,11 @@ from aiops_its.actions.repository import ActionRepository
 from aiops_its.actions.service import ActionService, PreconditionGateway
 from aiops_its.actions.worker import ActionWorker
 from aiops_its.notifications.telegram import TelegramClient, TelegramDeliveryReceipt
-from aiops_its.platform_kernel.database import Base
 from aiops_its.telegram_chat.action_integration import TelegramActionTransitionRecorder
 from aiops_its.telegram_chat.action_repository import TelegramActionCardRepository
 from aiops_its.telegram_chat.action_worker import TelegramActionCardWorker
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-FIXED_NOW = datetime(2026, 9, 22, 10, 0, 0, tzinfo=timezone.utc)
+FIXED_NOW = datetime.now(timezone.utc)
 CHAT_ID = 2001
 TARGET = TargetRef(
     cluster="primary",
@@ -43,13 +43,9 @@ class FixedPreconditions(PreconditionGateway):
 
 
 @pytest.fixture
-async def session_factory():
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+async def session_factory(mongo_session_factory):
+    factory = mongo_session_factory
     yield factory
-    await engine.dispose()
 
 
 class FakeTelegramTransport:
@@ -59,7 +55,13 @@ class FakeTelegramTransport:
         self._next_id = 1000
 
     async def send_message(
-        self, chat_id: str, text: str, *, reply_markup: dict | None = None, reply_to_message_id: str | None = None
+        self,
+        chat_id: str,
+        text: str,
+        *,
+        reply_markup: dict | None = None,
+        reply_to_message_id: str | None = None,
+        parse_mode: str | None = None,
     ) -> TelegramDeliveryReceipt:
         self._next_id += 1
         msg_id = str(self._next_id)
@@ -73,7 +75,13 @@ class FakeTelegramTransport:
         return TelegramDeliveryReceipt(message_id=msg_id, status="SENT")
 
     async def edit_message(
-        self, chat_id: str, message_id: str, text: str, *, reply_markup: dict | None = None
+        self,
+        chat_id: str,
+        message_id: str,
+        text: str,
+        *,
+        reply_markup: dict | None = None,
+        parse_mode: str | None = None,
     ) -> TelegramDeliveryReceipt:
         self.edited_messages.append({
             "message_id": message_id,
@@ -91,7 +99,10 @@ async def test_action_lifecycle_convergence_from_proposal_to_succeeded(session_f
     telegram_mock.send_message = AsyncMock(side_effect=transport.send_message)
     telegram_mock.edit_message = AsyncMock(side_effect=transport.edit_message)
 
-    recorder = TelegramActionTransitionRecorder(allowed_chat_ids=frozenset({CHAT_ID}))
+    recorder = TelegramActionTransitionRecorder(
+        allowed_chat_ids=frozenset({CHAT_ID}),
+        now_fn=lambda: FIXED_NOW,
+    )
     card_worker = TelegramActionCardWorker(
         session_factory=session_factory,
         telegram_client=telegram_mock,
@@ -124,7 +135,7 @@ async def test_action_lifecycle_convergence_from_proposal_to_succeeded(session_f
             now=FIXED_NOW,
         )
         card_id = card.id
-        await session.commit()
+        await flush(session)
 
     # 2. First delivery of proposal card
     assert await card_worker.run_once() is True
@@ -162,7 +173,7 @@ async def test_action_lifecycle_convergence_from_proposal_to_succeeded(session_f
             actor_id="telegram:3002",
             reason="Approved by SRE",
         )
-        await session.commit()
+        await flush(session)
 
     # Worker edits card to APPROVED
     assert await card_worker.run_once() is True
@@ -265,7 +276,7 @@ async def test_concurrent_workers_fenced_by_claim_token(session_factory):
             now=FIXED_NOW,
         )
         card_id = card.id
-        await session.commit()
+        await flush(session)
 
     # Worker A runs and delivers
     assert await worker_a.run_once() is True
@@ -276,7 +287,7 @@ async def test_concurrent_workers_fenced_by_claim_token(session_factory):
         assert card is not None
         card.desired_action_lock_version = 2
         card.delivery_state = "PENDING"
-        await session.commit()
+        await flush(session)
 
     # Both workers see the card due, but only one can claim it
     # Worker A claims it first
@@ -286,7 +297,7 @@ async def test_concurrent_workers_fenced_by_claim_token(session_factory):
             worker_id="worker-a", lease_seconds=5, now=FIXED_NOW
         )
         assert claim_a is not None
-        await session.commit()
+        await flush(session)
 
     # Worker B tries to claim it immediately -> should be None
     async with session_factory() as session:

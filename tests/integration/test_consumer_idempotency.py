@@ -1,29 +1,23 @@
 from datetime import datetime, timezone
 import pytest
+from tests.mongo_seed import flush
+from aiops_its.platform_kernel.mongo import commit_unit
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from aiops_its.alerts.domain import AlertRecord
 from aiops_its.alerts.events import AlertRaisedV1
 from aiops_its.alerts.repository import AlertRepository
-from aiops_its.platform_kernel.database import Base, InboxEventModel
+from aiops_its.platform_kernel.database import InboxEventModel
 from aiops_its.platform_kernel.events import EventEnvelope
 from aiops_its.rca.consumer import RcaConsumer
 from aiops_its.rca.persistence import RcaRunModel
 
 
 @pytest.fixture
-async def test_session_factory():
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+async def test_session_factory(mongo_session_factory):
+    factory = mongo_session_factory
     yield factory
 
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
-    await engine.dispose()
 
 
 @pytest.mark.asyncio
@@ -41,7 +35,7 @@ async def test_duplicate_alert_event_creates_one_rca_run(test_session_factory):
         )
         alert.id = alert_id
         await AlertRepository(session).save(alert)
-        await session.commit()
+        await flush(session)
 
     envelope = EventEnvelope[AlertRaisedV1](
         event_id="evt-alert-raised-101",

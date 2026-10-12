@@ -99,8 +99,12 @@ def test_strix_uses_caller_to_callee_pagerank() -> None:
 
 
 def test_phi1_excludes_under_sampled_service() -> None:
-    # Service geo has only 4 spans, but strix_min_samples is 5
-    spans = tuple(_span("geo", 10.0, f"g_{i}") for i in range(4))
+    # Service geo has only 4 spans, but strix_min_samples is 5.
+    # Service frontend has 6 spans to pass overall trace quality gate.
+    spans = (
+        *[_span("frontend", 10.0, f"f_{i}") for i in range(6)],
+        *[_span("geo", 10.0, f"g_{i}") for i in range(4)],
+    )
 
     snapshot = IncidentSnapshot(
         snapshot_id="snap-strix-under",
@@ -119,7 +123,13 @@ def test_phi1_excludes_under_sampled_service() -> None:
         unavailable_sources=(),
     )
 
-    graph = DependencyGraph(nodes=(_key("geo"),), edges=(), traversable_edges=(), context_edges=())
+    e1 = _edge("frontend", "geo")
+    graph = DependencyGraph(
+        nodes=(_key("frontend"), _key("geo")),
+        edges=(e1,),
+        traversable_edges=(e1,),
+        context_edges=(),
+    )
     ranker = StrixRanker(GalaConfig(strix_min_samples=5))
     ranking = ranker.rank(snapshot, graph)
 
@@ -194,3 +204,100 @@ def test_strix_phi3_and_stable_ties() -> None:
     item_b = ranking1.by_name("service-b")
     assert item_a.features["phi3"] == 0.0
     assert item_b.features["phi3"] == 500.0  # 10 spans * 50ms
+
+
+def test_strix_quality_gate() -> None:
+    # 1. Fewer than 5 spans
+    spans_few = tuple(_span("geo", 10.0, f"g_{i}") for i in range(4))
+    snap_few = IncidentSnapshot(
+        snapshot_id="snap-few",
+        alert_id="a1",
+        target_id="hotel-reservation",
+        environment="benchmark",
+        namespace="test-hotel-reservation",
+        window_start=datetime(2026, 9, 23, 10, 0, 0, tzinfo=timezone.utc),
+        window_end=datetime(2026, 9, 23, 10, 10, 0, tzinfo=timezone.utc),
+        tau=None,
+        metrics=(),
+        logs=(),
+        traces=spans_few,
+        registry_dependencies=(),
+        base_evidence_ids=(),
+        unavailable_sources=(),
+    )
+    graph = DependencyGraph(nodes=(_key("geo"),), edges=(), traversable_edges=(), context_edges=())
+    ranker = StrixRanker(GalaConfig())
+    res_few = ranker.rank(snap_few, graph)
+    assert res_few.status == "insufficient_data"
+
+    # 2. Time delta > 600s
+    span_start = TraceSpan(
+        trace_id="t1",
+        span_id="s1",
+        parent_span_id=None,
+        service=_key("frontend"),
+        operation="GET /",
+        started_at=datetime(2026, 9, 23, 10, 0, 0, tzinfo=timezone.utc),
+        duration_ms=10.0,
+        error=False,
+        evidence_id="jaeger:t1:s1",
+    )
+    span_late = TraceSpan(
+        trace_id="t1",
+        span_id="s2",
+        parent_span_id="s1",
+        service=_key("geo"),
+        operation="GET /geo",
+        started_at=datetime(2026, 9, 23, 10, 15, 0, tzinfo=timezone.utc),  # 900s > 600s
+        duration_ms=10.0,
+        error=False,
+        evidence_id="jaeger:t1:s2",
+    )
+    spans_time = (span_start, span_late) * 3  # 6 spans
+    snap_time = IncidentSnapshot(
+        snapshot_id="snap-time",
+        alert_id="a1",
+        target_id="hotel-reservation",
+        environment="benchmark",
+        namespace="test-hotel-reservation",
+        window_start=datetime(2026, 9, 23, 10, 0, 0, tzinfo=timezone.utc),
+        window_end=datetime(2026, 9, 23, 10, 20, 0, tzinfo=timezone.utc),
+        tau=None,
+        metrics=(),
+        logs=(),
+        traces=spans_time,
+        registry_dependencies=(),
+        base_evidence_ids=(),
+        unavailable_sources=(),
+    )
+    e1 = _edge("frontend", "geo")
+    graph_edge = DependencyGraph(
+        nodes=(_key("frontend"), _key("geo")),
+        edges=(e1,),
+        traversable_edges=(e1,),
+        context_edges=(),
+    )
+    res_time = ranker.rank(snap_time, graph_edge)
+    assert res_time.status == "insufficient_data"
+
+    # 3. No caller-callee relationship
+    spans_no_rel = tuple(_span("service-x", 10.0, f"x_{i}") for i in range(10))
+    snap_no_rel = IncidentSnapshot(
+        snapshot_id="snap-no-rel",
+        alert_id="a1",
+        target_id="hotel-reservation",
+        environment="benchmark",
+        namespace="test-hotel-reservation",
+        window_start=datetime(2026, 9, 23, 10, 0, 0, tzinfo=timezone.utc),
+        window_end=datetime(2026, 9, 23, 10, 10, 0, tzinfo=timezone.utc),
+        tau=None,
+        metrics=(),
+        logs=(),
+        traces=spans_no_rel,
+        registry_dependencies=(),
+        base_evidence_ids=(),
+        unavailable_sources=(),
+    )
+    graph_no_edge = DependencyGraph(nodes=(_key("service-x"),), edges=(), traversable_edges=(), context_edges=())
+    res_no_rel = ranker.rank(snap_no_rel, graph_no_edge)
+    assert res_no_rel.status == "insufficient_data"

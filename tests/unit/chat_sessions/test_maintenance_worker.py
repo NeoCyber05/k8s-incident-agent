@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from tests.mongo_seed import seed, fetch, flush
+from aiops_its.platform_kernel.mongo import commit_unit
 
 from aiops_its.alerts.domain import AlertStatus
 from aiops_its.alerts.persistence import AlertRecordModel
@@ -30,8 +32,10 @@ from aiops_its.chat_sessions.worker import (
     ChatSessionMaintenanceWorker,
     fallback_title,
 )
+import aiops_its.chat_sessions.worker as worker_module
+from aiops_its.llm.contracts import LlmExecutionSnapshot, ResolvedLlm
+from aiops_its.llm.runtime import LlmConnection
 from aiops_its.detection.smart.persistence import SmartMonitorStateModel
-from aiops_its.platform_kernel.database import Base
 
 SMART_IDENTITY = dict(
     source_id="its-sim",
@@ -96,13 +100,9 @@ class FakeTitleProvider:
 
 
 @pytest.fixture
-async def session_factory():
-    engine = create_async_engine("sqlite+aiosqlite://")
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+async def session_factory(mongo_session_factory):
+    factory = mongo_session_factory
     yield factory
-    await engine.dispose()
 
 
 def test_fallback_title_logic():
@@ -131,7 +131,7 @@ async def test_maintenance_worker_closes_due_incident_and_session(session_factor
             created_at=now - timedelta(minutes=30),
             updated_at=now - timedelta(minutes=10),
         )
-        session.add(inc1)
+        await seed(session, inc1)
         sess1 = ChatSessionModel(
             id=str(uuid4()),
             incident_id=inc1.id,
@@ -145,7 +145,7 @@ async def test_maintenance_worker_closes_due_incident_and_session(session_factor
             created_at=now - timedelta(minutes=30),
             updated_at=now - timedelta(minutes=10),
         )
-        session.add(sess1)
+        await seed(session, sess1)
 
         # 2. Incident not yet due (grace period not expired)
         inc2 = IncidentCaseModel(
@@ -158,7 +158,7 @@ async def test_maintenance_worker_closes_due_incident_and_session(session_factor
             created_at=now - timedelta(minutes=10),
             updated_at=now,
         )
-        session.add(inc2)
+        await seed(session, inc2)
         sess2 = ChatSessionModel(
             id=str(uuid4()),
             incident_id=inc2.id,
@@ -172,7 +172,7 @@ async def test_maintenance_worker_closes_due_incident_and_session(session_factor
             created_at=now - timedelta(minutes=10),
             updated_at=now,
         )
-        session.add(sess2)
+        await seed(session, sess2)
 
         # 3. Due incident but linked alert is FIRING again
         inc3 = IncidentCaseModel(
@@ -185,7 +185,7 @@ async def test_maintenance_worker_closes_due_incident_and_session(session_factor
             created_at=now - timedelta(minutes=20),
             updated_at=now - timedelta(minutes=10),
         )
-        session.add(inc3)
+        await seed(session, inc3)
         alert3 = AlertRecordModel(
             id=str(uuid4()),
             fingerprint="fp-3",
@@ -201,8 +201,8 @@ async def test_maintenance_worker_closes_due_incident_and_session(session_factor
             last_seen_at=now,
             content_hash="hash3",
         )
-        session.add(alert3)
-        session.add(
+        await seed(session, alert3)
+        await seed(session, 
             IncidentAlertModel(
                 incident_id=inc3.id,
                 alert_id=alert3.id,
@@ -213,7 +213,7 @@ async def test_maintenance_worker_closes_due_incident_and_session(session_factor
                 last_seen_at=now,
             )
         )
-        await session.commit()
+        await flush(session)
 
     worker = ChatSessionMaintenanceWorker(
         session_factory=session_factory,
@@ -224,10 +224,10 @@ async def test_maintenance_worker_closes_due_incident_and_session(session_factor
     assert result.closed == 1
 
     async with session_factory() as session:
-        rechecked_inc1 = await session.get(IncidentCaseModel, inc1.id)
-        rechecked_sess1 = await session.get(ChatSessionModel, sess1.id)
-        rechecked_inc2 = await session.get(IncidentCaseModel, inc2.id)
-        rechecked_inc3 = await session.get(IncidentCaseModel, inc3.id)
+        rechecked_inc1 = await fetch(session, IncidentCaseModel, inc1.id)
+        rechecked_sess1 = await fetch(session, ChatSessionModel, sess1.id)
+        rechecked_inc2 = await fetch(session, IncidentCaseModel, inc2.id)
+        rechecked_inc3 = await fetch(session, IncidentCaseModel, inc3.id)
 
         # Incident 1 closed atomically with session 1
         assert rechecked_inc1.status == IncidentStatus.CLOSED.value
@@ -260,7 +260,7 @@ async def test_maintenance_worker_archives_due_adhoc_sessions(session_factory):
             created_at=now - timedelta(days=2),
             updated_at=now - timedelta(days=1),
         )
-        session.add(sess_due)
+        await seed(session, sess_due)
 
         # Ad-hoc session not due
         sess_recent = ChatSessionModel(
@@ -275,8 +275,8 @@ async def test_maintenance_worker_archives_due_adhoc_sessions(session_factory):
             created_at=now - timedelta(hours=4),
             updated_at=now - timedelta(hours=4),
         )
-        session.add(sess_recent)
-        await session.commit()
+        await seed(session, sess_recent)
+        await flush(session)
 
     worker = ChatSessionMaintenanceWorker(
         session_factory=session_factory,
@@ -287,8 +287,8 @@ async def test_maintenance_worker_archives_due_adhoc_sessions(session_factory):
     assert result.archived == 1
 
     async with session_factory() as session:
-        r_due = await session.get(ChatSessionModel, sess_due.id)
-        r_recent = await session.get(ChatSessionModel, sess_recent.id)
+        r_due = await fetch(session, ChatSessionModel, sess_due.id)
+        r_recent = await fetch(session, ChatSessionModel, sess_recent.id)
         assert r_due.status == SessionStatus.ARCHIVED.value
         assert r_recent.status == SessionStatus.ACTIVE.value
 
@@ -312,8 +312,8 @@ async def test_maintenance_worker_generates_titles_for_pending_sessions(session_
             created_at=now - timedelta(minutes=5),
             updated_at=now - timedelta(minutes=5),
         )
-        session.add(sess)
-        session.add(
+        await seed(session, sess)
+        await seed(session, 
             ChatMessageModel(
                 id=str(uuid4()),
                 session_id=sess_id,
@@ -324,7 +324,7 @@ async def test_maintenance_worker_generates_titles_for_pending_sessions(session_
                 created_at=now - timedelta(minutes=5),
             )
         )
-        session.add(
+        await seed(session, 
             ChatMessageModel(
                 id=str(uuid4()),
                 session_id=sess_id,
@@ -335,7 +335,7 @@ async def test_maintenance_worker_generates_titles_for_pending_sessions(session_
                 created_at=now - timedelta(minutes=4),
             )
         )
-        await session.commit()
+        await flush(session)
 
     provider = FakeTitleProvider(title="Kiểm tra Kubernetes Cluster")
     worker = ChatSessionMaintenanceWorker(
@@ -350,7 +350,7 @@ async def test_maintenance_worker_generates_titles_for_pending_sessions(session_
     assert provider.calls[0][0] == "Kiểm tra hệ thống Kubernetes cluster"
 
     async with session_factory() as session:
-        updated_sess = await session.get(ChatSessionModel, sess_id)
+        updated_sess = await fetch(session, ChatSessionModel, sess_id)
         assert updated_sess.title == "Kiểm tra Kubernetes Cluster"
         assert updated_sess.title_state == TitleState.READY.value
         assert updated_sess.title_source == TitleSource.LLM.value
@@ -376,8 +376,8 @@ async def test_maintenance_worker_retries_and_falls_back_after_max_attempts(sess
             created_at=now,
             updated_at=now,
         )
-        session.add(sess)
-        session.add(
+        await seed(session, sess)
+        await seed(session, 
             ChatMessageModel(
                 id=str(uuid4()),
                 session_id=sess_id,
@@ -388,7 +388,7 @@ async def test_maintenance_worker_retries_and_falls_back_after_max_attempts(sess
                 created_at=now,
             )
         )
-        await session.commit()
+        await flush(session)
 
     provider = FakeTitleProvider(should_fail=True)
     worker = ChatSessionMaintenanceWorker(
@@ -402,7 +402,7 @@ async def test_maintenance_worker_retries_and_falls_back_after_max_attempts(sess
     # Pass 1 -> RETRYING (attempt 1)
     await worker.process_once()
     async with session_factory() as session:
-        s1 = await session.get(ChatSessionModel, sess_id)
+        s1 = await fetch(session, ChatSessionModel, sess_id)
         assert s1.title_state == TitleState.RETRYING.value
         assert s1.title_attempt == 1
 
@@ -411,7 +411,7 @@ async def test_maintenance_worker_retries_and_falls_back_after_max_attempts(sess
     worker.now_fn = lambda: now2
     await worker.process_once()
     async with session_factory() as session:
-        s2 = await session.get(ChatSessionModel, sess_id)
+        s2 = await fetch(session, ChatSessionModel, sess_id)
         assert s2.title_state == TitleState.RETRYING.value
         assert s2.title_attempt == 2
 
@@ -420,11 +420,73 @@ async def test_maintenance_worker_retries_and_falls_back_after_max_attempts(sess
     worker.now_fn = lambda: now3
     await worker.process_once()
     async with session_factory() as session:
-        s3 = await session.get(ChatSessionModel, sess_id)
+        s3 = await fetch(session, ChatSessionModel, sess_id)
         assert s3.title_state == TitleState.FAILED.value
         assert s3.title_attempt == 3
         assert s3.title == "Một câu hỏi dài về CPU usage của service A"
         assert s3.title_source == TitleSource.FALLBACK.value
+
+
+@pytest.mark.asyncio
+async def test_default_title_provider_uses_assistant_binding_and_persists_execution(monkeypatch, session_factory):
+    now = datetime(2026, 10, 11, 12, 0, tzinfo=timezone.utc)
+    session_id = str(uuid4())
+    async with session_factory() as session:
+        await seed(session, ChatSessionModel(
+            id=session_id, kind=SessionKind.ADHOC.value, status=SessionStatus.ACTIVE.value,
+            scope_type=ScopeType.SYSTEM.value, title="Hội thoại mới", title_state=TitleState.PENDING.value,
+            title_attempt=0, title_available_at=now, created_by_source=ActorSource.WEB.value,
+            created_by_actor_id="web-operator", created_at=now, updated_at=now,
+        ))
+        await seed(session, ChatMessageModel(
+            id=str(uuid4()), session_id=session_id, role=MessageRole.USER.value,
+            actor_source=ActorSource.WEB.value, actor_id="web-operator", content="Kiểm tra checkout",
+            created_at=now,
+        ))
+        await seed(session, ChatMessageModel(
+            id=str(uuid4()), session_id=session_id, role=MessageRole.ASSISTANT.value,
+            actor_source=ActorSource.AGENT.value, actor_id="assistant", content="Đang kiểm tra.",
+            created_at=now + timedelta(seconds=1),
+        ))
+        await flush(session)
+
+    snapshot = LlmExecutionSnapshot(
+        purpose="assistant", connection_id=str(uuid4()), connection_name="Gemini assistant",
+        provider="gemini", requested_model="gemini-title", selection_source="purpose",
+        connection_revision=2, binding_revision=3, resolved_at=now,
+    )
+    resolved = ResolvedLlm(
+        LlmConnection("gemini", "gemini-title", "title-secret", None, 30, "database"), snapshot,
+    )
+    resolved_purposes: list[str] = []
+
+    async def fake_resolve(purpose, *, db):
+        resolved_purposes.append(purpose)
+        return resolved
+
+    async def completion(**kwargs):
+        assert kwargs["model"] == "gemini/gemini-title"
+        assert kwargs["api_key"] == "title-secret"
+        return SimpleNamespace(
+            model="gemini/gemini-title",
+            choices=[SimpleNamespace(message=SimpleNamespace(content="Checkout · kiểm tra lỗi"))],
+        )
+
+    import litellm
+    monkeypatch.setattr(worker_module, "resolve_llm_for_purpose", fake_resolve)
+    monkeypatch.setattr(litellm, "acompletion", completion)
+    worker = ChatSessionMaintenanceWorker(session_factory, now_fn=lambda: now)
+
+    result = await worker.process_once()
+
+    assert result.titled == 1
+    assert resolved_purposes == ["assistant"]
+    async with session_factory() as session:
+        saved = await fetch(session, ChatSessionModel, session_id)
+        assert saved.title == "Checkout · kiểm tra lỗi"
+        assert saved.llm_title_execution["purpose"] == "assistant"
+        assert saved.llm_title_execution["requested_model"] == "gemini-title"
+        assert saved.llm_title_execution["invocation_status"] == "responded"
 
 
 async def _seed_smart_incident(session_factory, now, *, monitor_state_kwargs=None):
@@ -440,10 +502,10 @@ async def _seed_smart_incident(session_factory, now, *, monitor_state_kwargs=Non
             created_at=now - timedelta(minutes=30),
             updated_at=now - timedelta(minutes=10),
         )
-        session.add(inc)
+        await seed(session, inc)
         alert = _smart_alert(now)
-        session.add(alert)
-        session.add(
+        await seed(session, alert)
+        await seed(session, 
             IncidentAlertModel(
                 incident_id=inc_id,
                 alert_id=alert.id,
@@ -456,8 +518,8 @@ async def _seed_smart_incident(session_factory, now, *, monitor_state_kwargs=Non
             )
         )
         if monitor_state_kwargs is not None:
-            session.add(_smart_monitor_state(now, **monitor_state_kwargs))
-        await session.commit()
+            await seed(session, _smart_monitor_state(now, **monitor_state_kwargs))
+        await flush(session)
     return inc_id
 
 
@@ -481,7 +543,7 @@ async def test_smart_incident_stays_recovery_pending_without_proof(session_facto
 
     assert result.closed == 0
     async with session_factory() as session:
-        rechecked = await session.get(IncidentCaseModel, inc_id)
+        rechecked = await fetch(session, IncidentCaseModel, inc_id)
         assert rechecked.status == IncidentStatus.RECOVERY_PENDING.value
         # closure attempt deferred, claim released (not held)
         assert rechecked.claim_token is None
@@ -503,7 +565,7 @@ async def test_smart_incident_stays_recovery_pending_when_state_stale(session_fa
 
     assert result.closed == 0
     async with session_factory() as session:
-        rechecked = await session.get(IncidentCaseModel, inc_id)
+        rechecked = await fetch(session, IncidentCaseModel, inc_id)
         assert rechecked.status == IncidentStatus.RECOVERY_PENDING.value
 
 
@@ -525,7 +587,7 @@ async def test_smart_incident_closes_with_five_fresh_normal_samples(session_fact
 
     assert result.closed == 1
     async with session_factory() as session:
-        rechecked = await session.get(IncidentCaseModel, inc_id)
+        rechecked = await fetch(session, IncidentCaseModel, inc_id)
         assert rechecked.status == IncidentStatus.CLOSED.value
         assert rechecked.closed_at is not None
 
@@ -546,7 +608,7 @@ async def test_deferred_smart_incident_does_not_busy_loop(session_factory):
     assert result.closed == 0
 
     async with session_factory() as session:
-        rechecked = await session.get(IncidentCaseModel, inc_id)
+        rechecked = await fetch(session, IncidentCaseModel, inc_id)
         assert rechecked.status == IncidentStatus.RECOVERY_PENDING.value
         assert rechecked.close_after is not None
         assert rechecked.close_after.replace(tzinfo=timezone.utc) > now
@@ -572,7 +634,7 @@ async def test_non_smart_incident_closure_unaffected_by_smart_gate(session_facto
             created_at=now - timedelta(minutes=30),
             updated_at=now - timedelta(minutes=10),
         )
-        session.add(inc)
+        await seed(session, inc)
         alert = AlertRecordModel(
             id=str(uuid4()),
             fingerprint="fp-generic",
@@ -588,8 +650,8 @@ async def test_non_smart_incident_closure_unaffected_by_smart_gate(session_facto
             last_seen_at=now,
             content_hash="hash-generic",
         )
-        session.add(alert)
-        session.add(
+        await seed(session, alert)
+        await seed(session, 
             IncidentAlertModel(
                 incident_id=inc_id,
                 alert_id=alert.id,
@@ -601,12 +663,12 @@ async def test_non_smart_incident_closure_unaffected_by_smart_gate(session_facto
                 last_seen_at=now,
             )
         )
-        await session.commit()
+        await flush(session)
 
     worker = ChatSessionMaintenanceWorker(session_factory=session_factory, now_fn=lambda: now)
     result = await worker.process_once()
 
     assert result.closed == 1
     async with session_factory() as session:
-        rechecked = await session.get(IncidentCaseModel, inc_id)
+        rechecked = await fetch(session, IncidentCaseModel, inc_id)
         assert rechecked.status == IncidentStatus.CLOSED.value

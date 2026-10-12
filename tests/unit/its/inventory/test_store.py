@@ -1,15 +1,13 @@
 from __future__ import annotations
 
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from aiops_its import mongo_collections
 from aiops_its.its.inventory.document import put_item
-from aiops_its.its.inventory.models import ItsInventoryModel  # noqa: F401
 from aiops_its.its.inventory.service import InventoryService
 from aiops_its.its.inventory.store import TopologyStore
 from aiops_its.its.topology import get_configured_topology, load_configured_topology
 from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.database import Base
 
 
 class Clock:
@@ -21,34 +19,28 @@ class Clock:
 
 
 @pytest.fixture
-async def session_factory():
-    engine = create_async_engine("sqlite+aiosqlite://")
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    yield async_sessionmaker(engine, expire_on_commit=False)
-    await engine.dispose()
+async def database(mongo_db):
+    await mongo_collections.bootstrap(mongo_db)
+    return lambda: mongo_db
 
 
-async def add_device(session_factory, device_id: str, port: str) -> None:
-    async with session_factory() as session:
-        await InventoryService(session).apply(
-            lambda doc: put_item(doc, "devices", device_id, {"type": "camera", "switch_id": "SW-01", "port": port}, create=True)
-        )
+async def add_device(database, device_id: str, port: str) -> None:
+    await InventoryService(database()).apply(
+        lambda doc: put_item(doc, "devices", device_id, {"type": "camera", "switch_id": "SW-01", "port": port}, create=True)
+    )
 
 
-@pytest.mark.asyncio
-async def test_empty_db_serves_yaml_topology(session_factory):
-    store = TopologyStore(session_factory=session_factory, clock=Clock())
+async def test_empty_db_serves_yaml_topology(database):
+    store = TopologyStore(database=database, clock=Clock())
     topology = await store.get()
     assert "CAM-01" in topology
 
 
-@pytest.mark.asyncio
-async def test_reloads_only_after_ttl_and_revision_change(session_factory):
+async def test_reloads_only_after_ttl_and_revision_change(database):
     clock = Clock()
-    store = TopologyStore(session_factory=session_factory, ttl_seconds=5, clock=clock)
+    store = TopologyStore(database=database, ttl_seconds=5, clock=clock)
     await store.get()
-    await add_device(session_factory, "CAM-90", "8")
+    await add_device(database, "CAM-90", "8")
 
     assert "CAM-90" not in await store.get()  # still inside TTL
     clock.now += 6
@@ -56,26 +48,24 @@ async def test_reloads_only_after_ttl_and_revision_change(session_factory):
     assert store.revision == 1
 
 
-@pytest.mark.asyncio
-async def test_db_failure_keeps_last_good_topology(session_factory):
+async def test_db_failure_keeps_last_good_topology(database):
     clock = Clock()
-    store = TopologyStore(session_factory=session_factory, ttl_seconds=5, clock=clock)
-    await add_device(session_factory, "CAM-91", "8")
+    store = TopologyStore(database=database, ttl_seconds=5, clock=clock)
+    await add_device(database, "CAM-91", "8")
     assert "CAM-91" in await store.get()
 
     def broken():
         raise RuntimeError("db down")
 
-    store.session_factory = broken
+    store.database = broken
     clock.now += 6
     assert "CAM-91" in await store.get()
 
 
-@pytest.mark.asyncio
-async def test_current_is_sync_and_schedules_refresh(session_factory):
+async def test_current_is_sync_and_schedules_refresh(database):
     clock = Clock()
-    store = TopologyStore(session_factory=session_factory, ttl_seconds=5, clock=clock)
-    await add_device(session_factory, "CAM-92", "8")
+    store = TopologyStore(database=database, ttl_seconds=5, clock=clock)
+    await add_device(database, "CAM-92", "8")
     first = store.current()  # nothing loaded yet: YAML fallback, refresh scheduled
     assert "CAM-01" in first and "CAM-92" not in first
     await store.wait_for_refresh()
@@ -114,3 +104,60 @@ def test_tools_and_views_follow_the_configured_topology(monkeypatch):
     assert tool.topology is first and views.topology is first
     current["value"] = second
     assert tool.topology is second and views.topology is second
+
+
+class RecordingLogger:
+    """Stand-in for store.logger: get_logger() disables propagate, so caplog
+    cannot observe records emitted through it (verified separately); record
+    calls directly instead."""
+
+    def __init__(self) -> None:
+        self.errors: list[str] = []
+        self.warnings: list[str] = []
+
+    def error(self, message: str) -> None:
+        self.errors.append(message)
+
+    def warning(self, message: str) -> None:
+        self.warnings.append(message)
+
+
+def broken():
+    raise RuntimeError("db down")
+
+
+async def test_refresh_failure_before_any_load_logs_error(monkeypatch):
+    from aiops_its.its.inventory import store as store_module
+
+    recorder = RecordingLogger()
+    monkeypatch.setattr(store_module, "logger", recorder)
+
+    store = TopologyStore(database=broken, clock=Clock())
+    assert store.revision is None
+
+    await store.refresh()
+
+    assert len(recorder.errors) == 1
+    assert "serving repository YAML" in recorder.errors[0]
+    assert not recorder.warnings
+
+
+async def test_refresh_failure_after_successful_load_logs_warning(database, monkeypatch):
+    from aiops_its.its.inventory import store as store_module
+
+    clock = Clock()
+    store = TopologyStore(database=database, ttl_seconds=5, clock=clock)
+    await add_device(database, "CAM-93", "8")
+    assert "CAM-93" in await store.get()
+    assert store.revision is not None
+
+    recorder = RecordingLogger()
+    monkeypatch.setattr(store_module, "logger", recorder)
+
+    store.database = broken
+    clock.now += 6
+    assert "CAM-93" in await store.get()
+
+    assert not recorder.errors
+    assert len(recorder.warnings) == 1
+    assert "serving repository YAML" not in recorder.warnings[0]

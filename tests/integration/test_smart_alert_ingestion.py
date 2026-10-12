@@ -20,32 +20,23 @@ import time
 
 import pytest
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from aiops_its.alerts.persistence import AlertRecordModel
 from aiops_its.alerts.service import normalize_alertmanager_item
 from aiops_its.apps.api import create_app
 from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.database import Base
 
 
 @pytest.fixture
-async def app_and_client():
+async def app_and_client(mongo_session_factory):
     from fastapi.testclient import TestClient
 
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-
-    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    session_factory = mongo_session_factory
     app = create_app(session_factory=session_factory)
 
     with TestClient(app) as client:
         yield client, session_factory
 
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
-    await engine.dispose()
 
 
 @pytest.fixture

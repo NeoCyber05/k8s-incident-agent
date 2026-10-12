@@ -114,7 +114,7 @@ def _domain_scenario(**overrides: object) -> dict:
 
 
 def test_telemetry_scenario_may_omit_fixture_observations_and_log_type() -> None:
-    data = _domain_scenario(execution_mode="telemetry")
+    data = _domain_scenario(execution_mode="telemetry", application_id="shop")
     del data["fixture_observations"]
     del data["log_type"]
 
@@ -287,6 +287,13 @@ def test_public_serialization_excludes_private_ground_truth(tmp_path: Path) -> N
         "baseline_timeout_seconds": 300,
         "alert_timeout_seconds": 300,
         "recovery_timeout_seconds": 300,
+        "domain": "cloud",
+        "runtime_kind": "aiopslab",
+        "target_ref": None,
+        "explanation": None,
+        "expected_alert_names": [],
+        "simulator_scenario": None,
+        "prediction_ref": None,
     }
     assert jsonable_encoder(scenario) == public
     public["public_metadata"]["service"] = "detached"

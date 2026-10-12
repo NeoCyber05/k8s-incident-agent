@@ -3,41 +3,23 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from aiops_its.alerts.persistence import AlertRecordModel
+import httpx
+import pytest
+
+from aiops_its.alerts.domain import AlertRecord, AlertStatus
+from aiops_its.alerts.repository import AlertRepository
 from aiops_its.apps.api import create_app
-from aiops_its.chat_sessions import persistence as chat_session_persistence
-from aiops_its.chat_sessions.persistence import (
-    ChatSessionModel,
-    IncidentAlertModel,
-    IncidentCaseModel,
-)
 from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.database import Base
 
 NOW = datetime(2026, 9, 14, 10, 0, tzinfo=timezone.utc)
 
 
 @pytest.fixture
-async def app_and_client():
-    assert chat_session_persistence.ChatSessionModel.__tablename__ == "chat_session"
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-
-    session_factory = async_sessionmaker(engine, expire_on_commit=False)
-    app = create_app(session_factory=session_factory)
-
-    with TestClient(app) as client:
-        yield client, session_factory
-
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
-    await engine.dispose()
+async def app_and_client(mongo_db):
+    app = create_app(db=mongo_db)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        yield client, mongo_db
 
 
 def make_alert_payload(
@@ -69,8 +51,8 @@ def make_alert_payload(
     return payload
 
 
-def post_alert(
-    client: TestClient,
+async def post_alert(
+    client: httpx.AsyncClient,
     fingerprint: str,
     service: str = "hotel",
     labels: dict | None = None,
@@ -85,100 +67,74 @@ def post_alert(
         status=status,
     )
     headers = {"Authorization": f"Bearer {settings.WEBHOOK_SECRET}"}
-    return client.post("/api/v1/webhooks/alertmanager", json=payload, headers=headers)
+    return await client.post("/api/v1/webhooks/alertmanager", json=payload, headers=headers)
 
 
-async def scalar_count(session, model) -> int:
-    return await session.scalar(select(func.count()).select_from(model))
-
-
-@pytest.mark.asyncio
 async def test_one_hundred_duplicate_firings_create_one_incident_and_session(app_and_client):
-    client, session_factory = app_and_client
+    client, db = app_and_client
 
     for _ in range(100):
-        resp = post_alert(client, fingerprint="fp-storm")
+        resp = await post_alert(client, fingerprint="fp-storm")
         assert resp.status_code == 202
 
-    async with session_factory() as session:
-        assert await scalar_count(session, IncidentCaseModel) == 1
-        assert await scalar_count(session, ChatSessionModel) == 1
+    assert await db.incidents.count_documents({}) == 1
+    assert await db.chat_sessions.count_documents({}) == 1
 
 
-@pytest.mark.asyncio
 async def test_two_alerts_on_same_service_remain_separate_without_explicit_key(app_and_client):
-    client, session_factory = app_and_client
+    client, db = app_and_client
 
-    resp1 = post_alert(client, fingerprint="fp-cpu", service="hotel")
-    assert resp1.status_code == 202
-    resp2 = post_alert(client, fingerprint="fp-errors", service="hotel")
-    assert resp2.status_code == 202
+    assert (await post_alert(client, fingerprint="fp-cpu", service="hotel")).status_code == 202
+    assert (await post_alert(client, fingerprint="fp-errors", service="hotel")).status_code == 202
 
-    async with session_factory() as session:
-        assert await scalar_count(session, IncidentCaseModel) == 2
+    assert await db.incidents.count_documents({}) == 2
 
 
-@pytest.mark.asyncio
 async def test_explicit_incident_id_groups_distinct_fingerprints(app_and_client):
-    client, session_factory = app_and_client
+    client, db = app_and_client
 
-    resp1 = post_alert(client, fingerprint="fp-cpu", labels={"incident_id": "INC-9"})
-    assert resp1.status_code == 202
-    resp2 = post_alert(client, fingerprint="fp-errors", labels={"incident_id": "INC-9"})
-    assert resp2.status_code == 202
+    assert (await post_alert(client, fingerprint="fp-cpu", labels={"incident_id": "INC-9"})).status_code == 202
+    assert (await post_alert(client, fingerprint="fp-errors", labels={"incident_id": "INC-9"})).status_code == 202
 
-    async with session_factory() as session:
-        assert await scalar_count(session, IncidentCaseModel) == 1
-        assert await scalar_count(session, IncidentAlertModel) == 2
+    assert await db.incidents.count_documents({}) == 1
+    assert await db.incident_alerts.count_documents({}) == 2
 
 
-@pytest.mark.asyncio
 async def test_alert_detail_contract_with_incident(app_and_client):
-    client, session_factory = app_and_client
+    client, db = app_and_client
 
-    post_resp = post_alert(client, fingerprint="fp-detail-1", service="hotel")
-    assert post_resp.status_code == 202
+    assert (await post_alert(client, fingerprint="fp-detail-1", service="hotel")).status_code == 202
 
-    async with session_factory() as session:
-        alert = await session.scalar(select(AlertRecordModel).where(AlertRecordModel.fingerprint == "fp-detail-1"))
-        assert alert is not None
-        alert_id = alert.id
+    alert = await db.alerts.find_one({"fingerprint": "fp-detail-1"})
+    incident = await db.incidents.find_one({})
+    session = await db.chat_sessions.find_one({"incident_id": incident["_id"]})
+    assert alert is not None and incident is not None and session is not None
 
-        incident = await session.scalar(select(IncidentCaseModel))
-        assert incident is not None
-
-        sess = await session.scalar(select(ChatSessionModel).where(ChatSessionModel.incident_id == incident.id))
-        assert sess is not None
-
-    detail_resp = client.get(f"/api/v1/alerts/{alert_id}")
+    detail_resp = await client.get(f"/api/v1/alerts/{alert['_id']}")
     assert detail_resp.status_code == 200
-    detail_data = detail_resp.json()
-
-    assert detail_data["incident"] == {
-        "id": incident.id,
+    assert detail_resp.json()["incident"] == {
+        "id": incident["_id"],
         "status": "OPEN",
-        "session_id": sess.id,
+        "session_id": session["_id"],
         "recovery_close_after": None,
     }
 
 
-@pytest.mark.asyncio
 async def test_alert_detail_legacy_alert_returns_null_incident(app_and_client):
-    client, session_factory = app_and_client
+    client, db = app_and_client
 
-    # Seed an alert directly with no incident case/link
+    # An alert with no incident case or link.
     alert_id = "legacy-alert-1"
-    async with session_factory() as session:
-        alert = AlertRecordModel(
+    await AlertRepository(db).save(
+        AlertRecord(
             id=alert_id,
             fingerprint="fp-legacy",
             alert_name="LegacyAlert",
             service="legacy-svc",
             environment="production",
             severity="warning",
-            status="FIRING",
+            status=AlertStatus.FIRING,
             starts_at=NOW,
-            ends_at=None,
             labels={},
             annotations={},
             received_at=NOW,
@@ -186,9 +142,8 @@ async def test_alert_detail_legacy_alert_returns_null_incident(app_and_client):
             content_hash="legacy-hash",
             version=1,
         )
-        session.add(alert)
-        await session.commit()
+    )
 
-    detail_resp = client.get(f"/api/v1/alerts/{alert_id}")
+    detail_resp = await client.get(f"/api/v1/alerts/{alert_id}")
     assert detail_resp.status_code == 200
     assert detail_resp.json()["incident"] is None

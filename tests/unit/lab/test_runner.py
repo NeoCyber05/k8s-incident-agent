@@ -2,13 +2,11 @@ from datetime import datetime, timezone
 
 import pytest
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from aiops_its.alerts.persistence import AlertRecordModel
 from aiops_its.lab.domain import LabScenario
 from aiops_its.lab.runner import LabProviderConfigurationError, LabRunner
 from aiops_its.lab.models import LabRunModel
-from aiops_its.platform_kernel.database import Base
 from aiops_its.rca.persistence import RcaRunModel
 
 
@@ -47,12 +45,9 @@ def _scenario(execution_mode: str = "fixture") -> LabScenario:
 
 
 @pytest.mark.asyncio
-async def test_fixture_runner_persists_benchmark_alert_and_queues_normal_rca() -> None:
+async def test_fixture_runner_persists_benchmark_alert_and_queues_normal_rca(mongo_session_factory) -> None:
     execution_mode = "fixture"
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+    factory = mongo_session_factory
 
     async with factory() as session:
         receipt = await LabRunner().start(
@@ -84,15 +79,11 @@ async def test_fixture_runner_persists_benchmark_alert_and_queues_normal_rca() -
     assert "private database password" not in str(alert.annotations)
     assert run.alert_id == alert.id
     assert run.state == "QUEUED"
-    await engine.dispose()
 
 
 @pytest.mark.asyncio
-async def test_telemetry_runner_queues_durable_run_without_manufacturing_alert() -> None:
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+async def test_telemetry_runner_queues_durable_run_without_manufacturing_alert(mongo_session_factory) -> None:
+    factory = mongo_session_factory
 
     async with factory() as session:
         receipt = await LabRunner().start(session, _scenario("telemetry"), environment="staging")
@@ -105,15 +96,11 @@ async def test_telemetry_runner_queues_durable_run_without_manufacturing_alert()
     assert rca_runs == []
     assert lab_run.id == receipt.run_id
     assert lab_run.state == "QUEUED"
-    await engine.dispose()
 
 
 @pytest.mark.asyncio
-async def test_runner_creates_a_unique_benchmark_run_id_per_start() -> None:
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+async def test_runner_creates_a_unique_benchmark_run_id_per_start(mongo_session_factory) -> None:
+    factory = mongo_session_factory
 
     async with factory() as session:
         first = await LabRunner().start(session, _scenario())
@@ -121,7 +108,6 @@ async def test_runner_creates_a_unique_benchmark_run_id_per_start() -> None:
 
     assert first.run_id != second.run_id
     assert first.accepted == second.accepted == 1
-    await engine.dispose()
 
 
 @pytest.mark.parametrize("providers", [{}, {"fixture": object()}])

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from tests.mongo_seed import seed, fetch, flush
+from aiops_its.platform_kernel.mongo import commit_unit
 
 from aiops_its.chat_sessions import persistence as chat_session_persistence
 from aiops_its.chat_sessions.domain import (
@@ -23,21 +24,16 @@ from aiops_its.chat_sessions.repository import (
     SessionNotFoundError,
     SessionRepository,
 )
-from aiops_its.platform_kernel.database import Base
 
 NOW = datetime(2026, 9, 14, 10, 0, tzinfo=timezone.utc)
 WEB_ACTOR = ChatActor(source=ActorSource.WEB, actor_id="web-operator")
 
 
 @pytest.fixture
-async def session_factory():
+async def session_factory(mongo_session_factory):
     assert chat_session_persistence.ChatSessionModel.__tablename__ == "chat_session"
-    engine = create_async_engine("sqlite+aiosqlite://")
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+    factory = mongo_session_factory
     yield factory
-    await engine.dispose()
 
 
 @pytest.mark.asyncio
@@ -45,7 +41,7 @@ async def test_fenced_run_claims_and_finish_run(session_factory):
     async with session_factory() as db:
         repo = SessionRepository(db)
         session = await repo.create_adhoc("web-operator", SessionScope(type=ScopeType.SYSTEM), NOW)
-        await db.commit()
+        await flush(db)
 
     async with session_factory() as db:
         repo = SessionRepository(db)
@@ -70,7 +66,7 @@ async def test_fenced_run_claims_and_finish_run(session_factory):
             state=ChatRunState.COMPLETED,
             now=NOW,
         ) is True
-        await db.commit()
+        await flush(db)
 
 
 @pytest.mark.asyncio
@@ -79,7 +75,7 @@ async def test_claim_run_reclaims_expired_lease(session_factory):
         repo = SessionRepository(db)
         session = await repo.create_adhoc("web-operator", SessionScope(type=ScopeType.SYSTEM), NOW)
         first_claim = await repo.claim_run(session.id, "web-operator", NOW, lease_seconds=60)
-        await db.commit()
+        await flush(db)
 
     later = NOW + timedelta(seconds=120)
     async with session_factory() as db:
@@ -87,7 +83,7 @@ async def test_claim_run_reclaims_expired_lease(session_factory):
         second_claim = await repo.claim_run(session.id, "web-operator", later, lease_seconds=300)
         assert second_claim.run.id != first_claim.run.id
         assert second_claim.run.state is ChatRunState.RUNNING
-        await db.commit()
+        await flush(db)
 
 
 @pytest.mark.asyncio
@@ -110,7 +106,7 @@ async def test_require_writable_validations(session_factory):
         sess_model = await repo.get(session.id)
         assert sess_model is not None
         # close session
-        db_session = await db.get(chat_session_persistence.ChatSessionModel, session.id)
+        db_session = await fetch(db, chat_session_persistence.ChatSessionModel, session.id)
         db_session.status = SessionStatus.CLOSED.value
         await db.flush()
 
@@ -124,7 +120,7 @@ async def test_require_writable_reactivates_archived_session(session_factory):
     async with session_factory() as db:
         repo = SessionRepository(db)
         session = await repo.create_adhoc("web-operator", SessionScope(type=ScopeType.SYSTEM), NOW)
-        db_session = await db.get(chat_session_persistence.ChatSessionModel, session.id)
+        db_session = await fetch(db, chat_session_persistence.ChatSessionModel, session.id)
         db_session.status = SessionStatus.ARCHIVED.value
         await db.flush()
 
@@ -245,8 +241,8 @@ async def test_incident_operational_activity_lifecycle(session_factory):
             severity="critical",
             starts_at=t0,
         )
-        db.add(AlertRecordModel.from_domain(alert1))
-        await db.commit()
+        await seed(db, AlertRecordModel.from_domain(alert1))
+        await flush(db)
 
         repo = IncidentRepository(db)
         attachment = await repo.attach_alert(
@@ -255,7 +251,7 @@ async def test_incident_operational_activity_lifecycle(session_factory):
             title="Sự cố khách sạn",
             now=t0,
         )
-        await db.commit()
+        await flush(db)
 
         case = await repo.get(attachment.incident.id)
         assert case is not None
@@ -274,8 +270,8 @@ async def test_incident_operational_activity_lifecycle(session_factory):
             severity="warning",
             starts_at=t1,
         )
-        db.add(AlertRecordModel.from_domain(alert2))
-        await db.commit()
+        await seed(db, AlertRecordModel.from_domain(alert2))
+        await flush(db)
 
         await repo.attach_alert(
             alert=alert2,
@@ -283,7 +279,7 @@ async def test_incident_operational_activity_lifecycle(session_factory):
             title="Sự cố khách sạn",
             now=t1,
         )
-        await db.commit()
+        await flush(db)
 
         case = await repo.get(case_id)
         assert case.last_operational_activity_at == t1
@@ -302,7 +298,7 @@ async def test_incident_operational_activity_lifecycle(session_factory):
         assert case.last_operational_activity_at == t2
         assert case.status == IncidentStatus.RECOVERY_PENDING
         assert case.activity_time_estimated is False
-        await db.commit()
+        await flush(db)
 
     # 4. Claim due closure at t3 -> lease advances updated_at but last_operational_activity_at stays t2
     async with session_factory() as db:
@@ -310,7 +306,7 @@ async def test_incident_operational_activity_lifecycle(session_factory):
         claimed = await repo.claim_due_incident_closures(worker_id="worker-1", now=t3)
         assert len(claimed) == 1
         assert claimed[0].id == case_id
-        await db.commit()
+        await flush(db)
 
         case = await repo.get(case_id)
         assert case.claim_token is not None

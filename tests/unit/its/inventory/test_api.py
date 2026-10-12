@@ -1,39 +1,48 @@
 from __future__ import annotations
 
-import asyncio
+import os
+from typing import Any
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+import aiops_its.its.inventory.service as inventory_service
+from aiops_its.its.topology import default_topology_path, load_topology
 import yaml
 
-import aiops_its.its.incident_views  # noqa: F401 - registers incident tables
+from aiops_its import mongo_collections
 from aiops_its.its.inventory import api as inventory_api
-from aiops_its.its.inventory.models import ItsInventoryModel  # noqa: F401
+from aiops_its.its.inventory.service import InventoryConcurrencyError
 from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.database import Base, get_db_session
+from aiops_its.platform_kernel.database import get_db_session
+from aiops_its.platform_kernel.mongo import create_client, get_mongo_database
+from tests.conftest import DEFAULT_TEST_URI
 
 TOKEN = "inventory-test-token"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
+def client(mongo_db, monkeypatch):
     monkeypatch.setattr(settings, "ITS_MODULE_ENABLED", True)
+    # Assertions name devices of the compact seed; keep the city fleet directive out of it.
+    compact_seed = inventory_service.seed_document
+    monkeypatch.setattr(inventory_service, "seed_document", lambda **_: compact_seed(profile="small"))
     monkeypatch.setattr(settings, "ITS_INVENTORY_ADMIN_TOKEN", TOKEN)
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'inventory.db'}")
+    holder: dict[str, Any] = {}
 
-    async def create() -> None:
-        async with engine.begin() as connection:
-            await connection.run_sync(Base.metadata.create_all)
-
-    asyncio.run(create())
-    factory = async_sessionmaker(engine, expire_on_commit=False)
-
-    async def session():
-        async with factory() as db:
-            yield db
+    def database():
+        # ``database`` is a sync dependency, so FastAPI calls it in a threadpool;
+        # the first call actually happens right below, from the pytest thread,
+        # to feed the bootstrap call. That is fine: AsyncMongoClient binds to an
+        # event loop lazily on its first I/O, not at construction, and that
+        # first I/O happens inside the TestClient portal loop (the bootstrap
+        # call). mongo_db only supplies a throwaway database name and drops it
+        # afterwards.
+        if "client" not in holder:
+            holder["client"] = create_client(os.getenv("MONGODB_TEST_URI", DEFAULT_TEST_URI))
+        return holder["client"][mongo_db.name]
 
     async def no_incidents(_db):
         return set()
@@ -41,18 +50,23 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(inventory_api, "active_incident_nodes", no_incidents)
     app = FastAPI()
     app.include_router(inventory_api.inventory_router)
-    app.dependency_overrides[get_db_session] = session
-    yield TestClient(app)
-    asyncio.run(engine.dispose())
+    app.dependency_overrides[get_mongo_database] = database
+    app.dependency_overrides[get_db_session] = lambda: None
+    with TestClient(app) as http:
+        try:
+            http.portal.call(mongo_collections.bootstrap, database())
+            yield http
+        finally:
+            http.portal.call(holder["client"].close)
 
 
 def test_reads_need_no_token_and_filter_devices(client):
+    seed = load_topology(default_topology_path(), profile="small").devices()
     devices = client.get("/api/v1/its/inventory/devices", params={"site": "nga-tu-so"}).json()
-    assert {item["id"] for item in devices} == {"CAM-01", "CAM-02", "IOT-01"}
-    cameras = client.get("/api/v1/its/inventory/devices", params={"type": "sensor"}).json()
-    assert {item["id"] for item in cameras} == {
-        "IOT-01", "IOT-02", "IOT-03", "IOT-04", "IOT-05", "IOT-06", "IOT-07",
-    }
+    assert {item["id"] for item in devices} == {node.id for node in seed if node.site_id == "nga-tu-so"}
+    assert {"CAM-01", "CAM-02", "IOT-01"} <= {item["id"] for item in devices}
+    sensors = client.get("/api/v1/its/inventory/devices", params={"type": "sensor"}).json()
+    assert {item["id"] for item in sensors} == {node.id for node in seed if node.device_type == "sensor"}
     assert client.get("/api/v1/its/inventory/devices/CAM-01").json()["switch_id"] == "SW-01"
     assert client.get("/api/v1/its/inventory/devices/NOPE").status_code == 404
 
@@ -111,6 +125,41 @@ def test_conflicts_and_validation_errors(client):
 
     bad_body = client.post("/api/v1/its/inventory/devices/X-1", json={"switch_id": "SW-01"}, headers=AUTH)
     assert bad_body.status_code == 422
+
+
+def test_oversized_integer_value_returns_422(client):
+    # BSON caps integers at 8 bytes; PostgreSQL's JSON column did not, so this
+    # only surfaces now. InventoryService.apply must turn the BSON encoding
+    # failure into a TopologyConfigurationError, which the API maps to 422.
+    response = client.post(
+        "/api/v1/its/inventory/devices/CAM-83",
+        json={"type": "camera", "switch_id": "SW-01", "port": "9", "attributes": {"iccid": 2**70}},
+        headers=AUTH,
+    )
+    assert response.status_code == 422
+
+
+def test_concurrency_error_maps_to_409(client, monkeypatch):
+    async def always_busy(self, change):
+        raise InventoryConcurrencyError("inventory changed concurrently, retry")
+
+    monkeypatch.setattr(inventory_api.InventoryService, "apply", always_busy)
+    response = client.post(
+        "/api/v1/its/inventory/devices/CAM-82", json={"type": "camera", "switch_id": "SW-01", "port": "2"}, headers=AUTH
+    )
+    assert response.status_code == 409
+    assert response.json()["detail"]["message"] == "concurrent inventory write, retry"
+
+
+def test_read_endpoints_do_not_open_a_postgres_session(client):
+    def forbidden():
+        raise AssertionError("read endpoint opened a PostgreSQL session")
+
+    client.app.dependency_overrides[get_db_session] = forbidden
+    assert client.get("/api/v1/its/inventory/snapshot").status_code == 200
+    assert client.get("/api/v1/its/inventory/export").status_code == 200
+    assert client.get("/api/v1/its/inventory/devices").status_code == 200
+    assert client.get("/api/v1/its/inventory/devices/CAM-01").status_code == 200
 
 
 def test_delete_blocked_by_active_incident(client, monkeypatch):

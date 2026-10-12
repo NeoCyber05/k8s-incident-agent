@@ -12,6 +12,53 @@ from aiops_its.its.gateway.source import RealDeviceSource
 from tests.unit.its.gateway.conftest import CABINET_OK, CAMERA_OK, FakeProber, publish, tcp_all_ok
 
 
+class RecordingSink:
+    def __init__(self):
+        self.snapshots = []
+
+    async def offer(self, snapshot):
+        self.snapshots.append(snapshot)
+
+
+async def test_step_offers_snapshot_to_telemetry_sink(runtime):
+    sink = RecordingSink()
+    runtime.telemetry_sink = sink
+    await runtime.step()
+    assert len(sink.snapshots) == 1
+    assert sink.snapshots[0] is runtime.snapshot
+    async with create_gateway_app(runtime, run_loop=False).router.lifespan_context(None):
+        pass
+
+
+async def test_shutdown_drains_inflight_telemetry_sink(runtime):
+    import httpx
+    from aiops_its.its.collector.telemetry_sink import HttpTelemetrySink
+
+    entered, release, completed = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def handler(request):
+        entered.set()
+        await release.wait()
+        completed.set()
+        return httpx.Response(202)
+
+    sink = HttpTelemetrySink("http://api:8000", "tok", transport=httpx.MockTransport(handler))
+    runtime.telemetry_sink = sink
+    lifespan = create_gateway_app(runtime, run_loop=False).router.lifespan_context(None)
+    await lifespan.__aenter__()
+    await runtime.step()
+    await asyncio.wait_for(entered.wait(), timeout=0.5)
+    shutdown = asyncio.create_task(lifespan.__aexit__(None, None, None))
+    try:
+        await asyncio.sleep(0)
+        assert not shutdown.done()
+    finally:
+        release.set()
+        await asyncio.wait_for(shutdown, timeout=0.5)
+        await sink.drain()
+    assert completed.is_set()
+
+
 class AckingClient:
     def __init__(self, bridge, status="done"):
         self.bridge = bridge

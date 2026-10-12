@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import asyncio
 
 from fastapi.testclient import TestClient
 from prometheus_client import generate_latest
@@ -20,6 +21,62 @@ from aiops_its.its.simulator.scenarios import (
     validate_against_topology,
 )
 from aiops_its.its.topology import default_topology_path, load_topology
+
+
+class RecordingSink:
+    def __init__(self):
+        self.snapshots = []
+
+    async def offer(self, snapshot):
+        self.snapshots.append(snapshot)
+
+
+def _telemetry_runtime(topology, sink):
+    simulator = FieldSimulator(topology, seed=1)
+    return SimulatorRuntime(
+        simulator, ScenarioRunner(simulator, load_scenarios(default_scenarios_path())),
+        FieldMetricsCollector(topology, "simulator"),
+        emitter=EventEmitter(sink=lambda _line: None), telemetry_sink=sink,
+    )
+
+
+async def test_runtime_step_offers_snapshot_to_telemetry_sink(topology):
+    sink = RecordingSink()
+    runtime = _telemetry_runtime(topology, sink)
+    await runtime.step(1.0)
+    assert len(sink.snapshots) == 1
+    assert sink.snapshots[0].devices
+    # A custom sink without a drain hook remains usable during shutdown.
+    async with create_simulator_app(runtime, run_loop=False).router.lifespan_context(None):
+        pass
+
+
+async def test_shutdown_drains_inflight_telemetry_sink(topology):
+    import httpx
+    from aiops_its.its.collector.telemetry_sink import HttpTelemetrySink
+
+    entered, release, completed = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def handler(request):
+        entered.set()
+        await release.wait()
+        completed.set()
+        return httpx.Response(202)
+
+    sink = HttpTelemetrySink("http://api:8000", "tok", transport=httpx.MockTransport(handler))
+    runtime = _telemetry_runtime(topology, sink)
+    lifespan = create_simulator_app(runtime, run_loop=False).router.lifespan_context(None)
+    await lifespan.__aenter__()
+    await asyncio.wait_for(entered.wait(), timeout=0.5)
+    shutdown = asyncio.create_task(lifespan.__aexit__(None, None, None))
+    try:
+        await asyncio.sleep(0)
+        assert not shutdown.done()
+    finally:
+        release.set()
+        await asyncio.wait_for(shutdown, timeout=0.5)
+        await sink.drain()
+    assert completed.is_set()
 
 
 @pytest.fixture
