@@ -4,7 +4,7 @@
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](#)
 [![Docker](https://img.shields.io/badge/docker-compose%20v2-blue.svg)](https://docs.docker.com/)
-[![Benchmark: Top-1 RCA 100%](https://img.shields.io/badge/Benchmark%20Top--1%20RCA-100%25-brightgreen.svg)](benchmark/results/latest-offline/summary.md)
+[![Benchmark named cũ: Top-1 RCA 100%](https://img.shields.io/badge/Historical%20named%20Top--1-100%25-blue.svg)](benchmark/results/latest-offline/summary.md)
 [![Alert Noise Reduction](https://img.shields.io/badge/Alert%20Noise%20Reduction-61.5%25-success.svg)](benchmark/results/latest-offline/summary.md)
 
 ---
@@ -16,6 +16,10 @@
 ---
 
 ## 📊 Kết quả Benchmark Khoa học (Scientific Benchmark)
+
+**Kết quả lịch sử của suite `named` bên dưới không áp dụng cho IoT challenge mới
+300 ca / 1.500 lượt hoặc topology City 7.000 thiết bị.** Chưa có kết quả đầy đủ của suite
+`iot`; xem [phạm vi và bằng chứng kiểm tra hiện tại](docs/operations/iot-domain-benchmark.md).
 
 Hệ thống cung cấp bộ đo lường và đánh giá độc lập so sánh trực tiếp **AIOps-ITS** với hai hệ thống tham chiếu trên cùng luồng cảnh báo:
 
@@ -104,9 +108,22 @@ uv run python scripts/run_its_benchmark.py --suite smoke
 # Chạy full offline benchmark (3 lần lặp)
 make benchmark-its
 
+# IoT challenge: 300 kịch bản khác nhau × 5 seed = 1.500 lượt offline
+make benchmark-iot
+# Hoặc: uv run python scripts/run_its_benchmark.py --suite iot
+# Mặc định City: 5.000 camera + 2.000 thiết bị khác; cùng inventory bản đồ ITS.
+# Fixture nhỏ: thêm --fleet-profile small; stress: thêm --fleet-profile stress.
+uv run python scripts/verify_iot_fleet.py --profile city
+
 # Chạy benchmark với LLM agent thật
 uv run python scripts/run_its_benchmark.py --llm --suite named
 ```
+
+Suite `iot` có 150 ca hard, 90 medium và 60 ca đối chứng, bao phủ camera giao thông,
+camera giám sát, tủ điều khiển đèn, VMS và cảm biến môi trường. Điểm RCA tại quyết định
+đầu tiên được tách khỏi điểm sau hội tụ; chỉ chấm các lỗi đã xảy ra ở thời điểm đó.
+Đây là replay mô phỏng, chưa phải kết quả thiết bị thật. Xem
+[phạm vi, giả định và cách cập nhật inventory đã lưu](docs/operations/iot-domain-benchmark.md).
 
 ### Chạy kiểm thử tự động
 ```bash
@@ -133,6 +150,7 @@ make down
 ---
 
 ## 📖 Tài liệu liên quan
+- [Runbook Diễn Tập & Trình Diễn Mô Phỏng Sự Cố (Company Simulation Demo)](docs/operations/company-demo.md)
 - [Báo cáo chi tiết Benchmark ITS](benchmark/results/latest-offline/summary.md)
 - [GALA+ Operations Runbook](docs/operations/gala-plus-rca.md)
 - [Telegram Guided Command Center Runbook](docs/operations/telegram-guided-command-center.md)

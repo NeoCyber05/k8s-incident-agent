@@ -1,0 +1,110 @@
+# Predictive demo-ready narratives (Task 9 of company-simulation-demo plan).
+# Early warning and forecast intervention scenarios for ITS infrastructure (P01 and P02).
+suite_id: predictive-demo
+name: ITS Predictive Demo
+description: >-
+  Early warning and forecast intervention narratives for ITS infrastructure,
+  featuring robust linear regression and PromQL linear projection before actual failure thresholds.
+scenarios:
+  - scenario_id: thermal_forecast_prevention
+    public_metadata:
+      name: "CB-01: Dự báo tăng nhiệt độ tủ ITS trước khi vượt ngưỡng 65°C"
+      application: "ITS Traffic Network"
+      problem_id: thermal_forecast_prevention-1
+      service: CB-01
+      environment: development
+      severity: warning
+      description: >-
+        Cảnh báo sớm xu hướng tăng nhiệt tại tủ kỹ thuật CB-01 dựa trên mô hình hồi quy tuyến tính
+        robust trước khi nhiệt độ chạm ngưỡng nguy hiểm 65°C.
+      fault_type: thermal_ramp
+      phase: "Prediction / Prevention"
+    execution_mode: telemetry
+    signal_family: metrics
+    log_type: its_device_json
+    domain: iot
+    runtime_kind: its_simulator
+    target_ref: {kind: cabinet, node_id: CB-01}
+    simulator_scenario: thermal_forecast
+    expected_alert_names: [its_cabinet_thermal_forecast_predicted]
+    expected_root_cause: >-
+      Thermal load ramp on cabinet CB-01 trending towards the 65°C operating limit.
+    prediction_ref:
+      monitor_id: cabinet-thermal-forecast
+      algorithm: robust_linear
+      limit: 65.0
+      horizon_seconds: 1800
+    explanation:
+      context: >-
+        Tủ kỹ thuật CB-01 chứa các thiết bị mạng và bộ điều khiển tín hiệu giao thông, hoạt động ở dải nhiệt độ an toàn dưới 65°C.
+      normal_behavior: >-
+        Nhiệt độ tủ duy trì ổn định xung quanh baseline (35°C–45°C), quạt tản nhiệt hoạt động bình thường.
+      injected_change: >-
+        Mô phỏng tải nhiệt tăng dần (thermal ramp) với tốc độ 2.0°C/phút hướng tới trần nhiệt độ 70°C, trong khi quạt vẫn quay.
+      expected_sequence:
+        - "Nhiệt độ tăng tuyến tính từ mức bình thường hướng tới 65°C"
+        - "Mô hình robust_linear phát hiện xu hướng và phát cảnh báo ITSCabinetThermalForecastPredicted khi nhiệt độ vẫn an toàn (<65°C)"
+        - "Người vận hành nhận bằng chứng ETA và dải dự báo tại chân trời 1800 giây để can thiệp sớm"
+        - "Nếu can thiệp sớm được thực hiện, hệ thống khôi phục tản nhiệt trước khi chạm ngưỡng 65°C"
+      evidence_to_watch:
+        - its_cabinet_temperature_celsius
+        - PredictionEvidence (robust_linear slope, central_eta_seconds, prediction interval)
+      recovery_steps:
+        - "Kích hoạt can thiệp sớm: kiểm tra phụ tải và khôi phục thông gió tủ"
+        - "Xác nhận nhiệt độ giảm dần về baseline và cảnh báo dự báo được giải tỏa"
+      success_criteria:
+        - "Phát hiện cảnh báo dự báo trước khi nhiệt độ chạm 65°C (lead time > 0)"
+        - "Cung cấp đầy đủ bằng chứng dự báo có dải tin cậy"
+        - "Khôi phục nhiệt độ an toàn thành công"
+
+  - scenario_id: ups_forecast_prevention
+    public_metadata:
+      name: "CB-02: Dự báo cạn kiệt ắc quy UPS trước khi sập nguồn"
+      application: "ITS Traffic Network"
+      problem_id: ups_forecast_prevention-1
+      service: CB-02
+      environment: development
+      severity: warning
+      description: >-
+        Dự báo thời điểm cạn ắc quy UPS tại tủ CB-02 sau khi mất điện lưới bằng chiếu tuyến tính PromQL
+        (predict_linear) trước khi thiết bị mất nguồn.
+      fault_type: power_ups_forecast
+      phase: "Prediction / Prevention"
+    execution_mode: telemetry
+    signal_family: metrics
+    log_type: its_device_json
+    domain: iot
+    runtime_kind: its_simulator
+    target_ref: {kind: cabinet, node_id: CB-02}
+    simulator_scenario: power_fail
+    expected_alert_names: [its_cabinet_ups_exhaustion_predicted]
+    expected_root_cause: >-
+      Grid power loss at CB-02 discharging UPS battery towards zero.
+    prediction_ref:
+      monitor_id: null
+      algorithm: predict_linear
+      limit: 0.0
+      horizon_seconds: 600
+    explanation:
+      context: >-
+        Tủ kỹ thuật CB-02 được trang bị bộ lưu điện UPS dung lượng 1200 giây nhằm duy trì hoạt động cho camera và cảm biến khi mất điện lưới.
+      normal_behavior: >-
+        Nguồn điện lưới ổn định (power_supply_ok=1), ắc quy duy trì ở mức nạp đầy (ups_battery_ratio xấp xỉ 1.0).
+      injected_change: >-
+        Mô phỏng mất điện lưới với dung lượng ắc quy khởi đầu còn 30% (khoảng 360 giây dự phòng).
+      expected_sequence:
+        - "power_supply_ok chuyển về 0, ắc quy UPS bắt đầu xả điện tuyến tính"
+        - "Thuật toán predict_linear chiếu thời gian còn lại đến khi dung lượng về 0"
+        - "Cảnh báo ITSCabinetUpsExhaustionPredicted phát ra khi ắc quy vẫn còn điện (>0) và các thiết bị phía sau vẫn hoạt động"
+        - "Cho phép điều phối nguồn dự phòng trước khi hệ thống sập nguồn"
+      evidence_to_watch:
+        - its_cabinet_power_supply_ok
+        - its_cabinet_ups_battery_ratio
+        - "its_device_up (các thiết bị phía sau CB-02 vẫn up trong giai đoạn dự báo)"
+      recovery_steps:
+        - "Khôi phục nguồn điện lưới hoặc đấu nối máy phát lưu động cho CB-02"
+        - "Xác nhận nguồn lưới phục hồi và ắc quy bắt đầu nạp lại"
+      success_criteria:
+        - "Cảnh báo cạn ắc quy được phát ra khi dung lượng > 0"
+        - "Các thiết bị hạ tầng không bị gián đoạn hoạt động trước khi hết pin"
+        - "Khôi phục nguồn điện thành công"

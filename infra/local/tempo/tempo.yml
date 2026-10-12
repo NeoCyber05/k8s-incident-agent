@@ -18,3 +18,24 @@ storage:
 compactor:
   compaction:
     block_retention: 24h
+metrics_generator:
+  registry:
+    external_labels:
+      cloud_source: vietops-local
+  processor:
+    service_graphs:
+      dimensions: [cloud.application, deployment.environment, service.namespace]
+      enable_client_server_prefix: true
+    span_metrics:
+      dimensions: [cloud.application, deployment.environment, service.namespace]
+      intrinsic_dimensions:
+        span_name: false
+  storage:
+    path: /var/tempo/generator/wal
+    remote_write:
+      - url: http://prometheus:9090/api/v1/write
+        send_exemplars: true
+overrides:
+  defaults:
+    metrics_generator:
+      processors: [service-graphs, span-metrics]

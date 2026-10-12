@@ -1,0 +1,327 @@
+# IoT demo-ready narratives (Task 6 of the company-simulation-demo plan).
+#
+# Six physical-world scenarios running against the real ITS field simulator
+# (aiops_its.its.simulator.engine.FieldSimulator), driven through the
+# existing/extended chaos catalog in config/its_scenarios.yaml. Narrative
+# demo order: C02 (cloud) -> I01 (power_ups_cascade) -> I04 (water_level_rise).
+# All explanation text is Vietnamese for demo viewers.
+suite_id: iot-demo
+name: ITS IoT Demo
+description: >-
+  Physical-world ITS narratives for the company simulation demo, driven by
+  the real field simulator and its Prometheus alert rules.
+scenarios:
+  - scenario_id: power_ups_cascade
+    public_metadata:
+      name: "CB-01: Mất điện lưới, UPS cạn sau 60 giây"
+      application: "ITS Traffic Network"
+      problem_id: power_ups_cascade-detection-1
+      service: CB-01
+      environment: development
+      severity: critical
+      description: >-
+        Tủ kỹ thuật CB-01 mất điện lưới với UPS chỉ còn 5% dung lượng, nên
+        toàn bộ thiết bị phía sau offline ngay sau khi pin cạn.
+      fault_type: power_ups_cascade
+      phase: "Detection / RCA"
+    execution_mode: telemetry
+    signal_family: metrics_and_logs
+    log_type: its_device_json
+    domain: iot
+    runtime_kind: its_simulator
+    target_ref: {kind: cabinet, node_id: CB-01}
+    simulator_scenario: power_fail
+    expected_alert_names: [its_cabinet_power_failure, its_cabinet_ups_exhaustion_predicted]
+    expected_root_cause: >-
+      Grid power loss on CB-01 with UPS already drained to a 5% reserve,
+      leaving almost no real buffer before dependent devices lose power.
+    explanation:
+      context: >-
+        Tủ kỹ thuật CB-01 tại Ngã Tư Sở cấp nguồn PoE cho CAM-01, CAM-02 và bộ
+        đếm lưu lượng IOT-01. UPS của tủ có dung lượng danh định 20 phút
+        (1200 giây).
+      normal_behavior: >-
+        Khi lưới điện ổn định, cảm biến báo power_supply_ok=1, UPS luôn đầy
+        (ups_battery_ratio xấp xỉ 1.0) và toàn bộ thiết bị phía sau tủ hoạt
+        động bình thường.
+      injected_change: >-
+        Mô phỏng mất điện lưới tại CB-01 với UPS khởi đầu chỉ còn 5% dung
+        lượng (khoảng 60 giây dự phòng thay vì 20 phút đầy), nên pin cạn gần
+        như ngay sau khi lưới mất.
+      expected_sequence:
+        - "power_supply_ok chuyển về 0, cảnh báo ITSCabinetPowerFailure phát sau khoảng 15 giây"
+        - "ups_battery_ratio giảm tuyến tính về 0 trong khoảng 60 giây"
+        - "Sau khi UPS cạn, CAM-01, CAM-02, IOT-01 phía sau CB-01 chuyển sang offline đồng thời"
+        - "CAM-03, CAM-04, IOT-02 thuộc CB-02 không bị ảnh hưởng"
+      evidence_to_watch:
+        - its_cabinet_power_supply_ok
+        - its_cabinet_ups_battery_ratio
+        - "its_device_up (các thiết bị phía sau CB-01)"
+      recovery_steps:
+        - "Khôi phục nguồn lưới hoặc điều phối máy phát dự phòng cho CB-01"
+        - "Xác nhận power_supply_ok=1 và ups_battery_ratio hồi phục dần"
+        - "Kiểm tra lại từng thiết bị phía sau tủ trở lại online"
+      success_criteria:
+        - "power_supply_ok=1 ổn định"
+        - "Không còn cảnh báo ITSCabinetPowerFailure/ITSCabinetUpsExhaustionPredicted đang firing"
+        - "CAM-01, CAM-02, IOT-01 đều báo up=1"
+
+  - scenario_id: uplink_isolation
+    public_metadata:
+      name: "FIBER-NTS-01: Đứt cáp quang, tủ vẫn có điện"
+      application: "ITS Traffic Network"
+      problem_id: uplink_isolation-detection-1
+      service: FIBER-NTS-01
+      environment: development
+      severity: critical
+      description: >-
+        Tuyến cáp quang FIBER-NTS-01 đứt khiến site Ngã Tư Sở mất backhaul,
+        trong khi nguồn điện tủ CB-01 vẫn hoàn toàn bình thường.
+      fault_type: uplink_isolation
+      phase: "Detection / RCA"
+    execution_mode: telemetry
+    signal_family: metrics_and_logs
+    log_type: its_device_json
+    domain: iot
+    runtime_kind: its_simulator
+    target_ref: {kind: uplink, node_id: FIBER-NTS-01}
+    simulator_scenario: uplink_cut
+    expected_alert_names: [its_uplink_down]
+    expected_root_cause: >-
+      Fiber backhaul FIBER-NTS-01 severed; the site's upstream connectivity
+      is gone even though the cabinet mains supply never failed.
+    explanation:
+      context: >-
+        Tuyến cáp quang FIBER-NTS-01 là backhaul duy nhất của site Ngã Tư Sở,
+        phục vụ cả nhánh CB-01/SW-01 (camera) và SW-01-IOT (cảm biến).
+      normal_behavior: >-
+        Uplink báo its_uplink_up=1; tủ CB-01 vẫn có nguồn lưới ổn định
+        (power_supply_ok=1) độc lập với trạng thái uplink.
+      injected_change: >-
+        Mô phỏng đứt cáp quang FIBER-NTS-01; nguồn điện tủ CB-01 không bị tác
+        động (lưới vẫn khỏe), chỉ mất backhaul.
+      expected_sequence:
+        - "its_uplink_up chuyển về 0, cảnh báo ITSUplinkDown phát sau khoảng 15 giây"
+        - "SW-01 và SW-01-IOT mất kết nối ngược dòng nên toàn bộ thiết bị phía sau báo mất tín hiệu mạng"
+        - "its_cabinet_power_supply_ok vẫn giữ nguyên = 1 trong suốt sự cố — bằng chứng đây không phải mất điện"
+      evidence_to_watch:
+        - its_uplink_up
+        - "its_cabinet_power_supply_ok (vẫn =1, bằng chứng lưới khỏe)"
+        - its_switch_up
+      recovery_steps:
+        - "Điều phối kỹ thuật viên kiểm tra và hàn nối lại tuyến cáp quang FIBER-NTS-01"
+        - "Xác nhận its_uplink_up=1 trước khi đóng sự cố"
+        - "Theo dõi thiết bị phía sau tự phục hồi khi uplink có lại"
+      success_criteria:
+        - "its_uplink_up=1 liên tục"
+        - "Không còn cảnh báo ITSUplinkDown đang firing"
+        - "Thiết bị phía sau CB-01 báo up=1 trở lại"
+
+  - scenario_id: camera_stream_hang
+    public_metadata:
+      name: "CAM-05: Treo luồng RTSP, khôi phục bằng reset PoE"
+      application: "ITS Traffic Network"
+      problem_id: camera_stream_hang-detection-1
+      service: CAM-05
+      environment: development
+      severity: critical
+      description: >-
+        Camera CAM-05 treo luồng RTSP do lỗi PoE-hang; thiết bị vẫn được cấp
+        điện nhưng không còn phát luồng.
+      fault_type: camera_stream_hang
+      phase: "Detection / Mitigation"
+    execution_mode: telemetry
+    signal_family: metrics_and_logs
+    log_type: its_device_json
+    domain: iot
+    runtime_kind: its_simulator
+    target_ref: {kind: device, node_id: CAM-05, device_type: camera}
+    simulator_scenario: rtsp_hang
+    expected_alert_names: [its_camera_offline]
+    expected_root_cause: >-
+      CAM-05 RTSP stream hung from a PoE-hang fault; the device still has
+      power, so a reset_poe_port action is the correct, compatible remediation.
+    explanation:
+      context: >-
+        Camera CAM-05 tại nút giao Cầu Giấy là camera giám sát (loại
+        'camera'), hỗ trợ hành động khắc phục reset_poe_port và reboot_device
+        theo catalog thiết bị.
+      normal_behavior: >-
+        CAM-05 báo up=1, có bitrate/khung hình ổn định quanh baseline; thiết
+        bị phản hồi RTSP bình thường.
+      injected_change: >-
+        Mô phỏng luồng RTSP bị treo do lỗi PoE-hang (poe_hang) trên CAM-05 —
+        thiết bị vẫn cấp điện nhưng không còn phát luồng.
+      expected_sequence:
+        - "its_device_up của CAM-05 chuyển về 0, trong khi host_reachable có thể vẫn =1 (nghi treo firmware)"
+        - "Cảnh báo ITSCameraOffline phát sau 30 giây"
+        - "Hành động reset_poe_port cho CAM-05 được phép thực hiện vì loại camera hỗ trợ reset_poe_port"
+      evidence_to_watch:
+        - its_device_up
+        - its_device_host_reachable
+        - "kết quả hành động reset_poe_port"
+      recovery_steps:
+        - "Gửi lệnh reset_poe_port tới CAM-05 — chỉ áp dụng được vì CAM-05 thuộc loại thiết bị tương thích (camera, PoE > 0)"
+        - "Xác nhận camera phát luồng trở lại sau khi reset"
+        - "Nếu reset không khôi phục, chuyển sang reboot_device hoặc cử kỹ thuật viên hiện trường"
+      success_criteria:
+        - "its_device_up của CAM-05 = 1"
+        - "Không còn cảnh báo ITSCameraOffline đang firing"
+        - "Kết quả hành động reset_poe_port trả về recovered=true"
+
+  - scenario_id: water_level_rise
+    public_metadata:
+      name: "WATER_LEVEL-01: Mực nước dâng vượt ngưỡng nguy hiểm"
+      application: "ITS Traffic Network"
+      problem_id: water_level_rise-detection-1
+      service: WATER_LEVEL-01
+      environment: development
+      severity: critical
+      description: >-
+        Mực nước tại WATER_LEVEL-01 trôi dần vượt ngưỡng nguy hiểm 0.6 m; đây
+        là một nguy cơ môi trường, không phải lỗi của cảm biến.
+      fault_type: water_level_rise
+      phase: "Detection / RCA"
+    execution_mode: telemetry
+    signal_family: metrics_and_logs
+    log_type: its_device_json
+    domain: iot
+    runtime_kind: its_simulator
+    target_ref: {kind: device, node_id: WATER_LEVEL-01, device_type: water_level, metric: water_level_m}
+    simulator_scenario: water_level_rise
+    expected_alert_names: [its_device_metric_critical]
+    expected_root_cause: >-
+      Rising flood water observed by WATER_LEVEL-01 crossing the 0.6 m
+      critical threshold; the sensor itself remains healthy throughout.
+    explanation:
+      context: >-
+        Cảm biến mực nước WATER_LEVEL-01 tại Ngã Tư Sở đo mực nước trên mốc
+        đo (water_level_m), ngưỡng cảnh báo 0.3 m và ngưỡng nguy hiểm 0.6 m.
+      normal_behavior: >-
+        Mực nước dao động bình thường trong khoảng 0.02-0.15 m; cảm biến báo
+        up=1 bình thường và metric water_level_m được phân loại 'environment'
+        (hiện trạng môi trường, không phải lỗi thiết bị).
+      injected_change: >-
+        Mô phỏng mực nước dâng dần với tốc độ tăng tuyến tính (ramp) 0.01 m/giây từ mức
+        nền khoảng 0.085 m, vượt ngưỡng nguy hiểm 0.6 m sau khoảng 51-52 giây.
+      expected_sequence:
+        - "water_level_m tăng tuyến tính theo thời gian"
+        - "Khi water_level_m vượt 0.6 m, cảnh báo ITSDeviceMetricCritical phát sau 30 giây (rule for:30s)"
+        - "Vì meaning=environment, trạng thái sức khỏe thiết bị của WATER_LEVEL-01 KHÔNG bị hạ cấp và hệ thống không đề xuất reboot cảm biến"
+      evidence_to_watch:
+        - "its_device_metric (metric=water_level_m)"
+        - "its_device_metric_threshold (metric=water_level_m, level=critical)"
+        - "its_device_up của WATER_LEVEL-01 vẫn =1"
+      recovery_steps:
+        - "Thông báo đơn vị thoát nước/giao thông về nguy cơ ngập"
+        - "Theo dõi mực nước liên tục cho đến khi về dưới ngưỡng cảnh báo 0.3 m"
+        - "Không thực hiện reboot/reset thiết bị vì cảm biến không hỏng — chỉ môi trường đang nguy hiểm"
+      success_criteria:
+        - "water_level_m giảm về dưới 0.3 m"
+        - "Cảnh báo ITSDeviceMetricCritical không còn firing"
+        - "WATER_LEVEL-01 vẫn báo up=1 suốt quá trình, xác nhận cảm biến chưa từng hỏng"
+
+  - scenario_id: sensor_sample_stuck
+    public_metadata:
+      name: "TEMPERATURE_HUMIDITY-01: Dữ liệu đứng, tuổi dữ liệu tăng dần"
+      application: "ITS Traffic Network"
+      problem_id: sensor_sample_stuck-detection-1
+      service: TEMPERATURE_HUMIDITY-01
+      environment: development
+      severity: critical
+      description: >-
+        Cảm biến TEMPERATURE_HUMIDITY-01 giữ nguyên mẫu đo cuối (stuck); dữ
+        liệu không còn được làm mới nên tuổi dữ liệu đo tăng dần.
+      fault_type: sensor_sample_stuck
+      phase: "Detection / RCA"
+    execution_mode: telemetry
+    signal_family: metrics_and_logs
+    log_type: its_device_json
+    domain: iot
+    runtime_kind: its_simulator
+    target_ref: {kind: device, node_id: TEMPERATURE_HUMIDITY-01, device_type: temperature_humidity, metric: data_age_seconds}
+    simulator_scenario: sensor_sample_stuck
+    expected_alert_names: [its_device_metric_critical]
+    expected_root_cause: >-
+      TEMPERATURE_HUMIDITY-01 is holding a stale last sample (no fresh
+      measurement), so data_age_seconds grows unbounded instead of resetting.
+    explanation:
+      context: >-
+        Cảm biến nhiệt độ/độ ẩm TEMPERATURE_HUMIDITY-01 báo temperature_c và
+        theo dõi tuổi dữ liệu đo (data_age_seconds), cảnh báo khi dữ liệu
+        không được làm mới quá 300 giây (ngưỡng nguy hiểm) với rule for:30s.
+      normal_behavior: >-
+        Mỗi vòng đo mới cập nhật temperature_c và data_age_seconds luôn gần 0
+        (0-5 giây).
+      injected_change: >-
+        Mô phỏng cảm biến giữ nguyên mẫu đo cuối (stuck) cho temperature_c —
+        giá trị đứng yên, đồng thời data_age_seconds tăng dần đúng bằng thời
+        gian trôi qua từ lúc giữ mẫu.
+      expected_sequence:
+        - "temperature_c không còn thay đổi giữa các lần đọc (giá trị cố định)"
+        - "data_age_seconds tăng dần theo thời gian thực"
+        - "Khi data_age_seconds vượt 300 giây, cảnh báo ITSDeviceMetricCritical (metric=data_age_seconds) phát sau 30 giây"
+      evidence_to_watch:
+        - "its_device_metric (metric=data_age_seconds)"
+        - "its_device_metric (metric=temperature_c, không đổi giữa các lần đọc)"
+      recovery_steps:
+        - "Xóa trạng thái 'stuck' (metric_profile mode=clear) để cảm biến lấy mẫu mới"
+        - "Xác nhận data_age_seconds quay về gần 0 với timestamp mới"
+        - "Nếu vẫn đứng yên sau khi khôi phục cấu hình, cử kỹ thuật viên kiểm tra phần cứng cảm biến"
+      success_criteria:
+        - "data_age_seconds trở lại dưới ngưỡng cảnh báo (120 giây) và tiếp tục giảm về gần 0"
+        - "temperature_c thay đổi giữa các lần đọc, chứng tỏ mẫu mới"
+        - "Cảnh báo ITSDeviceMetricCritical không còn firing"
+
+  - scenario_id: collector_gap
+    public_metadata:
+      name: "Collector: Mất telemetry toàn site"
+      application: "ITS Traffic Network"
+      problem_id: collector_gap-detection-1
+      service: its-collector
+      environment: development
+      severity: critical
+      description: >-
+        Bộ thu thập (collector) ngừng thu được telemetry; toàn bộ dữ liệu
+        thiết bị trở nên cũ, nhưng đây không phải bằng chứng mất điện.
+      fault_type: collector_gap
+      phase: "Detection / RCA"
+    execution_mode: telemetry
+    signal_family: metrics_and_logs
+    log_type: its_device_json
+    domain: iot
+    runtime_kind: its_simulator
+    target_ref: {kind: collector}
+    simulator_scenario: collector_down
+    expected_alert_names: [its_collector_down]
+    expected_root_cause: >-
+      The telemetry collector stopped polling; every device reading is stale
+      but no individual device has actually been confirmed to have failed.
+    explanation:
+      context: >-
+        Bộ thu thập (collector) its-field-lab/its-devices là nguồn duy nhất
+        cấp telemetry cho toàn bộ tủ/thiết bị ITS; its_collector_last_poll_timestamp_seconds
+        theo dõi lần poll gần nhất.
+      normal_behavior: >-
+        Collector poll định kỳ; khoảng cách giữa thời điểm hiện tại và
+        its_collector_last_poll_timestamp_seconds luôn nhỏ hơn 60 giây.
+      injected_change: >-
+        Mô phỏng collector ngừng hoạt động (collector_stall); poll timestamp
+        dừng cập nhật nên khoảng cách thời gian kể từ lần poll gần nhất ngày
+        càng lớn.
+      expected_sequence:
+        - "its_collector_last_poll_timestamp_seconds không còn tăng"
+        - "Sau khi khoảng cách vượt 60 giây, cảnh báo ITSCollectorDown phát sau 30 giây (rule for:30s)"
+        - "Toàn bộ dữ liệu thiết bị trở thành 'cũ' (mất độ mới) — đây KHÔNG phải bằng chứng mọi thiết bị đều mất điện, chỉ là mất khả năng quan sát"
+      evidence_to_watch:
+        - its_collector_last_poll_timestamp_seconds
+        - "up (job=its-devices|its-field-lab)"
+        - "độ mới (freshness) của từng mẫu đo thiết bị, không phải giá trị power_supply_ok/device_up cuối cùng đã biết"
+      recovery_steps:
+        - "Khởi động lại dịch vụ collector/field-gateway"
+        - "Xác nhận its_collector_last_poll_timestamp_seconds cập nhật liên tục trở lại"
+        - "Diễn giải lại các cảnh báo thiết bị đã phát trong lúc mất collector — không suy diễn thành sự cố nguồn thật trừ khi có xác nhận độc lập"
+      success_criteria:
+        - "Khoảng cách giữa thời điểm hiện tại và its_collector_last_poll_timestamp_seconds luôn dưới 60 giây"
+        - "Cảnh báo ITSCollectorDown không còn firing"
+        - "Dữ liệu thiết bị có timestamp mới, độ mới (freshness) được khôi phục"

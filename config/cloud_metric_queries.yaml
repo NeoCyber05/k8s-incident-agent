@@ -1,0 +1,14 @@
+# Scoped expressions. Local instance is authoritative; host aliases mirror it.
+local:
+  availability: 'up{job="{job}",instance="{instance}"}'
+  sample_time: 'timestamp(up{job="{job}",instance="{instance}"})'
+  requests: 'sum(rate(http_requests_total{service="{service}",instance="{instance}"}[{window}]))'
+  errors: 'sum(rate(http_requests_total{service="{service}",instance="{instance}",status=~"5.."}[{window}]))'
+  latency_p95: 'histogram_quantile(0.95,sum by(le)(rate(http_request_duration_seconds_bucket{service="{service}",instance="{instance}"}[{window}])))'
+  job_throughput: 'sum(rate(aiops_work_complete_total{job="{job}",instance="{instance}"}[{window}]))'
+  queue_latency: 'histogram_quantile(0.95,sum by(le)(rate(aiops_work_queue_age_seconds_bucket{job="{job}",instance="{instance}"}[{window}])))'
+aiopslab:
+  requests: 'sum(app:http_requests:rate1m{application="{application}",environment="{environment}",namespace="{namespace}",telemetry_source="{source}",service="{service}"})'
+  error_ratio: 'max(app:http_errors:ratio1m{application="{application}",environment="{environment}",namespace="{namespace}",telemetry_source="{source}",service="{service}"})'
+  latency_p95: 'max(app:http_request_duration:p95{application="{application}",environment="{environment}",namespace="{namespace}",telemetry_source="{source}",service="{service}"})'
+  sample_time: 'min(timestamp(app:http_requests:rate1m{application="{application}",environment="{environment}",namespace="{namespace}",telemetry_source="{source}",service="{service}"}))'

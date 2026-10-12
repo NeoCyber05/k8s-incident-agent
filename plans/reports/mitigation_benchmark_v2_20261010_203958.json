@@ -1,0 +1,130 @@
+[
+  {
+    "problem_id": "misconfig_app_hotel_res-mitigation-1",
+    "mode": "direct_synthesis",
+    "success": true,
+    "ttm_seconds": 41.82,
+    "total_duration_seconds": 68.67,
+    "steps": 10,
+    "in_tokens": 3956,
+    "out_tokens": 3205,
+    "total_tokens": 7161,
+    "cost_usd": 0.001258,
+    "failure_reason": null,
+    "commands_executed": [
+      "kubectl get pods,deployments,services -n test-hotel-reservation -o wide",
+      "kubectl rollout restart deployment/geo -n test-hotel-reservation",
+      "kubectl rollout restart deployment/profile -n test-hotel-reservation",
+      "kubectl rollout restart deployment/rate -n test-hotel-reservation",
+      "kubectl rollout restart deployment/recommendation -n test-hotel-reservation",
+      "kubectl rollout restart deployment/reservation -n test-hotel-reservation",
+      "kubectl rollout restart deployment/search -n test-hotel-reservation",
+      "kubectl rollout restart deployment/user -n test-hotel-reservation",
+      "kubectl rollout status deployment -n test-hotel-reservation --timeout=45s"
+    ]
+  },
+  {
+    "problem_id": "misconfig_app_hotel_res-mitigation-1",
+    "mode": "graph_investigator",
+    "success": true,
+    "ttm_seconds": 47.54,
+    "total_duration_seconds": 74.11,
+    "steps": 8,
+    "in_tokens": 9291,
+    "out_tokens": 7702,
+    "total_tokens": 16993,
+    "cost_usd": 0.003007,
+    "failure_reason": null,
+    "commands_executed": [
+      "kubectl get deployments -n test-hotel-reservation",
+      "kubectl get pods -n test-hotel-reservation -l app=geo",
+      "kubectl get pods -n test-hotel-reservation -l app=geo",
+      "kubectl describe deployment geo -n test-hotel-reservation",
+      "kubectl rollout restart deployment/geo -n test-hotel-reservation",
+      "kubectl get deployments -n test-hotel-reservation",
+      "kubectl rollout status deployment -n test-hotel-reservation --timeout=45s"
+    ]
+  },
+  {
+    "problem_id": "scale_pod_zero_social_net-mitigation-1",
+    "mode": "direct_synthesis",
+    "success": false,
+    "ttm_seconds": 9.36,
+    "total_duration_seconds": 56.28,
+    "steps": 4,
+    "in_tokens": 5156,
+    "out_tokens": 871,
+    "total_tokens": 6027,
+    "cost_usd": 0.000648,
+    "failure_reason": null,
+    "commands_executed": [
+      "kubectl get pods,deployments,services -n test-social-network -o wide",
+      "kubectl scale deployment user-service --replicas=1 -n test-social-network",
+      "kubectl rollout status deployment -n test-social-network --timeout=45s"
+    ]
+  },
+  {
+    "problem_id": "scale_pod_zero_social_net-mitigation-1",
+    "mode": "graph_investigator",
+    "success": false,
+    "ttm_seconds": 33.87,
+    "total_duration_seconds": 80.72,
+    "steps": 7,
+    "in_tokens": 7770,
+    "out_tokens": 5011,
+    "total_tokens": 12781,
+    "cost_usd": 0.002086,
+    "failure_reason": null,
+    "commands_executed": [
+      "kubectl get deployments -n test-social-network",
+      "kubectl scale deployment user-service --replicas=1 -n test-social-network",
+      "kubectl get deployments user-service -n test-social-network",
+      "kubectl rollout restart deployment/user-service -n test-social-network",
+      "kubectl get deployments user-service -n test-social-network",
+      "kubectl rollout status deployment -n test-social-network --timeout=45s"
+    ]
+  },
+  {
+    "problem_id": "assign_to_non_existent_node_social_net-mitigation-1",
+    "mode": "direct_synthesis",
+    "success": false,
+    "ttm_seconds": 56.2,
+    "total_duration_seconds": 99.38,
+    "steps": 4,
+    "in_tokens": 5237,
+    "out_tokens": 1161,
+    "total_tokens": 6398,
+    "cost_usd": 0.000741,
+    "failure_reason": null,
+    "commands_executed": [
+      "kubectl get pods,deployments,services -n test-social-network -o wide",
+      "kubectl patch deployment user-service -n test-social-network --type='json' -p='[{\"op\": \"remove\", \"path\": \"/spec/template/spec/nodeSelector\"}]'",
+      "kubectl rollout status deployment -n test-social-network --timeout=45s"
+    ]
+  },
+  {
+    "problem_id": "assign_to_non_existent_node_social_net-mitigation-1",
+    "mode": "graph_investigator",
+    "success": false,
+    "ttm_seconds": 53.19,
+    "total_duration_seconds": 96.55,
+    "steps": 11,
+    "in_tokens": 14473,
+    "out_tokens": 8423,
+    "total_tokens": 22896,
+    "cost_usd": 0.003612,
+    "failure_reason": null,
+    "commands_executed": [
+      "kubectl get deployments -n test-social-network",
+      "kubectl scale deployment user-service --replicas=1 -n test-social-network",
+      "kubectl get deployment user-service -n test-social-network",
+      "kubectl rollout restart deployment/user-service -n test-social-network",
+      "kubectl get pods -l app=user-service -n test-social-network",
+      "kubectl describe pod user-service-6c667b75b7-cdxxf -n test-social-network",
+      "kubectl patch deployment user-service -n test-social-network --type='json' -p='[{\"op\": \"remove\", \"path\": \"/spec/template/spec/nodeSelector\"}]'",
+      "kubectl patch deployment user-service -n test-social-network --type=json -p=\"[{\"op\": \"remove\", \"path\": \"/spec/template/spec/nodeSelector\"}]\"",
+      "kubectl get pods -l app=user-service -n test-social-network",
+      "kubectl rollout status deployment -n test-social-network --timeout=45s"
+    ]
+  }
+]
