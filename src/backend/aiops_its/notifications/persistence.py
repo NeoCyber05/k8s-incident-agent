@@ -1,7 +1,6 @@
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Optional
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
-from sqlalchemy.orm import Mapped, mapped_column
 
 from aiops_its.notifications.domain import (
     NotificationAttempt,
@@ -10,7 +9,6 @@ from aiops_its.notifications.domain import (
     NotificationState,
     NotificationThread,
 )
-from aiops_its.platform_kernel.database import Base
 
 
 def _ensure_utc(dt: Optional[datetime]) -> Optional[datetime]:
@@ -21,52 +19,26 @@ def _ensure_utc(dt: Optional[datetime]) -> Optional[datetime]:
     return dt
 
 
-class NotificationAttemptModel(Base):
-    __tablename__ = "notification_attempt"
-    __table_args__ = (
-        UniqueConstraint("dedup_key", name="uq_notification_attempt_dedup_key"),
-        Index(
-            "ix_notification_attempt_due",
-            "available_at",
-            "created_at",
-            "id",
-            postgresql_where=text("state IN ('PENDING', 'RETRYING')"),
-            sqlite_where=text("state IN ('PENDING', 'RETRYING')"),
-        ),
-        Index(
-            "ix_notification_attempt_expired_lease",
-            "lease_expires_at",
-            postgresql_where=text("state = 'SENDING'"),
-            sqlite_where=text("state = 'SENDING'"),
-        ),
-    )
-
-    id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    channel: Mapped[str] = mapped_column(String(32), nullable=False)
-    alert_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
-    run_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
-    dedup_key: Mapped[str] = mapped_column(String(256), nullable=False, unique=True, index=True)
-    state: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
-    attempt: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    provider_message_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
-    last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
-    )
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
-    )
-    claimed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
-    phase: Mapped[str] = mapped_column(
-        String(32), nullable=False, default=NotificationPhase.INITIAL.value
-    )
-    source_revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
-    available_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
-    )
-    lease_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
-    claim_token: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
-    claimed_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+@dataclass
+class NotificationAttemptModel:
+    id: str = ""
+    channel: str = ""
+    alert_id: str = ""
+    run_id: str = ""
+    dedup_key: str = ""
+    state: str = ""
+    attempt: int = 0
+    provider_message_id: Optional[str] = None
+    last_error: Optional[str] = None
+    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    claimed_at: Optional[datetime] = None
+    phase: str = NotificationPhase.INITIAL.value
+    source_revision: int = 1
+    available_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    lease_expires_at: Optional[datetime] = None
+    claim_token: Optional[str] = None
+    claimed_by: Optional[str] = None
 
     def to_domain(self) -> NotificationAttempt:
         return NotificationAttempt(
@@ -91,30 +63,18 @@ class NotificationAttemptModel(Base):
         )
 
 
-class NotificationThreadModel(Base):
-    __tablename__ = "notification_thread"
-    __table_args__ = (
-        UniqueConstraint("run_id", "channel", name="uq_notification_thread_run_channel"),
-    )
-
-    id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    alert_id: Mapped[str] = mapped_column(
-        String(64), ForeignKey("alert_record.id"), nullable=False, index=True
-    )
-    run_id: Mapped[str] = mapped_column(
-        String(64), ForeignKey("rca_run.id"), nullable=False, index=True
-    )
-    channel: Mapped[str] = mapped_column(String(32), nullable=False)
-    chat_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
-    provider_message_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
-    current_phase: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
-    content_checksum: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
-    )
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
-    )
+@dataclass
+class NotificationThreadModel:
+    id: str = ""
+    alert_id: str = ""
+    run_id: str = ""
+    channel: str = ""
+    chat_id: Optional[str] = None
+    provider_message_id: Optional[str] = None
+    current_phase: Optional[str] = None
+    content_checksum: Optional[str] = None
+    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
     def to_domain(self) -> NotificationThread:
         return NotificationThread(

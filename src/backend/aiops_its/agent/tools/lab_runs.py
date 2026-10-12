@@ -5,11 +5,12 @@ from __future__ import annotations
 from typing import Any
 
 from pydantic import BaseModel, Field
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from pymongo.asynchronous.database import AsyncDatabase
+
+from aiops_its.platform_kernel.mongo import open_db
 
 from aiops_its.agent.tools.base import AgentTool, ToolResult
-from aiops_its.lab.models import LabRunModel
+from aiops_its.platform_kernel.mongo import get_mongo_database
 
 
 class InspectLabRunsArgs(BaseModel):
@@ -30,33 +31,32 @@ class InspectLabRunsTool(AgentTool):
     )
     args_schema = InspectLabRunsArgs
 
-    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+    def __init__(self, session_factory: Any = None) -> None:
         self.session_factory = session_factory
 
     async def execute(self, **kwargs: Any) -> ToolResult:
         limit = int(kwargs.get("limit", 5))
-        statement = select(LabRunModel).order_by(LabRunModel.updated_at.desc()).limit(limit)
 
-        async with self.session_factory() as session:
-            rows = (await session.execute(statement)).scalars().all()
+        async with open_db(self.session_factory) as db:
+            docs = [d async for d in db.lab_runs.find({}).sort("updated_at", -1).limit(limit)]
 
         runs = [
             {
-                "run_id": row.id,
-                "suite_id": row.suite_id,
-                "scenario_id": row.scenario_id,
-                "application_id": row.application_id,
-                "environment": row.environment,
-                "execution_mode": row.execution_mode,
-                "state": row.state,
-                "fault_injected": row.fault_injected,
-                "recovery_status": row.recovery_status,
-                "failure_code": row.failure_code,
-                "alert_id": row.alert_id,
-                "rca_run_id": row.rca_run_id,
-                "updated_at": row.updated_at.isoformat(),
+                "run_id": doc.get("_id") or doc.get("id"),
+                "suite_id": doc.get("suite_id"),
+                "scenario_id": doc.get("scenario_id"),
+                "application_id": doc.get("application_id"),
+                "environment": doc.get("environment"),
+                "execution_mode": doc.get("execution_mode"),
+                "state": doc.get("state"),
+                "fault_injected": doc.get("fault_injected"),
+                "recovery_status": doc.get("recovery_status"),
+                "failure_code": doc.get("failure_code"),
+                "alert_id": doc.get("alert_id"),
+                "rca_run_id": doc.get("rca_run_id"),
+                "updated_at": doc.get("updated_at").isoformat() if hasattr(doc.get("updated_at"), "isoformat") else str(doc.get("updated_at", "")),
             }
-            for row in rows
+            for doc in docs
         ]
         if not runs:
             return ToolResult(

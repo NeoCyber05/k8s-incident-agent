@@ -19,8 +19,9 @@ from aiops_its.platform_kernel.observability import get_logger
 
 logger = get_logger("aiops_its.llm.runtime")
 
-LlmProviderKind = Literal["openai_compatible", "litellm"]
+LlmProviderKind = Literal["openai_compatible", "gemini", "litellm"]
 _DB_READ_TIMEOUT_SECONDS = 3.0
+_GEMINI_PREFIX = "gemini/"
 
 
 @dataclass(frozen=True)
@@ -34,9 +35,12 @@ class LlmConnection:
 
     @property
     def litellm_model(self) -> str:
-        """OpenAI-compatible gateways take the bare model ID; LiteLLM needs the ``openai/`` route."""
+        """Bare model IDs get the LiteLLM route of their provider (``openai/`` or ``gemini/``)."""
         if self.provider == "openai_compatible" and not self.model.startswith("openai/"):
             return f"openai/{self.model}"
+        if self.provider == "gemini":
+            bare = self.model.removeprefix("models/")
+            return bare if bare.startswith(_GEMINI_PREFIX) else f"{_GEMINI_PREFIX}{bare}"
         return self.model
 
     def completion_kwargs(self) -> dict[str, Any]:

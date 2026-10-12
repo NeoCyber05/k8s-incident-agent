@@ -188,7 +188,10 @@ def _switch_fail(ctx: _Context) -> Iterator[BenchmarkCase]:
 
 
 def _device_fault(ctx: _Context, mode: str, expect_recovered: bool) -> Iterator[BenchmarkCase]:
-    for device in ctx.stratified(ctx.topology.devices(), ctx.n):
+    devices = ctx.topology.devices()
+    if mode == "poe_hang":
+        devices = [d for d in devices if d.type_spec and d.type_spec.poe_watts > 0 and "reset_poe_port" in d.type_spec.allowed_actions]
+    for device in ctx.stratified(devices, ctx.n):
         yield ctx.case(
             device.id,
             "device",
@@ -196,7 +199,7 @@ def _device_fault(ctx: _Context, mode: str, expect_recovered: bool) -> Iterator[
             [_step(0, "device_fail", device.id, mode=mode)],
             [ctx.root(device.id, offline_alert(device))],
             expect_incidents=1,
-            remediation=Remediation(action="reset_poe_port", target=device.id, expect_recovered=expect_recovered),
+            remediation=Remediation(action="reset_poe_port" if expect_recovered else "work_order", target=device.id, expect_recovered=expect_recovered, approve=expect_recovered),
         )
 
 
@@ -362,7 +365,8 @@ def _cascade_with_noise(ctx: _Context) -> Iterator[BenchmarkCase]:
 
 
 def _transient_blip(ctx: _Context) -> Iterator[BenchmarkCase]:
-    for device in ctx.stratified(ctx.topology.devices(), ctx.n):
+    devices = [d for d in ctx.topology.devices() if d.type_spec and d.type_spec.poe_watts > 0 and "reset_poe_port" in d.type_spec.allowed_actions]
+    for device in ctx.stratified(devices, ctx.n):
         back = ctx.rng.choice((10, 15, 20))
         yield ctx.case(
             device.id,

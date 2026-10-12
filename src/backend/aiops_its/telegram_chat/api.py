@@ -1,4 +1,4 @@
-"""Authenticated HTTPS ingress for Telegram Bot API updates."""
+"""Authenticated HTTPS ingress for Telegram Bot API updates on MongoDB."""
 
 from __future__ import annotations
 
@@ -6,17 +6,34 @@ import secrets
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Body, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request, status
 from pydantic import ValidationError
-from sqlalchemy.ext.asyncio import AsyncSession
+from pymongo.asynchronous.database import AsyncDatabase
 
 from aiops_its.chat_sessions.repository import SessionRepository
 from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.database import get_db_session
+from aiops_its.platform_kernel.mongo import get_mongo_database
 from aiops_its.telegram_chat.repository import TelegramChatRepository
-from aiops_its.telegram_chat.schemas import CallbackKind, TelegramInboundUpdate, classify_callback
+from aiops_its.telegram_chat.schemas import (
+    CallbackKind,
+    TelegramInboundUpdate,
+    classify_callback,
+    parse_incident_quick,
+)
 
 telegram_chat_router = APIRouter(prefix="/api/v1/telegram", tags=["telegram-chat"])
+
+
+async def get_db(request: Request) -> AsyncDatabase:
+    if get_mongo_database in request.app.dependency_overrides:
+        override = request.app.dependency_overrides[get_mongo_database]
+        result = override()
+        if hasattr(result, "__await__"):
+            return await result
+        return result
+    if getattr(request.app.state, "mongo_db", None) is not None:
+        return request.app.state.mongo_db
+    return get_mongo_database()
 
 
 def _normalize_inbound_update(payload: dict[str, Any]) -> TelegramInboundUpdate | None:
@@ -55,34 +72,34 @@ def _normalize_inbound_update(payload: dict[str, Any]) -> TelegramInboundUpdate 
         except (ValidationError, TypeError, ValueError):
             return None
 
-    # 2. Callback query (e.g. discuss button)
-    callback = payload.get("callback_query")
-    if isinstance(callback, dict):
-        cb_id = callback.get("id")
-        cb_data = callback.get("data")
-        sender = callback.get("from")
-        msg = callback.get("message")
-        if (
-            not isinstance(cb_id, str)
-            or not isinstance(cb_data, str)
-            or not isinstance(sender, dict)
-            or not isinstance(msg, dict)
-        ):
+    # 2. Inline keyboard callback query
+    callback_query = payload.get("callback_query")
+    if isinstance(callback_query, dict):
+        cb_id = callback_query.get("id")
+        cb_data = callback_query.get("data")
+        sender = callback_query.get("from")
+        cb_message = callback_query.get("message")
+        if not isinstance(cb_id, str) or not isinstance(cb_data, str) or not isinstance(sender, dict):
             return None
         if sender.get("is_bot") is True:
             return None
 
-        chat = msg.get("chat")
-        if not isinstance(chat, dict):
-            return None
+        chat_id = None
+        message_id = None
+        if isinstance(cb_message, dict):
+            chat = cb_message.get("chat")
+            if isinstance(chat, dict):
+                chat_id = chat.get("id")
+            message_id = cb_message.get("message_id")
 
-        msg_id = msg.get("message_id") if isinstance(msg.get("message_id"), int) else None
+        if chat_id is None:
+            return None
 
         try:
             return TelegramInboundUpdate(
                 update_id=update_id,
-                message_id=msg_id,
-                chat_id=chat.get("id"),
+                message_id=message_id,
+                chat_id=chat_id,
                 user_id=sender.get("id"),
                 username=sender.get("username"),
                 callback_query_id=cb_id,
@@ -94,7 +111,7 @@ def _normalize_inbound_update(payload: dict[str, Any]) -> TelegramInboundUpdate 
     return None
 
 
-async def callback_is_acceptable(session: AsyncSession, inbound: TelegramInboundUpdate) -> bool:
+async def callback_is_acceptable(session: Any, inbound: TelegramInboundUpdate) -> bool:
     """Reject unknown callbacks and discuss buttons for sessions not bound to this chat."""
     if not inbound.callback_data:
         return True
@@ -107,6 +124,11 @@ async def callback_is_acceptable(session: AsyncSession, inbound: TelegramInbound
         except (ValueError, TypeError, IndexError):
             return False
         return await SessionRepository(session).is_session_bound_to_chat(session_uuid, str(inbound.chat_id))
+    if kind == CallbackKind.INCIDENT_QUICK:
+        parsed = parse_incident_quick(inbound.callback_data)
+        return parsed is not None and await SessionRepository(session).is_session_bound_to_chat(
+            parsed[1], str(inbound.chat_id)
+        )
     return True
 
 
@@ -114,7 +136,7 @@ async def callback_is_acceptable(session: AsyncSession, inbound: TelegramInbound
 async def telegram_webhook(
     payload: dict[str, Any] = Body(...),
     secret_token: str | None = Header(default=None, alias="X-Telegram-Bot-Api-Secret-Token"),
-    session: AsyncSession = Depends(get_db_session),
+    db: AsyncDatabase = Depends(get_db),
 ) -> dict[str, bool]:
     configured_secret = settings.TELEGRAM_WEBHOOK_SECRET
     if not configured_secret:
@@ -139,9 +161,8 @@ async def telegram_webhook(
     ):
         return {"ok": True, "accepted": False}
 
-    if not await callback_is_acceptable(session, inbound):
+    if not await callback_is_acceptable(db, inbound):
         return {"ok": True, "accepted": False}
 
-    accepted = await TelegramChatRepository(session).enqueue(inbound)
+    accepted = await TelegramChatRepository(db).enqueue(inbound)
     return {"ok": True, "accepted": accepted}
-

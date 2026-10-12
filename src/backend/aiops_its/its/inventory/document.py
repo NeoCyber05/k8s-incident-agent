@@ -25,6 +25,61 @@ BUILTIN_EDITABLE = ("label_vi", "icon")
 SWITCH_FIELDS = ("probe_host", "probe_port")
 
 
+def merge_iot_seed(current: dict[str, Any], previous: dict[str, Any], updated: dict[str, Any]) -> dict[str, Any]:
+    """Add new demo assets/types, preserving edits and every real site.
+
+    Replace an existing catalog entry only if it still equals the previous
+    shipped seed. Never reset the saved inventory or move existing devices.
+    """
+    result = copy.deepcopy(current)
+    types = result.setdefault("device_types", {})
+    for code, spec in updated.get("device_types", {}).items():
+        if code not in types or types[code] == previous.get("device_types", {}).get(code):
+            types[code] = copy.deepcopy(spec)
+    attached = set(_attachments(result))
+    global_ids = node_ids(result)
+    switches = {switch_id for _, _, switch_id, _ in _switches(result)}
+    for site_id, seed_site in updated.get("sites", {}).items():
+        site = result.get("sites", {}).get(site_id)
+        if site_id not in previous.get('sites', {}):
+            # New simulated sites migrate atomically. Existing or colliding
+            # sites are authoritative, including deleted children on reruns.
+            if site is not None or seed_site.get('telemetry_source') != 'simulator':
+                continue
+            candidate_devices = {device for cabinet in seed_site.get('cabinets', {}).values()
+                                 for switch in cabinet.get('switches', {}).values()
+                                 for device in switch.get('ports', {}).values()}
+            candidate = {'sites': {site_id: seed_site}, 'devices': {
+                device: updated['devices'][device] for device in candidate_devices}}
+            candidate_ids = node_ids(candidate)
+            if global_ids & candidate_ids:
+                continue
+            result.setdefault('sites', {})[site_id] = copy.deepcopy(seed_site)
+            result.setdefault('devices', {}).update(copy.deepcopy(candidate['devices']))
+            global_ids.update(candidate_ids)
+            attached.update(candidate_devices)
+            continue
+        if site is None or site.get("telemetry_source") == "real":
+            continue
+        for cabinet_id, seed_cabinet in seed_site.get("cabinets", {}).items():
+            cabinet = site.get("cabinets", {}).get(cabinet_id)
+            if cabinet is None:
+                continue
+            for switch_id, seed_switch in seed_cabinet.get("switches", {}).items():
+                if switch_id in switches or seed_switch.get("uplink") not in site.get("uplinks", {}):
+                    continue
+                ports = seed_switch.get("ports", {})
+                if any(device in attached or device in result.get("devices", {}) for device in ports.values()):
+                    continue  # A colliding user device is not moved or overwritten.
+                cabinet.setdefault("switches", {})[switch_id] = copy.deepcopy(seed_switch)
+                switches.add(switch_id)
+                for device in ports.values():
+                    result.setdefault("devices", {})[device] = copy.deepcopy(updated["devices"][device])
+                    attached.add(device)
+    parse_topology(result)
+    return result
+
+
 class InventoryNotFoundError(LookupError):
     pass
 

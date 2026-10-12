@@ -1,18 +1,22 @@
+from __future__ import annotations
+
 import asyncio
 from collections.abc import Callable
-from contextlib import suppress
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timezone
 import time
-from typing import Optional
+from typing import Any, Optional
 import uuid
 
 import prometheus_client
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from pymongo.asynchronous.database import AsyncDatabase
 
 from aiops_its.alerts.events import AlertRaisedV1
+from aiops_its.logformats.registry import registry_holder
 from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.database import get_session_factory
 from aiops_its.platform_kernel.events import EventEnvelope
+from aiops_its.platform_kernel.mongo import close_mongo_client, get_mongo_database, open_db
+from aiops_its.platform_kernel.mongo_wake import MongoWakeListener, QueueWatch
 from aiops_its.platform_kernel.metrics import (
     AIOPS_REGISTRY,
     aiops_work_claim_total,
@@ -23,17 +27,14 @@ from aiops_its.platform_kernel.metrics import (
     aiops_work_wake_total,
 )
 from aiops_its.platform_kernel.observability import get_logger, redact_diagnostics
-from aiops_its.platform_kernel.work_wake import (
-    PostgresWakeListener,
-    WorkKind,
-    database_url_to_asyncpg_dsn,
-)
+from aiops_its.platform_kernel.work_wake import WorkKind
 from aiops_its.rca.consumer import RcaConsumer
 from aiops_its.rca.domain import RcaRun, RcaState
 from aiops_its.rca.evidence import EvidenceCollector
 from aiops_its.rca.providers import LiteLlmProvider, LlmProvider
 from aiops_its.rca.repository import DEFAULT_CLAIM_LEASE_SECONDS, RcaRepository
 from aiops_its.rca.service import RcaService
+from aiops_its.platform_kernel.mongo import commit_unit
 
 logger = get_logger("aiops_its.rca_worker")
 
@@ -41,11 +42,12 @@ logger = get_logger("aiops_its.rca_worker")
 class RcaWorker:
     def __init__(
         self,
-        session_factory: Optional[async_sessionmaker[AsyncSession]] = None,
+        session_factory: Any = None,
+        db: Optional[AsyncDatabase] = None,
         evidence_collector: Optional[EvidenceCollector] = None,
         llm_provider: Optional[LlmProvider] = None,
         worker_id: Optional[str] = None,
-        wake_listener: Optional[PostgresWakeListener] = None,
+        wake_listener: Optional[Any] = None,
         batch_size: Optional[int] = None,
         concurrency: Optional[int] = None,
         lease_seconds: Optional[int] = None,
@@ -53,10 +55,14 @@ class RcaWorker:
         now_fn: Optional[Callable[[], datetime]] = None,
         use_langgraph: Optional[bool] = None,
     ):
-        self.session_factory = session_factory or get_session_factory()
-        self.consumer = RcaConsumer(session_factory=self.session_factory)
+        self.db = db
+        self.session_factory = session_factory
+        if self.db is None and self.session_factory is None:
+            self.db = get_mongo_database()
+        self.consumer = RcaConsumer(session_factory=self.session_factory, db=self.db)
         self.service = RcaService(
             session_factory=self.session_factory,
+            db=self.db,
             evidence_collector=evidence_collector,
             llm_provider=llm_provider,
             use_langgraph=use_langgraph,
@@ -76,16 +82,30 @@ class RcaWorker:
         self._stopping = False
 
         if wake_listener is not None:
-            self.wake_listener: Optional[PostgresWakeListener] = wake_listener
+            self.wake_listener = wake_listener
             self._owns_listener = False
+        elif self.db is not None:
+            self.wake_listener = MongoWakeListener(
+                self.db,
+                (QueueWatch("rca_runs", WorkKind.RCA),),
+            )
+            self._owns_listener = True
         else:
-            dsn = database_url_to_asyncpg_dsn(settings.DATABASE_URL)
-            if dsn.startswith("postgresql://"):
-                self.wake_listener = PostgresWakeListener(dsn)
-                self._owns_listener = True
-            else:
-                self.wake_listener = None
-                self._owns_listener = False
+            self.wake_listener = None
+            self._owns_listener = False
+
+    @asynccontextmanager
+    async def _as_session(self):
+        target = self.db if self.db is not None else (
+            self.session_factory if isinstance(self.session_factory, AsyncDatabase) else None
+        )
+        if target is not None:
+            yield target
+        elif self.session_factory is not None:
+            async with open_db(self.session_factory) as session:
+                yield session
+        else:
+            raise RuntimeError("RcaWorker requires db or session_factory")
 
     def _now(self) -> datetime:
         now = self._now_fn()
@@ -95,8 +115,9 @@ class RcaWorker:
 
     async def recover_expired_leases(self) -> int:
         now = self._now()
-        async with self.session_factory() as session:
+        async with self._as_session() as session:
             recovered = await RcaRepository(session).recover_expired_leases(now)
+            await commit_unit(session)
         self._claims_recovered = True
         if recovered:
             aiops_work_recovered_total.labels(kind="rca").inc(recovered)
@@ -110,12 +131,10 @@ class RcaWorker:
             )
         return recovered
 
-    async def recover_stale_claims(
-        self,
-        lease_seconds: int = DEFAULT_CLAIM_LEASE_SECONDS,
-    ) -> int:
-        async with self.session_factory() as session:
+    async def recover_stale_claims(self, lease_seconds: int = 300) -> int:
+        async with self._as_session() as session:
             recovered = await RcaRepository(session).recover_stale_claims(lease_seconds)
+            await commit_unit(session)
         self._claims_recovered = True
         if recovered:
             aiops_work_recovered_total.labels(kind="rca").inc(recovered)
@@ -142,13 +161,14 @@ class RcaWorker:
                     except asyncio.TimeoutError:
                         now = self._now()
                         try:
-                            async with self.session_factory() as session:
+                            async with self._as_session() as session:
                                 renewed = await RcaRepository(session).renew_lease(
                                     work_id=run.id,
                                     claim_token=run.claim_token,
                                     now=now,
                                     lease_seconds=self.lease_seconds,
                                 )
+                                await commit_unit(session)
                                 if not renewed:
                                     logger.warning(
                                         f"Failed to renew lease for RCA run {run.id} "
@@ -174,32 +194,27 @@ class RcaWorker:
 
             heartbeat_task = asyncio.create_task(_heartbeat())
             start_time = time.monotonic()
-            result = "failed"
             try:
-                logger.info(
-                    f"Starting RCA analysis for run {run.id}",
-                    extra={
-                        "work_id": run.id,
-                        "run_id": run.id,
-                        "attempt": run.attempt,
-                        "claimed_by": self.worker_id,
-                    },
-                )
-                res = await self.service.analyze_run(run.id, claim_token=run.claim_token)
-                if res is not None:
-                    if res.state in (RcaState.COMPLETED, RcaState.INSUFFICIENT_DATA):
-                        result = "completed"
-                    elif res.state == RcaState.FAILED:
-                        result = "failed"
-                    else:
-                        result = res.state.value.lower()
+                processed_run = await self.service.analyze_run(run.id, claim_token=run.claim_token)
+                duration = time.monotonic() - start_time
+                if processed_run:
+                    result = (
+                        processed_run.state.value.lower()
+                        if hasattr(processed_run.state, "value")
+                        else str(processed_run.state).lower()
+                    )
                 else:
-                    result = "stale"
-                return res
+                    # analyze_run returns None when another worker's claim fenced this one out.
+                    result = "fenced"
+                aiops_work_duration_seconds.labels(kind="rca", result=result).observe(duration)
+                aiops_work_complete_total.labels(kind="rca", result=result).inc()
+                return processed_run
             except Exception as ex:
-                result = "failed"
-                logger.exception(
-                    f"Error processing RCA run {run.id}: {redact_diagnostics(str(ex))}",
+                duration = time.monotonic() - start_time
+                aiops_work_duration_seconds.labels(kind="rca", result="failed").observe(duration)
+                aiops_work_complete_total.labels(kind="rca", result="failed").inc()
+                logger.error(
+                    f"RCA execution failed for run {run.id}: {redact_diagnostics(str(ex))}",
                     extra={
                         "work_id": run.id,
                         "run_id": run.id,
@@ -210,37 +225,38 @@ class RcaWorker:
                 raise
             finally:
                 stop_heartbeat.set()
-                heartbeat_task.cancel()
                 with suppress(asyncio.CancelledError):
                     await heartbeat_task
-                duration = time.monotonic() - start_time
-                aiops_work_duration_seconds.labels(kind="rca", result=result).observe(duration)
-                aiops_work_complete_total.labels(kind="rca", result=result).inc()
+
+    async def claim_due_batch(self, limit: int) -> list[RcaRun]:
+        now = self._now()
+        async with self._as_session() as session:
+            runs = await RcaRepository(session).claim_due_batch(
+                worker_id=self.worker_id,
+                now=now,
+                lease_seconds=self.lease_seconds,
+                limit=limit,
+            )
+            await commit_unit(session)
+            if runs:
+                aiops_work_claim_total.labels(kind="rca", result="success").inc(len(runs))
+                for run in runs:
+                    avail = run.available_at or run.started_at
+                    if avail:
+                        if avail.tzinfo is None:
+                            avail = avail.replace(tzinfo=timezone.utc)
+                        age = max(0.0, (now - avail).total_seconds())
+                        aiops_work_queue_age_seconds.labels(kind="rca").observe(age)
+            else:
+                aiops_work_claim_total.labels(kind="rca", result="empty").inc()
+        return runs
 
     async def drain_due(self) -> int:
         total_processed = 0
         while not self._stopping:
-            now = self._now()
-            async with self.session_factory() as session:
-                batch = await RcaRepository(session).claim_due(
-                    worker_id=self.worker_id,
-                    now=now,
-                    lease_seconds=self.lease_seconds,
-                    limit=self.batch_size,
-                )
+            batch = await self.claim_due_batch(limit=self.batch_size)
             if not batch:
-                aiops_work_claim_total.labels(kind="rca", result="empty").inc()
                 break
-
-            aiops_work_claim_total.labels(kind="rca", result="success").inc(len(batch))
-            for run in batch:
-                avail = run.available_at or run.started_at
-                if avail:
-                    if avail.tzinfo is None:
-                        avail = avail.replace(tzinfo=timezone.utc)
-                    age = max(0.0, (now - avail).total_seconds())
-                    aiops_work_queue_age_seconds.labels(kind="rca").observe(age)
-
             tasks = [asyncio.create_task(self._process_claimed_item(run)) for run in batch]
             try:
                 results = await asyncio.gather(*tasks, return_exceptions=True)
@@ -284,7 +300,6 @@ class RcaWorker:
                 return woken
         return set()
 
-
     async def run_loop(self, poll_interval_seconds: Optional[float] = None) -> None:
         logger.info(f"Starting RCA worker loop for {self.worker_id}")
         await self.recover_expired_leases()
@@ -295,7 +310,7 @@ class RcaWorker:
                     break
 
                 now = self._now()
-                async with self.session_factory() as session:
+                async with self._as_session() as session:
                     next_due = await RcaRepository(session).next_due_at()
 
                 if next_due is not None:
@@ -322,7 +337,6 @@ class RcaWorker:
         if not claimed:
             return
 
-        # Extract alert_id
         if isinstance(envelope.data, dict):
             alert_id = envelope.data.get("alert_id")
         else:
@@ -331,7 +345,7 @@ class RcaWorker:
         if not alert_id:
             return
 
-        async with self.session_factory() as session:
+        async with self._as_session() as session:
             rca_repo = RcaRepository(session)
             run = await rca_repo.get_latest_run_for_alert(alert_id)
             if not run:
@@ -345,31 +359,18 @@ class RcaWorker:
             await self.recover_expired_leases()
 
         now = self._now()
-        async with self.session_factory() as session:
-            runs = await RcaRepository(session).claim_due(
+        async with self._as_session() as session:
+            run = await RcaRepository(session).claim_next_run(
                 worker_id=self.worker_id,
                 now=now,
                 lease_seconds=self.lease_seconds,
-                limit=1,
             )
-
-        if not runs:
-            async with self.session_factory() as session:
-                run = await RcaRepository(session).claim_next_queued()
-            if run is None:
-                aiops_work_claim_total.labels(kind="rca", result="empty").inc()
-                return None
-            aiops_work_claim_total.labels(kind="rca", result="success").inc()
-            avail = run.available_at or run.started_at
-            if avail:
-                if avail.tzinfo is None:
-                    avail = avail.replace(tzinfo=timezone.utc)
-                age = max(0.0, (now - avail).total_seconds())
-                aiops_work_queue_age_seconds.labels(kind="rca").observe(age)
-            return await self.process_queued_run(run)
+            await commit_unit(session)
+        if run is None:
+            aiops_work_claim_total.labels(kind="rca", result="empty").inc()
+            return None
 
         aiops_work_claim_total.labels(kind="rca", result="success").inc()
-        run = runs[0]
         avail = run.available_at or run.started_at
         if avail:
             if avail.tzinfo is None:
@@ -379,16 +380,12 @@ class RcaWorker:
         return await self._process_claimed_item(run)
 
     async def process_queued_run(self, run_id: str | RcaRun) -> Optional[RcaRun]:
-        """Claim and process one specific queued run.
-
-        A run object returned by a claim is accepted as well, which keeps this
-        method useful for callers that separate claiming from processing.
-        """
         if isinstance(run_id, RcaRun):
             run = run_id
             if run.state == RcaState.QUEUED:
-                async with self.session_factory() as session:
+                async with self._as_session() as session:
                     run = await RcaRepository(session).claim_queued_run(run.id)
+                    await commit_unit(session)
                     if run:
                         aiops_work_claim_total.labels(kind="rca", result="success").inc()
                         now = self._now()
@@ -401,8 +398,9 @@ class RcaWorker:
                     else:
                         aiops_work_claim_total.labels(kind="rca", result="empty").inc()
         else:
-            async with self.session_factory() as session:
+            async with self._as_session() as session:
                 run = await RcaRepository(session).claim_queued_run(run_id)
+                await commit_unit(session)
                 if run:
                     aiops_work_claim_total.labels(kind="rca", result="success").inc()
                     now = self._now()
@@ -439,12 +437,20 @@ def start_metrics_server(port: int) -> None:
         logger.warning(f"Failed to start Prometheus metrics server on port {port}: {ex}")
 
 
-async def main():
+async def main(db: Optional[AsyncDatabase] = None):
     start_metrics_server(settings.RCA_METRICS_PORT)
-    worker = RcaWorker()
-    await worker.run_loop()
+    mongo_db = db if db is not None else get_mongo_database()
+    worker = RcaWorker(db=mongo_db)
+    holder = registry_holder()
+    if settings.LOG_PROFILE_WATCH_ENABLED:
+        holder.start(mongo_db)
+    try:
+        await worker.run_loop()
+    finally:
+        await holder.stop()
+        if db is None:
+            await close_mongo_client()
 
 
 if __name__ == "__main__":
     asyncio.run(main())
-

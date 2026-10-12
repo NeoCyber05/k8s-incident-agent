@@ -14,7 +14,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-from aiops_its.benchmarks.its.metrics import topk  # noqa: E402
+from aiops_its.benchmarks.its.metrics import localization_case, localization_verdict, topk  # noqa: E402
 from aiops_its.benchmarks.its.models import AIOPS, AIOPS_LLM, BASELINE, CATEGORIES, RULE_BASED, RunResult  # noqa: E402
 
 SYSTEM_COLORS = {BASELINE: "#2a78d6", RULE_BASED: "#eb6834", AIOPS: "#1baf7a", AIOPS_LLM: "#eda100"}
@@ -71,13 +71,19 @@ def _overall_rows(overall: Mapping[str, Any], systems: Sequence[str]) -> list[li
         row("Số ca / số lần chạy hợp lệ", lambda s: f"{s['cases']} / {s['runs']}"),
         row("Tổng số thông báo", lambda s: str(s["notifications"])),
         row("Giảm nhiễu cảnh báo", lambda s: _pct(s["noise_reduction"])),
-        row("Top-1 RCA", lambda s: _pct(s["top1"])),
-        row("Top-3 RCA", lambda s: _pct(s["top3"])),
+        row("Top-1 RCA (IoT: quyết định đầu)", lambda s: _pct(s["top1"])),
+        row("Top-3 RCA (IoT: quyết định đầu)", lambda s: _pct(s["top3"])),
+        row("Top-1 RCA sau hội tụ", lambda s: _pct(s["converged_top1"])),
+        row("Top-3 RCA sau hội tụ", lambda s: _pct(s["converged_top3"])),
         row("Root recall (gốc được báo)", lambda s: _pct(s["root_recall"])),
         row("Đúng số incident/triệu chứng", lambda s: _pct(s["incident_accuracy"])),
         row("Tỷ lệ chọn sai gốc (thấp tốt)", lambda s: _pct(s["false_root_rate"])),
         row("MTTD trung bình (s)", lambda s: _num(s["mttd"]["mean"])),
         row("MTTD p95 (s)", lambda s: _num(s["mttd"]["p95"])),
+        row("Detection precision", lambda s: _num(s["detection"]["precision"])),
+        row("Detection recall", lambda s: _num(s["detection"]["recall"])),
+        row("Detection F1", lambda s: _num(s["detection"]["f1"])),
+        row("False positive rate (ca đối chứng)", lambda s: _num(s["detection"]["false_positive_rate"])),
     ]
 
 
@@ -102,7 +108,7 @@ def _case_rows(runs: Sequence[RunResult], systems: Sequence[str]) -> list[list[s
         if run.status != "valid":
             continue
         aiops = run.verdicts.get(AIOPS)
-        top1 = topk(aiops, run.case, 1) if aiops is not None else None
+        top1 = topk(localization_verdict(run, AIOPS), localization_case(run, AIOPS), 1) if aiops is not None else None
         mttd = None if aiops is None or aiops.detected_at is None else aiops.detected_at - run.fault_at
         rows.append(
             [
@@ -127,6 +133,8 @@ def render_summary(
         "",
         f"- Chế độ: `{metadata.get('mode')}` · Bộ ca: `{metadata.get('suite')}` · Lặp: {metadata.get('repeats')}"
         f" · Seed: {metadata.get('seed')}",
+        f"- Fleet: `{metadata.get('fleet', {}).get('profile', 'unknown')}` · Thiết bị: {metadata.get('fleet', {}).get('devices', 'unknown')}"
+        f" · Camera: {metadata.get('fleet', {}).get('cameras', 'unknown')} · Thiết bị khác: {metadata.get('fleet', {}).get('other_devices', 'unknown')}",
         f"- Mô hình LLM: `{metadata.get('model') or 'không dùng'}` · Commit: `{metadata.get('git_sha')}`"
         f" · Thời điểm (UTC): {metadata.get('generated_at')}",
         f"- Luật chưa mô phỏng offline: {', '.join(metadata.get('unsupported_rules') or []) or 'không có'}"
@@ -176,6 +184,22 @@ def render_summary(
         "## 6. Mô phỏng (twin) và thiết bị thật",
         "",
     ]
+    coverage = metadata.get("coverage") or {}
+    if coverage:
+        lines[2:2] = [
+            f"- Bằng chứng: **{metadata.get('evidence_level', 'unspecified')}**; ca khác biệt: {coverage.get('unique_interventions')}; số lượt chạy: {len(runs)}.",
+            f"- Seed offsets: {metadata.get('seed_offsets', [])}; phân bố độ khó: {coverage.get('difficulty', {})}.",
+            "- Độ phủ loại thiết bị (mỗi ca có thể chứa nhiều loại):",
+            *_table(["Loại thiết bị", "Số ca"], [[k, str(v)] for k, v in sorted(coverage.get('device_types', {}).items())]),
+            "",
+            "- Lượt chạy theo loại quan sát (môi trường / lỗi / thiếu dữ liệu / bình thường):",
+            *_table(["Quan sát", "Hệ thống", "Lượt", "F1"], [
+                [kind, system, str(summary["runs"]), _num(summary["detection"]["f1"])]
+                for kind, per_system in aggregates.get("by_observation_kind", {}).items()
+                for system, summary in per_system.items()
+            ]),
+            "",
+        ]
     pairs = aggregates.get("hardware_pairs") or []
     if pairs:
         lines += _table(
@@ -220,6 +244,10 @@ def render_summary(
         " hoặc mở incident khi không được phép.",
         "- MTTD: từ lúc tiêm lỗi tới thông báo đầu tiên. MTTR: từ lúc duyệt hành động tới khi kiểm chứng thành công.",
         "- Lần chạy `invalid` (lỗi hạ tầng) được liệt kê nhưng không tính vào mẫu số.",
+        "- Detection là có thông báo cho sự kiện kỳ vọng; định vị gốc chấm riêng bằng Top-k. Ca không phát hiện vẫn làm giảm recall/F1.",
+        "- Một khoảng thiếu dữ liệu ngắn không được biến thành giá trị 0; khoảng kéo dài có thể phải báo dữ liệu cũ.",
+        "- Sự kiện môi trường vượt ngưỡng không có nghĩa cảm biến hỏng. Ngưỡng mô phỏng là cấu hình minh họa theo site.",
+        "- Offline dùng simulator và rule mirror; không chứng minh phần cứng hay pipeline Alertmanager/RCA live.",
     ]
     return "\n".join(lines) + "\n"
 

@@ -1,4 +1,4 @@
-"""Repository for Telegram action cards, claims, and callbacks."""
+"""Repository for Telegram action cards, claims, and callbacks on MongoDB."""
 
 from __future__ import annotations
 
@@ -6,10 +6,10 @@ import secrets
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
-import sqlalchemy as sa
-from sqlalchemy import or_, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
+from pymongo import ReturnDocument
+from pymongo.asynchronous.database import AsyncDatabase
 
 from aiops_its.actions.domain import ActionRequest, ActionState
 from aiops_its.telegram_chat.action_models import (
@@ -18,6 +18,7 @@ from aiops_its.telegram_chat.action_models import (
     TelegramActionCardModel,
 )
 from aiops_its.telegram_chat.action_presenter import ActionCardCallbacks
+from aiops_its.telegram_chat.documents import _ensure_utc
 
 
 class ActionCardError(Exception):
@@ -48,7 +49,7 @@ class CallbackMessageMismatch(CallbackError):
     """Callback card message snapshot does not match the active message."""
 
 
-@dataclass(frozen=True)
+@dataclass
 class TelegramActionCardClaim:
     card_id: str
     claim_token: str
@@ -63,18 +64,67 @@ class TelegramActionCardClaim:
     lease_expires_at: datetime
 
 
-class TelegramActionCardRepository:
-    def __init__(self, session: AsyncSession) -> None:
-        self.session = session
+def _card_model_from_doc(doc: dict[str, Any]) -> TelegramActionCardModel:
+    return TelegramActionCardModel(
+        id=str(doc["_id"]),
+        action_request_id=str(doc["action_request_id"]),
+        session_id=doc.get("session_id"),
+        chat_id=int(doc["chat_id"]),
+        message_id=int(doc["message_id"]) if doc.get("message_id") is not None else None,
+        reply_to_message_id=int(doc["reply_to_message_id"]) if doc.get("reply_to_message_id") is not None else None,
+        desired_action_lock_version=int(doc.get("desired_action_lock_version", 1)),
+        rendered_action_lock_version=int(doc.get("rendered_action_lock_version", -1)),
+        rendered_state=doc.get("rendered_state"),
+        delivery_state=str(doc.get("delivery_state", "PENDING")),
+        available_at=_ensure_utc(doc.get("available_at")),
+        claimed_at=_ensure_utc(doc.get("claimed_at")),
+        lease_expires_at=_ensure_utc(doc.get("lease_expires_at")),
+        claim_token=doc.get("claim_token"),
+        claimed_by=doc.get("claimed_by"),
+        attempt_count=int(doc.get("attempt_count", 0)),
+        last_error_code=doc.get("last_error_code"),
+        last_error_message=doc.get("last_error_message"),
+        created_at=_ensure_utc(doc.get("created_at")),
+        updated_at=_ensure_utc(doc.get("updated_at")),
+    )
 
-    def _is_sqlite(self) -> bool:
-        bind = self.session.bind
-        if bind is None:
-            bind = self.session.get_bind()
-        return getattr(bind.dialect, "name", "") == "sqlite"
+
+def _callback_model_from_doc(doc: dict[str, Any]) -> TelegramActionCallbackModel:
+    return TelegramActionCallbackModel(
+        id=str(doc["_id"]),
+        card_id=str(doc["card_id"]),
+        intent=str(doc["intent"]),
+        bound_user_id=int(doc["bound_user_id"]) if doc.get("bound_user_id") is not None else None,
+        reason_code=doc.get("reason_code"),
+        prompt_message_id=int(doc["prompt_message_id"]) if doc.get("prompt_message_id") is not None else None,
+        expires_at=_ensure_utc(doc["expires_at"]),
+        consumed_at=_ensure_utc(doc.get("consumed_at")),
+        action_fingerprint_snapshot=str(doc.get("action_fingerprint_snapshot", "")),
+        card_message_id_snapshot=int(doc["card_message_id_snapshot"]) if doc.get("card_message_id_snapshot") is not None else None,
+        created_at=_ensure_utc(doc.get("created_at")),
+    )
+
+
+class TelegramActionCardRepository:
+    def __init__(self, session: Any) -> None:
+        self.session = session
+        self._is_mongo = True
+
+    @property
+    def cards_col(self) -> Any:
+        if hasattr(self.session, "telegram_action_cards"):
+            return self.session.telegram_action_cards
+        return self.session["telegram_action_cards"]
+
+    @property
+    def callbacks_col(self) -> Any:
+        if hasattr(self.session, "telegram_action_callbacks"):
+            return self.session.telegram_action_callbacks
+        return self.session["telegram_action_callbacks"]
 
     async def get_by_id(self, card_id: str) -> TelegramActionCardModel | None:
-        return await self.session.get(TelegramActionCardModel, card_id)
+        doc = await self.cards_col.find_one({"_id": str(card_id)})
+        return _card_model_from_doc(doc) if doc else None
 
     async def require_card(self, card_id: str) -> TelegramActionCardModel:
         card = await self.get_by_id(card_id)
@@ -85,45 +135,46 @@ class TelegramActionCardRepository:
     async def find_pending_reason_reply(
         self, chat_id: int, user_id: int, reply_to_message_id: int
     ) -> tuple[TelegramActionCallbackModel, TelegramActionCardModel] | None:
-        stmt = (
-            select(TelegramActionCallbackModel, TelegramActionCardModel)
-            .join(TelegramActionCardModel, TelegramActionCallbackModel.card_id == TelegramActionCardModel.id)
-            .where(
-                TelegramActionCardModel.chat_id == chat_id,
-                TelegramActionCallbackModel.bound_user_id == user_id,
-                TelegramActionCallbackModel.prompt_message_id == reply_to_message_id,
-                TelegramActionCallbackModel.intent == CallbackIntent.REJECT_REASON.value,
-                TelegramActionCallbackModel.reason_code == "CUSTOM",
-                TelegramActionCallbackModel.consumed_at.is_(None),
-            )
-        )
-        row = (await self.session.execute(stmt)).first()
-        if row is None:
+        cb_doc = await self.callbacks_col.find_one({
+            "bound_user_id": int(user_id),
+            "prompt_message_id": int(reply_to_message_id),
+            "intent": CallbackIntent.REJECT_REASON.value,
+            "reason_code": "CUSTOM",
+            "consumed_at": None,
+        })
+        if cb_doc is None:
             return None
-        return row[0], row[1]
+        card_doc = await self.cards_col.find_one({
+            "_id": cb_doc["card_id"],
+            "chat_id": int(chat_id),
+        })
+        if card_doc is None:
+            return None
+        return _callback_model_from_doc(cb_doc), _card_model_from_doc(card_doc)
 
     async def find_unconsumed_confirmation(
         self, card_id: str, user_id: int
     ) -> TelegramActionCallbackModel | None:
-        stmt = select(TelegramActionCallbackModel).where(
-            TelegramActionCallbackModel.card_id == card_id,
-            TelegramActionCallbackModel.intent == CallbackIntent.APPROVE_CONFIRM.value,
-            TelegramActionCallbackModel.bound_user_id == user_id,
-            TelegramActionCallbackModel.consumed_at.is_(None),
-        )
-        return (await self.session.execute(stmt)).scalar_one_or_none()
+        doc = await self.callbacks_col.find_one({
+            "card_id": str(card_id),
+            "intent": CallbackIntent.APPROVE_CONFIRM.value,
+            "bound_user_id": int(user_id),
+            "consumed_at": None,
+        })
+        return _callback_model_from_doc(doc) if doc else None
 
     async def set_prompt_message_id(self, callback_id: str, prompt_message_id: int) -> None:
-        cb = await self.session.get(TelegramActionCallbackModel, callback_id)
-        if cb is not None:
-            cb.prompt_message_id = prompt_message_id
+        await self.callbacks_col.update_one(
+            {"_id": str(callback_id)},
+            {"$set": {"prompt_message_id": int(prompt_message_id)}},
+        )
 
     async def get_for_action_chat(self, action_request_id: str, chat_id: int) -> TelegramActionCardModel | None:
-        stmt = select(TelegramActionCardModel).where(
-            TelegramActionCardModel.action_request_id == action_request_id,
-            TelegramActionCardModel.chat_id == chat_id,
-        )
-        return (await self.session.execute(stmt)).scalar_one_or_none()
+        doc = await self.cards_col.find_one({
+            "action_request_id": str(action_request_id),
+            "chat_id": int(chat_id),
+        })
+        return _card_model_from_doc(doc) if doc else None
 
     async def get_or_create_card(
         self,
@@ -136,35 +187,47 @@ class TelegramActionCardRepository:
         now: datetime | None = None,
     ) -> TelegramActionCardModel:
         current_time = now or datetime.now(timezone.utc)
-        card = await self.get_for_action_chat(action_request_id, chat_id)
-        if card is not None:
-            if card.desired_action_lock_version < desired_lock_version:
-                card.desired_action_lock_version = desired_lock_version
-                card.updated_at = current_time
-                if card.delivery_state == "DELIVERED":
-                    card.delivery_state = "PENDING"
-                    card.available_at = current_time
-            if session_id is not None and card.session_id is None:
-                card.session_id = session_id
-            if reply_to_message_id is not None and card.reply_to_message_id is None:
-                card.reply_to_message_id = reply_to_message_id
-            return card
+        doc = await self.cards_col.find_one({
+            "action_request_id": str(action_request_id),
+            "chat_id": int(chat_id),
+        })
+        if doc is not None:
+            update_fields: dict[str, Any] = {}
+            if int(doc.get("desired_action_lock_version", 1)) < desired_lock_version:
+                update_fields["desired_action_lock_version"] = desired_lock_version
+                update_fields["updated_at"] = _ensure_utc(current_time)
+                if doc.get("delivery_state") == "DELIVERED":
+                    update_fields["delivery_state"] = "PENDING"
+                    update_fields["available_at"] = _ensure_utc(current_time)
+            if session_id is not None and doc.get("session_id") is None:
+                update_fields["session_id"] = session_id
+            if reply_to_message_id is not None and doc.get("reply_to_message_id") is None:
+                update_fields["reply_to_message_id"] = int(reply_to_message_id)
 
-        card = TelegramActionCardModel(
-            id=str(uuid.uuid4()),
-            action_request_id=action_request_id,
-            session_id=session_id,
-            chat_id=chat_id,
-            reply_to_message_id=reply_to_message_id,
-            desired_action_lock_version=desired_lock_version,
-            rendered_action_lock_version=-1,
-            delivery_state="PENDING",
-            available_at=current_time,
-            created_at=current_time,
-            updated_at=current_time,
-        )
-        self.session.add(card)
-        return card
+            if update_fields:
+                doc = await self.cards_col.find_one_and_update(
+                    {"_id": doc["_id"]},
+                    {"$set": update_fields},
+                    return_document=ReturnDocument.AFTER,
+                )
+            return _card_model_from_doc(doc)
+
+        new_card_id = str(uuid.uuid4())
+        new_doc = {
+            "_id": new_card_id,
+            "action_request_id": str(action_request_id),
+            "session_id": session_id,
+            "chat_id": int(chat_id),
+            "reply_to_message_id": int(reply_to_message_id) if reply_to_message_id is not None else None,
+            "desired_action_lock_version": int(desired_lock_version),
+            "rendered_action_lock_version": -1,
+            "delivery_state": "PENDING",
+            "available_at": _ensure_utc(current_time),
+            "created_at": _ensure_utc(current_time),
+            "updated_at": _ensure_utc(current_time),
+        }
+        await self.cards_col.insert_one(new_doc)
+        return _card_model_from_doc(new_doc)
 
     async def create_callback(
         self,
@@ -182,26 +245,27 @@ class TelegramActionCardRepository:
         current_time = now or datetime.now(timezone.utc)
         intent_val = intent.value if isinstance(intent, CallbackIntent) else str(intent)
         token_id = secrets.token_urlsafe(16)
-        cb = TelegramActionCallbackModel(
-            id=token_id,
-            card_id=card_id,
-            intent=intent_val,
-            bound_user_id=bound_user_id,
-            reason_code=reason_code,
-            prompt_message_id=prompt_message_id,
-            expires_at=expires_at,
-            action_fingerprint_snapshot=fingerprint,
-            card_message_id_snapshot=card_message_id_snapshot,
-            created_at=current_time,
-        )
-        self.session.add(cb)
-        return cb
+
+        doc = {
+            "_id": token_id,
+            "card_id": str(card_id),
+            "intent": intent_val,
+            "bound_user_id": int(bound_user_id) if bound_user_id is not None else None,
+            "reason_code": reason_code,
+            "prompt_message_id": int(prompt_message_id) if prompt_message_id is not None else None,
+            "expires_at": _ensure_utc(expires_at),
+            "action_fingerprint_snapshot": fingerprint,
+            "card_message_id_snapshot": int(card_message_id_snapshot) if card_message_id_snapshot is not None else None,
+            "created_at": _ensure_utc(current_time),
+        }
+        await self.callbacks_col.insert_one(doc)
+        return _callback_model_from_doc(doc)
 
     async def resolve_callback(self, token_id: str) -> TelegramActionCallbackModel:
-        cb = await self.session.get(TelegramActionCallbackModel, token_id)
-        if cb is None:
+        doc = await self.callbacks_col.find_one({"_id": str(token_id)})
+        if doc is None:
             raise CallbackNotFound(f"Callback token {token_id} not found")
-        return cb
+        return _callback_model_from_doc(doc)
 
     async def consume_callback(
         self,
@@ -212,43 +276,38 @@ class TelegramActionCardRepository:
         card_message_id: int | None = None,
     ) -> TelegramActionCallbackModel:
         current_time = now or datetime.now(timezone.utc)
-
-        stmt = select(TelegramActionCallbackModel).where(TelegramActionCallbackModel.id == token_id)
-        if not self._is_sqlite():
-            stmt = stmt.with_for_update()
-
-        cb = (await self.session.execute(stmt)).scalar_one_or_none()
-        if cb is None:
+        doc = await self.callbacks_col.find_one({"_id": str(token_id)})
+        if doc is None:
             raise CallbackNotFound(f"Callback token {token_id} not found")
 
-        if cb.consumed_at is not None:
+        if doc.get("consumed_at") is not None:
             raise CallbackConsumed("Callback token has already been consumed")
 
-        cb_expires_at = (
-            cb.expires_at if cb.expires_at.tzinfo else cb.expires_at.replace(tzinfo=timezone.utc)
-        )
-        current_time_utc = (
-            current_time if current_time.tzinfo else current_time.replace(tzinfo=timezone.utc)
-        )
+        cb_expires_at = _ensure_utc(doc["expires_at"])
+        current_time_utc = _ensure_utc(current_time)
         if cb_expires_at <= current_time_utc:
             raise CallbackExpired("Callback token has expired")
 
-        if cb.bound_user_id is not None and cb.bound_user_id != user_id:
+        if doc.get("bound_user_id") is not None and doc["bound_user_id"] != int(user_id):
             raise CallbackUserMismatch(
-                f"Callback bound to user {cb.bound_user_id}, but requested by {user_id}"
+                f"Callback bound to user {doc['bound_user_id']}, but requested by {user_id}"
             )
 
         if (
-            cb.card_message_id_snapshot is not None
+            doc.get("card_message_id_snapshot") is not None
             and card_message_id is not None
-            and cb.card_message_id_snapshot != card_message_id
+            and doc["card_message_id_snapshot"] != int(card_message_id)
         ):
             raise CallbackMessageMismatch(
-                f"Card message snapshot mismatch: expected {cb.card_message_id_snapshot}, got {card_message_id}"
+                f"Card message snapshot mismatch: expected {doc['card_message_id_snapshot']}, got {card_message_id}"
             )
 
-        cb.consumed_at = current_time
-        return cb
+        await self.callbacks_col.update_one(
+            {"_id": str(token_id)},
+            {"$set": {"consumed_at": current_time_utc}},
+        )
+        doc["consumed_at"] = current_time_utc
+        return _callback_model_from_doc(doc)
 
     async def claim_due_card(
         self,
@@ -258,57 +317,51 @@ class TelegramActionCardRepository:
         now: datetime | None = None,
     ) -> TelegramActionCardClaim | None:
         current_time = now or datetime.now(timezone.utc)
-
-        stmt = (
-            select(TelegramActionCardModel)
-            .where(
-                or_(
-                    sa.and_(
-                        TelegramActionCardModel.delivery_state.in_(["PENDING", "RETRYING"]),
-                        TelegramActionCardModel.available_at <= current_time,
-                    ),
-                    sa.and_(
-                        TelegramActionCardModel.delivery_state == "CLAIMED",
-                        TelegramActionCardModel.lease_expires_at <= current_time,
-                    ),
-                )
-            )
-            .order_by(
-                TelegramActionCardModel.available_at.asc(),
-                TelegramActionCardModel.created_at.asc(),
-            )
-            .limit(1)
-        )
-
-        if not self._is_sqlite():
-            stmt = stmt.with_for_update(skip_locked=True)
-
-        card = (await self.session.execute(stmt)).scalar_one_or_none()
-        if card is None:
-            return None
-
+        query = {
+            "$or": [
+                {
+                    "delivery_state": {"$in": ["PENDING", "RETRYING"]},
+                    "available_at": {"$lte": _ensure_utc(current_time)},
+                },
+                {
+                    "delivery_state": "CLAIMED",
+                    "lease_expires_at": {"$lte": _ensure_utc(current_time)},
+                },
+            ]
+        }
         claim_token = uuid.uuid4().hex
         lease_expires_at = current_time + timedelta(seconds=lease_seconds)
 
-        card.delivery_state = "CLAIMED"
-        card.claimed_at = current_time
-        card.lease_expires_at = lease_expires_at
-        card.claim_token = claim_token
-        card.claimed_by = worker_id
-        card.attempt_count += 1
-        card.updated_at = current_time
+        doc = await self.cards_col.find_one_and_update(
+            query,
+            {
+                "$set": {
+                    "delivery_state": "CLAIMED",
+                    "claimed_at": _ensure_utc(current_time),
+                    "lease_expires_at": _ensure_utc(lease_expires_at),
+                    "claim_token": claim_token,
+                    "claimed_by": worker_id,
+                    "updated_at": _ensure_utc(current_time),
+                },
+                "$inc": {"attempt_count": 1},
+            },
+            sort=[("available_at", 1), ("created_at", 1)],
+            return_document=ReturnDocument.AFTER,
+        )
+        if doc is None:
+            return None
 
         return TelegramActionCardClaim(
-            card_id=card.id,
+            card_id=doc["_id"],
             claim_token=claim_token,
-            chat_id=card.chat_id,
-            message_id=card.message_id,
-            reply_to_message_id=card.reply_to_message_id,
-            action_request_id=card.action_request_id,
-            desired_action_lock_version=card.desired_action_lock_version,
-            rendered_action_lock_version=card.rendered_action_lock_version,
-            rendered_state=card.rendered_state,
-            attempt_count=card.attempt_count,
+            chat_id=doc["chat_id"],
+            message_id=doc.get("message_id"),
+            reply_to_message_id=doc.get("reply_to_message_id"),
+            action_request_id=doc["action_request_id"],
+            desired_action_lock_version=doc.get("desired_action_lock_version", 1),
+            rendered_action_lock_version=doc.get("rendered_action_lock_version", -1),
+            rendered_state=doc.get("rendered_state"),
+            attempt_count=doc.get("attempt_count", 0),
             lease_expires_at=lease_expires_at,
         )
 
@@ -327,22 +380,25 @@ class TelegramActionCardRepository:
         if card is None or card.claim_token != claim_token:
             return False
 
-        card.message_id = message_id
-        card.rendered_action_lock_version = rendered_lock_version
-        card.rendered_state = rendered_state
-        card.claim_token = None
-        card.lease_expires_at = None
-        card.claimed_by = None
-        card.last_error_code = None
-        card.last_error_message = None
-        card.updated_at = current_time
-
-        if card.desired_action_lock_version > rendered_lock_version:
-            card.delivery_state = "PENDING"
-            card.available_at = current_time
-        else:
-            card.delivery_state = "DELIVERED"
-
+        new_delivery_state = "PENDING" if card.desired_action_lock_version > rendered_lock_version else "DELIVERED"
+        await self.cards_col.update_one(
+            {"_id": str(card_id), "claim_token": str(claim_token)},
+            {
+                "$set": {
+                    "message_id": int(message_id),
+                    "rendered_action_lock_version": int(rendered_lock_version),
+                    "rendered_state": str(rendered_state),
+                    "delivery_state": new_delivery_state,
+                    "available_at": _ensure_utc(current_time) if new_delivery_state == "PENDING" else card.available_at,
+                    "claim_token": None,
+                    "lease_expires_at": None,
+                    "claimed_by": None,
+                    "last_error_code": None,
+                    "last_error_message": None,
+                    "updated_at": _ensure_utc(current_time),
+                }
+            },
+        )
         return True
 
     async def mark_retrying(
@@ -356,20 +412,22 @@ class TelegramActionCardRepository:
         now: datetime | None = None,
     ) -> bool:
         current_time = now or datetime.now(timezone.utc)
-        card = await self.get_by_id(card_id)
-        if card is None or card.claim_token != claim_token:
-            return False
-
-        card.delivery_state = "RETRYING"
-        card.available_at = available_at
-        card.last_error_code = error_code
-        card.last_error_message = error_message[:512] if error_message else None
-        card.claim_token = None
-        card.lease_expires_at = None
-        card.claimed_by = None
-        card.updated_at = current_time
-
-        return True
+        res = await self.cards_col.update_one(
+            {"_id": str(card_id), "claim_token": str(claim_token)},
+            {
+                "$set": {
+                    "delivery_state": "RETRYING",
+                    "available_at": _ensure_utc(available_at),
+                    "last_error_code": str(error_code),
+                    "last_error_message": str(error_message[:512]) if error_message else None,
+                    "claim_token": None,
+                    "lease_expires_at": None,
+                    "claimed_by": None,
+                    "updated_at": _ensure_utc(current_time),
+                }
+            },
+        )
+        return res.modified_count > 0
 
     async def mark_failed(
         self,
@@ -381,18 +439,21 @@ class TelegramActionCardRepository:
         now: datetime | None = None,
     ) -> bool:
         current_time = now or datetime.now(timezone.utc)
-        card = await self.get_by_id(card_id)
-        if card is None or card.claim_token != claim_token:
-            return False
-
-        card.delivery_state = "FAILED"
-        card.last_error_code = error_code
-        card.last_error_message = error_message[:512] if error_message else None
-        card.claim_token = None
-        card.lease_expires_at = None
-        card.claimed_by = None
-        card.updated_at = current_time
-        return True
+        res = await self.cards_col.update_one(
+            {"_id": str(card_id), "claim_token": str(claim_token)},
+            {
+                "$set": {
+                    "delivery_state": "FAILED",
+                    "last_error_code": str(error_code),
+                    "last_error_message": str(error_message[:512]) if error_message else None,
+                    "claim_token": None,
+                    "lease_expires_at": None,
+                    "claimed_by": None,
+                    "updated_at": _ensure_utc(current_time),
+                }
+            },
+        )
+        return res.modified_count > 0
 
     async def clear_message_and_reschedule(
         self,
@@ -404,20 +465,23 @@ class TelegramActionCardRepository:
         now: datetime | None = None,
     ) -> bool:
         current_time = now or datetime.now(timezone.utc)
-        card = await self.get_by_id(card_id)
-        if card is None or card.claim_token != claim_token:
-            return False
-
-        card.message_id = None
-        card.delivery_state = "PENDING"
-        card.available_at = current_time
-        card.last_error_code = error_code
-        card.last_error_message = error_message[:512] if error_message else None
-        card.claim_token = None
-        card.lease_expires_at = None
-        card.claimed_by = None
-        card.updated_at = current_time
-        return True
+        res = await self.cards_col.update_one(
+            {"_id": str(card_id), "claim_token": str(claim_token)},
+            {
+                "$set": {
+                    "message_id": None,
+                    "delivery_state": "PENDING",
+                    "available_at": _ensure_utc(current_time),
+                    "last_error_code": str(error_code),
+                    "last_error_message": str(error_message[:512]) if error_message else None,
+                    "claim_token": None,
+                    "lease_expires_at": None,
+                    "claimed_by": None,
+                    "updated_at": _ensure_utc(current_time),
+                }
+            },
+        )
+        return res.modified_count > 0
 
     async def ensure_callbacks_for_state(
         self,
@@ -427,12 +491,12 @@ class TelegramActionCardRepository:
         now: datetime | None = None,
     ) -> ActionCardCallbacks:
         current_time = now or datetime.now(timezone.utc)
-        stmt = select(TelegramActionCallbackModel).where(
-            TelegramActionCallbackModel.card_id == card.id,
-            TelegramActionCallbackModel.consumed_at.is_(None),
-            TelegramActionCallbackModel.expires_at > current_time,
-        )
-        existing_callbacks = (await self.session.execute(stmt)).scalars().all()
+        cursor = self.callbacks_col.find({
+            "card_id": str(card.id),
+            "consumed_at": None,
+            "expires_at": {"$gt": _ensure_utc(current_time)},
+        })
+        existing_callbacks = [_callback_model_from_doc(d) async for d in cursor]
         by_intent = {cb.intent: cb for cb in existing_callbacks}
 
         detail_cb = by_intent.get(CallbackIntent.VIEW_DETAIL.value)
@@ -493,21 +557,21 @@ class TelegramActionCardRepository:
 
     async def recover_stale_claims(self, now: datetime | None = None) -> int:
         current_time = now or datetime.now(timezone.utc)
-        stmt = (
-            update(TelegramActionCardModel)
-            .where(
-                TelegramActionCardModel.delivery_state == "CLAIMED",
-                TelegramActionCardModel.lease_expires_at < current_time,
-            )
-            .values(
-                delivery_state="PENDING",
-                available_at=current_time,
-                claim_token=None,
-                lease_expires_at=None,
-                claimed_by=None,
-                last_error_code="LEASE_EXPIRED",
-                updated_at=current_time,
-            )
+        res = await self.cards_col.update_many(
+            {
+                "delivery_state": "CLAIMED",
+                "lease_expires_at": {"$lt": _ensure_utc(current_time)},
+            },
+            {
+                "$set": {
+                    "delivery_state": "PENDING",
+                    "available_at": _ensure_utc(current_time),
+                    "claim_token": None,
+                    "lease_expires_at": None,
+                    "claimed_by": None,
+                    "last_error_code": "LEASE_EXPIRED",
+                    "updated_at": _ensure_utc(current_time),
+                }
+            },
         )
-        result = await self.session.execute(stmt)
-        return int(result.rowcount)
+        return int(res.modified_count)

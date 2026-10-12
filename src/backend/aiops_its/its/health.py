@@ -27,6 +27,7 @@ from aiops_its.its.live import (
     LiveFieldState,
     device_metric_key,
     format_value,
+    prometheus_vector,
 )
 from aiops_its.its.topology import Topology
 from aiops_its.platform_kernel.observability import get_logger
@@ -282,6 +283,7 @@ def score_node(
         measured = [
             (metric, get(device_metric_key(metric.key)))
             for metric in (node.type_spec.metrics if node.type_spec is not None else ())
+            if metric.meaning == "device_health"
         ]
         measured = [(metric, value) for metric, value in measured if value is not None]
         for metric, value in measured:
@@ -328,14 +330,14 @@ async def query_trends(
                 f"{prometheus_url.rstrip('/')}/api/v1/query", params={"query": template % selector}
             )
             response.raise_for_status()
-            return response.json().get("data", {}).get("result", [])
+            return prometheus_vector(response.json())
 
         results = await asyncio.gather(*(run(template) for _, template, _ in TREND_QUERIES), return_exceptions=True)
     for (key, _, label), result in zip(TREND_QUERIES, results):
         if isinstance(result, BaseException):
             logger.warning(f"ITS trend query {key} failed: {result}")
             continue
-        for series in result[:2000]:
+        for series in result:
             node_id = str((series.get("metric") or {}).get(label) or "")
             try:
                 value = float((series.get("value") or [None, None])[1])

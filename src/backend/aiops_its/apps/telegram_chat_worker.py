@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import Optional
 
 import prometheus_client
+from pymongo.asynchronous.database import AsyncDatabase
 
 from aiops_its.notifications.telegram import TelegramClient
 from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.database import get_session_factory
 from aiops_its.platform_kernel.metrics import AIOPS_REGISTRY
+from aiops_its.platform_kernel.mongo import get_mongo_database
 from aiops_its.telegram_chat.action_worker import TelegramActionCardWorker
 from aiops_its.telegram_chat.worker import TelegramChatWorker
 
@@ -26,13 +28,13 @@ def start_metrics_server(port: int) -> None:
         logger.warning(f"Failed to start Prometheus metrics server on port {port}: {ex}")
 
 
-async def main() -> None:
-    factory = get_session_factory()
+async def main(db: Optional[AsyncDatabase] = None) -> None:
+    mongo_db = db if db is not None else get_mongo_database()
     telegram = TelegramClient()
     start_metrics_server(settings.TELEGRAM_WORKER_METRICS_PORT)
     await asyncio.gather(
-        TelegramChatWorker(factory, telegram_client=telegram).run_loop(),
-        TelegramActionCardWorker(factory, telegram_client=telegram).run_loop(),
+        TelegramChatWorker(mongo_db, telegram_client=telegram).run_loop(),
+        TelegramActionCardWorker(mongo_db, telegram_client=telegram).run_loop(),
     )
 
 

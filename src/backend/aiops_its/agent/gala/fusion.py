@@ -49,11 +49,24 @@ def compute_calibrated_confidence(
 def fuse_rankings(
     rankings: Sequence[ModalityRanking],
     config: GalaConfig,
+    *,
+    its_upstream_candidate: FusionCandidate | None = None,
 ) -> FusionResult:
     """Fuse modality rankings using deterministic weighted RRF and select Top-3 candidates."""
     # 1. Identify globally available modalities (status == "ok")
     available = [r for r in rankings if r.status == "ok" and r.items]
     if not available:
+        if its_upstream_candidate is not None:
+            return FusionResult(
+                status="ok",
+                top_candidates=(replace(its_upstream_candidate, rank=1),),
+                reason=None,
+                metadata={
+                    "calibration_version": CALIBRATION_VERSION,
+                    "epsilon": float(config.rrf_epsilon),
+                    "upstream_prioritized": True,
+                },
+            )
         return FusionResult(
             status="insufficient_data",
             top_candidates=(),
@@ -181,10 +194,16 @@ def fuse_rankings(
         ),
     )
 
-    # 6. Select Top-K (up to 3) candidates
+    # 6. Select Top-K (up to 3) candidates, prioritizing ITS upstream if present
+    if its_upstream_candidate is not None:
+        remaining = [c for c in sorted_candidates if c.service != its_upstream_candidate.service]
+        candidate_pool = [its_upstream_candidate] + remaining
+    else:
+        candidate_pool = sorted_candidates
+
     top_candidates = [
         replace(c, rank=i)
-        for i, c in enumerate(sorted_candidates[: config.top_k], start=1)
+        for i, c in enumerate(candidate_pool[: config.top_k], start=1)
     ]
 
     return FusionResult(

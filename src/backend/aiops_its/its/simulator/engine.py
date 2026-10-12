@@ -50,6 +50,7 @@ class CabinetTruth:
     ups_remaining_s: float = 1200.0
     temperature: float = AMBIENT_CELSIUS
     fan_ok: bool = True
+    thermal_ramp: dict[str, float] | None = None
 
 
 @dataclass
@@ -60,6 +61,7 @@ class DeviceTruth:
     flap_period_s: float = 0.0
     frame_drop_base: float = 0.002
     metric_faults: set[str] = field(default_factory=set)
+    metric_profiles: dict[str, dict[str, Any]] = field(default_factory=dict)
     # Seeded per-camera RTSP OPTIONS latency baseline (Task 5); unused for
     # non-camera devices. ``latency_faulted`` is a single-camera fault-
     # injection mode for Task 12's benchmark (peer_mad needs one obviously
@@ -131,11 +133,16 @@ class FieldSimulator:
             else:
                 cabinet.ups_remaining_s = max(0.0, cabinet.ups_remaining_s - dt)
             powered = cabinet.grid_ok or cabinet.ups_remaining_s > 0
-            target = AMBIENT_CELSIUS + (
-                FAN_COOLING_CELSIUS if cabinet.fan_ok or not powered else FAN_FAILED_HEATING_CELSIUS
-            )
-            alpha = 1.0 - math.exp(-dt / THERMAL_TIME_CONSTANT_S)
-            cabinet.temperature += (target - cabinet.temperature) * alpha
+            if cabinet.thermal_ramp is not None:
+                rate_per_sec = cabinet.thermal_ramp["rate_c_per_minute"] / 60.0
+                ceiling = cabinet.thermal_ramp["ceiling_c"]
+                cabinet.temperature = min(ceiling, cabinet.temperature + rate_per_sec * dt)
+            else:
+                target = AMBIENT_CELSIUS + (
+                    FAN_COOLING_CELSIUS if cabinet.fan_ok or not powered else FAN_FAILED_HEATING_CELSIUS
+                )
+                alpha = 1.0 - math.exp(-dt / THERMAL_TIME_CONSTANT_S)
+                cabinet.temperature += (target - cabinet.temperature) * alpha
         for device in self.state.devices.values():
             if device.lens_drop_per_minute > 0:
                 device.lens_factor = max(0.05, device.lens_factor - device.lens_drop_per_minute * dt / 60.0)
@@ -189,6 +196,7 @@ class FieldSimulator:
                 "port": str(node.attributes.get("switch_port", "")),
                 "up": up,
                 "poe_watts": poe_watts,
+                "host_reachable": self.switch_up(switch_id) and truth.fault != "hardware",
             }
             if node.device_type == "camera":
                 baseline = float(node.attributes.get("baseline_bitrate_kbps", DEFAULT_BITRATE_KBPS))
@@ -212,6 +220,39 @@ class FieldSimulator:
                     bounds = metric.sim_fault if metric.key in truth.metric_faults else metric.sim_normal
                     if bounds is not None:
                         metrics[metric.key] = round(self._rng.uniform(*bounds), 2)
+                for key, profile in truth.metric_profiles.items():
+                    elapsed = max(0.0, self.sim_seconds - profile["started_at"])
+                    mode = profile["mode"]
+                    base = profile["base"]
+                    if mode == "missing":
+                        metrics.pop(key, None)  # No synthetic zero during a telemetry gap.
+                    elif mode == "stuck":
+                        metrics[key] = base
+                    elif mode == "drift":
+                        delta = profile["rate_per_second"] * elapsed
+                        metrics[key] = round(base + delta, 3)
+                        if spec.metric("reference_error_pct"):
+                            metrics["reference_error_pct"] = round(abs(delta) / max(abs(base), 1) * 100, 3)
+                    elif mode == "ramp":
+                        # A monotonic real-world change (e.g. a rising water level): unlike
+                        # "drift", this never synthesizes reference_error_pct -- a ramp models
+                        # the environment actually changing, not this sensor disagreeing with
+                        # an independent reference, so it must never read as a device fault.
+                        metrics[key] = round(base + profile["rate_per_second"] * elapsed, 3)
+                    elif mode == "seasonal":
+                        low, high = profile["normal"]
+                        metrics[key] = round((low + high) / 2 + (high - low) / 2 * math.sin(2 * math.pi * elapsed / profile["period_seconds"]), 3)
+                    if mode in ("missing", "stuck") and spec.metric("data_age_seconds"):
+                        metrics["data_age_seconds"] = max(metrics.get("data_age_seconds", 0), elapsed)
+                if node.device_type == "water_flow":
+                    area = float(node.attributes.get("cross_section_area_m2", 2.5))
+                    # Q = v*A. A is commissioned at the measurement section, not universal.
+                    if "flow_m3s" in metrics and "velocity_mps" in metrics and (
+                        "flow_m3s" in truth.metric_faults or "flow_m3s" in truth.metric_profiles
+                    ):
+                        metrics["velocity_mps"] = round(metrics["flow_m3s"] / area, 3)
+                    elif "velocity_mps" in metrics and "flow_m3s" in metrics:
+                        metrics["flow_m3s"] = round(metrics["velocity_mps"] * area, 3)
                 if metrics:
                     reading["metrics"] = metrics
             devices.append(DeviceReading(**reading))
@@ -280,6 +321,22 @@ class FieldSimulator:
         self._require(cabinet_id, "cabinet")
         self.state.cabinets[cabinet_id].fan_ok = False
 
+    def thermal_ramp(
+        self, cabinet_id: str, rate_c_per_minute: float = 2.0, ceiling_c: float = 70.0
+    ) -> None:
+        self._require(cabinet_id, "cabinet")
+        rate = float(rate_c_per_minute)
+        ceiling = float(ceiling_c)
+        if not math.isfinite(rate) or rate <= 0:
+            raise SimulatorError("rate_c_per_minute must be finite and positive")
+        cabinet = self.state.cabinets[cabinet_id]
+        if not math.isfinite(ceiling) or ceiling <= cabinet.temperature:
+            raise SimulatorError("ceiling_c must be finite and strictly greater than current temperature")
+        cabinet.thermal_ramp = {
+            "rate_c_per_minute": rate,
+            "ceiling_c": ceiling,
+        }
+
     def uplink_down(self, uplink_id: str) -> None:
         self._require(uplink_id, "uplink")
         self.state.uplinks_ok[uplink_id] = False
@@ -336,17 +393,55 @@ class FieldSimulator:
     def collector_stall(self, stalled: bool = True) -> None:
         self.state.collector_stalled = bool(stalled)
 
+    def metric_profile(
+        self, device_id: str, metric: str, mode: str = "missing", *,
+        rate_per_second: float = 0.001, period_seconds: float = 600.0,
+    ) -> None:
+        """Time-dependent observations, with separate measurement age and reference error.
+
+        A stuck measurement here represents a held last sample with an unchanged
+        measurement timestamp, not every possible sensor failure. Silent firmware
+        that refreshes timestamps requires independent reference telemetry.
+
+        ``drift`` and ``ramp`` both move the metric linearly over time but mean
+        different things: ``drift`` models this sensor disagreeing with an
+        independent reference (synthesizes ``reference_error_pct``, a
+        device_health symptom), while ``ramp`` models the real-world quantity
+        itself changing (e.g. a rising water level) and never touches
+        ``reference_error_pct`` -- callers modelling an ``environment``-meaning
+        hazard must use ``ramp``, not ``drift``.
+        """
+        node = self._require(device_id, "device")
+        spec = node.type_spec.metric(metric) if node.type_spec else None
+        if spec is None or spec.sim_normal is None:
+            raise SimulatorError(f"{device_id} has no simulated metric {metric!r}")
+        if mode not in ("missing", "stuck", "drift", "ramp", "seasonal", "clear"):
+            raise SimulatorError(f"unsupported metric profile {mode!r}")
+        if not math.isfinite(rate_per_second) or not math.isfinite(period_seconds) or period_seconds <= 0:
+            raise SimulatorError("metric profile parameters must be finite; period must be positive")
+        profiles = self.state.devices[device_id].metric_profiles
+        if mode == "clear":
+            profiles.pop(metric, None)
+            return
+        profiles[metric] = {
+            "mode": mode, "started_at": self.sim_seconds,
+            "base": sum(spec.sim_normal) / 2, "normal": spec.sim_normal,
+            "rate_per_second": rate_per_second, "period_seconds": period_seconds,
+        }
+
     def recover(self) -> None:
         """Clear every injected fault; physical state (heat, battery) relaxes over time."""
         for cabinet in self.state.cabinets.values():
             cabinet.grid_ok = True
             cabinet.fan_ok = True
+            cabinet.thermal_ramp = None
         for device in self.state.devices.values():
             device.fault = "none"
             device.lens_factor = 1.0
             device.lens_drop_per_minute = 0.0
             device.flap_period_s = 0.0
             device.metric_faults.clear()
+            device.metric_profiles.clear()
             device.latency_faulted = False
         for key in self.state.uplinks_ok:
             self.state.uplinks_ok[key] = True
@@ -357,7 +452,9 @@ class FieldSimulator:
     # -- remediation actions (targets of the Action Control Plane) --------
 
     def reset_poe_port(self, device_id: str) -> dict[str, Any]:
-        self._require(device_id, "device")
+        node = self._require(device_id, "device")
+        if node.type_spec and (node.type_spec.poe_watts <= 0 or "reset_poe_port" not in node.type_spec.allowed_actions):
+            raise SimulatorError(f"PoE reset is not allowed for {device_id}")
         truth = self.state.devices[device_id]
         recovered = truth.fault == "poe_hang"
         if recovered:
@@ -365,7 +462,9 @@ class FieldSimulator:
         return {"device_id": device_id, "action": "reset_poe_port", "recovered": recovered, "up": self.device_up(device_id)}
 
     def reboot_device(self, device_id: str) -> dict[str, Any]:
-        self._require(device_id, "device")
+        node = self._require(device_id, "device")
+        if node.type_spec and "reboot_device" not in node.type_spec.allowed_actions:
+            raise SimulatorError(f"Reboot is not allowed for {device_id}")
         truth = self.state.devices[device_id]
         recovered = truth.fault == "poe_hang" or truth.flap_period_s > 0
         truth.flap_period_s = 0.0

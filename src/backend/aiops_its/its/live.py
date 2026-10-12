@@ -7,6 +7,7 @@ node identically (e.g. "mains lost, on UPS" is degraded, not offline).
 from __future__ import annotations
 
 from collections.abc import Mapping
+import math
 from typing import Any, Literal
 
 import httpx
@@ -15,6 +16,27 @@ from aiops_its.its.topology import Topology
 from aiops_its.rca.evidence import sanitize_identifier
 
 Health = Literal["online", "degraded", "critical", "offline", "unknown"]
+
+# Stress fleet (14,000 devices) exports several series per device. Bound
+# the complete response instead of silently classifying only its first rows.
+MAX_LIVE_SERIES = 250_000
+
+
+def prometheus_vector(payload: Any) -> list[dict[str, Any]]:
+    """Validate a complete vector before allocating node state from it."""
+    if not isinstance(payload, dict) or payload.get("status") != "success":
+        raise ValueError("Prometheus query failed")
+    data = payload.get("data")
+    if not isinstance(data, dict) or not isinstance(data.get("result"), list):
+        raise ValueError("Invalid Prometheus vector response")
+    if data.get("resultType") != "vector":
+        raise ValueError("Invalid Prometheus result type: expected vector")
+    results = data["result"]
+    if len(results) > MAX_LIVE_SERIES:
+        raise ValueError(f"Prometheus series limit exceeded ({len(results)} > {MAX_LIVE_SERIES})")
+    if any(not isinstance(item, dict) for item in results):
+        raise ValueError("Invalid Prometheus vector series")
+    return results
 
 LIVE_METRICS = (
     "its_device_up",
@@ -121,6 +143,10 @@ class LiveFieldState:
             return "uplink down"
         if node.kind == "device" and self.value(node_id, "its_device_up") == 0:
             return "device unreachable"
+        if node.kind == "device" and self.value(node_id, "its_device_up") == 1:
+            reasons, critical = self.metric_reasons(topology, node_id)
+            if critical:
+                return "; ".join(reasons)
         return None
 
     def metric_reasons(self, topology: Topology, node_id: str) -> tuple[list[str], bool]:
@@ -129,6 +155,8 @@ class LiveFieldState:
         reasons: list[str] = []
         breached = False
         for metric in node.type_spec.metrics if node.type_spec is not None else ():
+            if metric.meaning == "environment":
+                continue  # A measured environmental hazard does not mean this sensor is broken.
             value = self.value(node_id, device_metric_key(metric.key))
             if value is None:
                 continue
@@ -200,6 +228,13 @@ class LiveFieldState:
             if drop is not None and drop > FRAME_DROP_DEGRADED_RATIO:
                 reasons.append(f"Rớt khung hình {drop * 100:.1f}%")
             metric_reasons, breached = self.metric_reasons(topology, node_id)
+            # Availability is independent of the meaning of a measured value.
+            missing = [
+                m.label_vi for m in (node.type_spec.metrics if node.type_spec else ())
+                if get(device_metric_key(m.key)) is None
+            ]
+            if missing:
+                return "unknown", ["Thiếu dữ liệu đo: " + ", ".join(missing), *metric_reasons]
             degraded = bool(reasons) or breached
             return ("degraded" if degraded else "online"), reasons + metric_reasons
         return "unknown", []
@@ -238,7 +273,7 @@ class LiveFieldState:
             for metric in node.type_spec.metrics if node.type_spec is not None else ():
                 value = get(device_metric_key(metric.key))
                 if value is not None:
-                    parts.append(f"{metric.key}={format_value(value)}{metric.unit}")
+                    parts.append(f"{metric.key}={format_value(value)}{metric.unit} [{metric.meaning}]")
         label = f"{node.kind}/{node.device_type}" if node.device_type else node.kind
         return f"{node.id} [{label}] " + " ".join(parts)
 
@@ -261,7 +296,7 @@ async def query_live_state(
     async with httpx.AsyncClient(**kwargs) as client:
         response = await client.get(base_url, params={"query": "{%s}" % selector})
         response.raise_for_status()
-        results = response.json().get("data", {}).get("result", [])
+        results = prometheus_vector(response.json())
 
         # Bounded companion query for the RAW collector measurement
         # timestamp of each series (PromQL's ``timestamp()`` function),
@@ -276,12 +311,16 @@ async def query_live_state(
                 base_url, params={"query": "timestamp({%s})" % selector}
             )
             ts_response.raise_for_status()
-            ts_results = ts_response.json().get("data", {}).get("result", [])
-        except Exception:
+            ts_payload = ts_response.json()
+        except httpx.HTTPError:
             ts_results = []
+        else:
+            # Validation/overflow cannot be treated as a successful partial
+            # timestamp response. HTTP failures still use the legacy fallback.
+            ts_results = prometheus_vector(ts_payload)
 
     samples: dict[str, dict[str, float]] = {}
-    for result in results[:2000]:
+    for result in results:
         labels = {str(k): str(v) for k, v in (result.get("metric") or {}).items()}
         metric = labels.get("__name__", "")
         if metric == DEVICE_METRIC:
@@ -291,10 +330,10 @@ async def query_live_state(
             value = float((result.get("value") or [None, None])[1])
         except (TypeError, ValueError):
             continue
-        if node_id:
+        if node_id and math.isfinite(value):
             samples.setdefault(node_id, {})[metric] = value
 
-    for result in ts_results[:2000]:
+    for result in ts_results:
         labels = {str(k): str(v) for k, v in (result.get("metric") or {}).items()}
         metric = labels.get("__name__", "")
         if metric == DEVICE_METRIC:
@@ -304,7 +343,7 @@ async def query_live_state(
             raw_ts = float((result.get("value") or [None, None])[1])
         except (TypeError, ValueError):
             continue
-        if node_id:
+        if node_id and math.isfinite(raw_ts):
             measured_at.setdefault(node_id, {})[metric] = raw_ts
 
     return LiveFieldState(samples, measured_at=measured_at)

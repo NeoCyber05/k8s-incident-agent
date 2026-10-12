@@ -9,9 +9,6 @@ import logging
 import re
 from typing import Any, Mapping
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 from aiops_its.actions.domain import ActionRequest, ActionRisk, ActionState
 from aiops_its.actions.repository import ActionConflictError, ActionRepository
 from aiops_its.notifications.telegram import TelegramClient
@@ -42,6 +39,7 @@ from aiops_its.telegram_chat.action_repository import (
 )
 from aiops_its.telegram_chat.authorization import TelegramOperatorAuthorizer
 from aiops_its.telegram_chat.persistence import TelegramChatUpdateModel
+from aiops_its.platform_kernel.mongo import commit_unit, open_db
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +70,7 @@ def _redact_dict(d: Mapping[str, Any] | None, max_items: int = 20) -> dict[str, 
 class TelegramActionDecisionService:
     def __init__(
         self,
-        session_factory: async_sessionmaker[AsyncSession],
+        session_factory: Any,
         telegram_client: TelegramClient,
         authorizer: TelegramOperatorAuthorizer,
         *,
@@ -89,7 +87,7 @@ class TelegramActionDecisionService:
 
         token_id = update.callback_data[3:]
 
-        async with self.session_factory() as session:
+        async with open_db(self.session_factory) as session:
             card_repo = TelegramActionCardRepository(session)
             try:
                 callback = await card_repo.resolve_callback(token_id)
@@ -292,6 +290,7 @@ class TelegramActionDecisionService:
             text=text,
             reply_to_message_id=str(update.message_id) if update.message_id else None,
             reply_markup=None,
+            parse_mode="HTML",
         )
 
     async def _handle_approve_begin(
@@ -323,7 +322,7 @@ class TelegramActionDecisionService:
             card_message_id_snapshot=card.message_id,
             now=now,
         )
-        await session.commit()
+        await commit_unit(session)
 
         operator_label = f"@{update.username}" if update.username else f"User {update.user_id}"
         view = render_approval_confirmation(
@@ -338,13 +337,14 @@ class TelegramActionDecisionService:
             text=view.text,
             reply_to_message_id=str(update.message_id) if update.message_id else None,
             reply_markup=view.reply_markup,
+            parse_mode="HTML",
         )
 
         if receipt and receipt.message_id:
             prompt_msg_id = int(receipt.message_id)
             confirm_cb.prompt_message_id = prompt_msg_id
             cancel_cb.prompt_message_id = prompt_msg_id
-            await session.commit()
+            await commit_unit(session)
 
         await self.telegram_client.answer_callback_query(
             update.callback_query_id or "", text="Vui lòng xác nhận phê duyệt"
@@ -403,6 +403,7 @@ class TelegramActionDecisionService:
                 message_id=str(update.message_id),
                 text=f"✅ <b>Hành động đã được phê duyệt thành công</b> bởi {html.escape(operator_label)}.\n\n⏳ Hệ thống đang tiến hành thực thi.",
                 reply_markup={"inline_keyboard": []},
+                parse_mode="HTML",
             )
 
         await self.telegram_client.answer_callback_query(
@@ -427,16 +428,16 @@ class TelegramActionDecisionService:
             pass
 
         if callback.prompt_message_id:
-            stmt = select(TelegramActionCallbackModel).where(
-                TelegramActionCallbackModel.card_id == card.id,
-                TelegramActionCallbackModel.prompt_message_id == callback.prompt_message_id,
-                TelegramActionCallbackModel.intent == CallbackIntent.APPROVE_CONFIRM.value,
-                TelegramActionCallbackModel.consumed_at.is_(None),
+            await card_repo.callbacks_col.update_many(
+                {
+                    "card_id": str(card.id),
+                    "prompt_message_id": int(callback.prompt_message_id),
+                    "intent": CallbackIntent.APPROVE_CONFIRM.value,
+                    "consumed_at": None,
+                },
+                {"$set": {"consumed_at": now}},
             )
-            conf_cbs = (await session.execute(stmt)).scalars().all()
-            for c in conf_cbs:
-                c.consumed_at = now
-        await session.commit()
+        await commit_unit(session)
 
         if update.message_id:
             await self.telegram_client.edit_message(
@@ -444,6 +445,7 @@ class TelegramActionDecisionService:
                 message_id=str(update.message_id),
                 text="🛑 <b>Đã hủy xác nhận phê duyệt.</b>",
                 reply_markup={"inline_keyboard": []},
+                parse_mode="HTML",
             )
 
         await self.telegram_client.answer_callback_query(
@@ -483,7 +485,7 @@ class TelegramActionDecisionService:
             )
             created_cbs.append(cb)
             callbacks_payload[key] = f"ac:{cb.id}"
-        await session.commit()
+        await commit_unit(session)
 
         view = render_rejection_reasons(callbacks_payload)
         receipt = await self.telegram_client.send_message(
@@ -491,12 +493,13 @@ class TelegramActionDecisionService:
             text=view.text,
             reply_to_message_id=str(update.message_id) if update.message_id else None,
             reply_markup=view.reply_markup,
+            parse_mode="HTML",
         )
         if receipt and receipt.message_id:
             prompt_msg_id = int(receipt.message_id)
             for cb in created_cbs:
                 cb.prompt_message_id = prompt_msg_id
-            await session.commit()
+            await commit_unit(session)
 
         await self.telegram_client.answer_callback_query(
             update.callback_query_id or "", text="Vui lòng chọn lý do từ chối"
@@ -520,10 +523,11 @@ class TelegramActionDecisionService:
                 text=text,
                 reply_to_message_id=str(update.message_id) if update.message_id else None,
                 reply_markup={"force_reply": True, "selective": True},
+                parse_mode="HTML",
             )
             if receipt and receipt.message_id:
                 callback.prompt_message_id = int(receipt.message_id)
-                await session.commit()
+                await commit_unit(session)
             await self.telegram_client.answer_callback_query(
                 update.callback_query_id or "", text="Vui lòng nhập lý do từ chối"
             )
@@ -567,6 +571,7 @@ class TelegramActionDecisionService:
                 message_id=str(update.message_id),
                 text=f"🚫 <b>Đã từ chối hành động</b> với lý do: <i>{html.escape(reason_label)}</i>.",
                 reply_markup={"inline_keyboard": []},
+                parse_mode="HTML",
             )
 
         await self.telegram_client.answer_callback_query(
@@ -577,7 +582,7 @@ class TelegramActionDecisionService:
         if not update.reply_to_message_id or not update.text:
             return False
 
-        async with self.session_factory() as session:
+        async with open_db(self.session_factory) as session:
             card_repo = TelegramActionCardRepository(session)
             match = await card_repo.find_pending_reason_reply(
                 chat_id=update.chat_id,
@@ -598,6 +603,7 @@ class TelegramActionDecisionService:
                     chat_id=str(update.chat_id),
                     text="Bạn không có quyền phê duyệt hoặc từ chối hành động này.",
                     reply_to_message_id=str(update.message_id) if update.message_id else None,
+                    parse_mode="HTML",
                 )
                 return True
 
@@ -607,6 +613,7 @@ class TelegramActionDecisionService:
                     chat_id=str(update.chat_id),
                     text="Lý do từ chối phải từ 3 đến 512 ký tự. Vui lòng thử lại bằng cách trả lời lại tin nhắn yêu cầu lý do.",
                     reply_to_message_id=str(update.message_id) if update.message_id else None,
+                    parse_mode="HTML",
                 )
                 return True
 
@@ -626,5 +633,6 @@ class TelegramActionDecisionService:
                 chat_id=str(update.chat_id),
                 text=f"🚫 <b>Đã từ chối hành động</b> <code>{html.escape(request.action_name)}</code> với lý do: <i>{html.escape(reason_text)}</i>.",
                 reply_to_message_id=str(update.message_id) if update.message_id else None,
+                parse_mode="HTML",
             )
             return True

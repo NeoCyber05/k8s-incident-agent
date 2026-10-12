@@ -1,12 +1,17 @@
-import json
+from __future__ import annotations
+
 from typing import Any, Dict, Optional
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from pymongo.asynchronous.client_session import AsyncClientSession
+from pymongo.asynchronous.database import AsyncDatabase
+from pymongo.errors import DuplicateKeyError
 
 from aiops_its.notifications.domain import NotificationAttempt, NotificationChannel
 from aiops_its.notifications.repository import NotificationRepository
-from aiops_its.platform_kernel.database import get_session_factory
 from aiops_its.platform_kernel.events import EventEnvelope
-from aiops_its.platform_kernel.messaging import InboxRepository
+from aiops_its.platform_kernel.mongo import open_db
+from aiops_its.platform_kernel.mongo_messaging import MongoInboxRepository
+from aiops_its.platform_kernel.mongo_transactions import run_transaction
 from aiops_its.platform_kernel.observability import get_logger
 
 logger = get_logger("aiops_its.notifications.consumer")
@@ -15,8 +20,14 @@ logger = get_logger("aiops_its.notifications.consumer")
 class NotificationConsumer:
     CONSUMER_NAME = "notification-worker"
 
-    def __init__(self, session_factory: Optional[async_sessionmaker[AsyncSession]] = None):
-        self.session_factory = session_factory or get_session_factory()
+    def __init__(
+        self,
+        session_factory: Any = None,
+        db: Optional[AsyncDatabase] = None,
+    ):
+        # Either may be given; with neither, the process-wide database is used.
+        self.db = db
+        self.session_factory = session_factory
 
     async def handle_envelope(self, envelope: EventEnvelope[Dict[str, Any]]) -> bool:
         event_id = envelope.event_id
@@ -34,28 +45,26 @@ class NotificationConsumer:
             logger.warning(f"Unsupported notification channel in request: {data.get('channel')}")
             return False
 
-        async with self.session_factory() as session:
-            # 1. Claim inbox for idempotency
-            claimed = await InboxRepository.claim(session, self.CONSUMER_NAME, event_id)
-            if not claimed:
+        async with open_db(self.db if self.db is not None else self.session_factory) as db:
+
+            async def consume(session: AsyncClientSession) -> bool:
+                # Inbox marker and attempt commit together; a replay raises DuplicateKeyError.
+                await MongoInboxRepository(db).claim(self.CONSUMER_NAME, event_id, session=session)
+                notif_repo = NotificationRepository(db)
+                dedup_key = f"{channel.value}:{alert_id}:{run_id}:v1"
+                if await notif_repo.get_by_dedup_key(dedup_key) is None:
+                    attempt = NotificationAttempt.create(
+                        channel=channel,
+                        alert_id=alert_id,
+                        run_id=run_id,
+                        template_version="v1",
+                    )
+                    await notif_repo.save(attempt, session=session)
+                    logger.info(f"Created notification attempt for alert {alert_id}, run {run_id}")
+                return True
+
+            try:
+                return await run_transaction(db, consume)
+            except DuplicateKeyError:
                 logger.info(f"Duplicate event {event_id} already processed by {self.CONSUMER_NAME}, skipping.")
                 return False
-
-            # 2. Check if notification attempt already exists
-            notif_repo = NotificationRepository(session)
-            dedup_key = f"{channel.value}:{alert_id}:{run_id}:v1"
-            existing_attempt = await notif_repo.get_by_dedup_key(dedup_key)
-
-            if existing_attempt is None:
-                new_attempt = NotificationAttempt.create(
-                    channel=channel,
-                    alert_id=alert_id,
-                    run_id=run_id,
-                    template_version="v1",
-                )
-                await notif_repo.save(new_attempt)
-                logger.info(f"Created notification attempt for alert {alert_id}, run {run_id}")
-
-            # 3. Commit inbox and notification attempt atomically
-            await session.commit()
-            return True

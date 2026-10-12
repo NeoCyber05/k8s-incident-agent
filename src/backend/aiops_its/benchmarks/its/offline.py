@@ -83,7 +83,14 @@ class SimRun:
     def _scrape(self) -> None:
         if not self.simulator.state.collector_stalled:
             self.collector.update(self.simulator.snapshot(now=self.now))
-        self.store.ingest(self.now, collect_samples(self.collector))
+        samples = collect_samples(self.collector)
+        # Withhold source measurements, never stamp cached healthy values as fresh.
+        for gap in self.case.telemetry_gaps:
+            if self.fault_at + gap.at <= self.now < self.fault_at + gap.at + gap.duration_s:
+                samples = [s for s in samples if not (
+                    s.name == gap.metric and s.labels.get("uplink_id") == gap.node
+                )]
+        self.store.ingest(self.now, samples)
         self.evaluator.evaluate(self.store, self.now)
 
     def tick(self) -> None:
@@ -157,7 +164,7 @@ class OfflineDriver:
             self.specs,
             step_seconds=self.config.step_seconds,
             warmup_seconds=self.config.warmup_seconds,
-            seed=case.seed + REPEAT_SEED_STRIDE * repeat,
+            seed=case.seed + self._seed_offset(case, repeat),
         )
         result = RunResult(case=case, mode="offline", repeat=repeat, fault_at=run.fault_at)
         llm_rankings: dict[str, tuple[str, ...]] = {}
@@ -168,11 +175,15 @@ class OfflineDriver:
             while run.now < end:
                 run.tick()
                 alerts = run.evaluator.alerts()
+                if case.case_id.startswith("iot/"):
+                    self._capture_initial_rankings(run, result, alerts)
                 if remediation_due and any(alert.node_id == case.remediation.target for alert in alerts):
                     remediation_due = False
                     result.remediation = await self._remediate(run)
                 if self.llm is not None:
-                    usage = await self._analyse_due_sites(run, llm_rankings, usage)
+                    usage = await self._analyse_due_sites(
+                        run, llm_rankings, usage, result.decision_at.setdefault(AIOPS_LLM, {})
+                    )
                 if not remediation_due and self._settled(run):
                     break
         except (SimulatorError, InvalidRun) as exc:
@@ -187,8 +198,36 @@ class OfflineDriver:
             result.verdicts[AIOPS_LLM] = replace(
                 aiops, system=AIOPS_LLM, ranking=merge_rankings(llm_rankings, aiops.ranking)
             )
+            result.initial_rankings[AIOPS_LLM] = dict(llm_rankings)
             result.llm = usage
         return result
+
+    def _capture_initial_rankings(self, run: SimRun, result: RunResult, alerts: list[FiredAlert]) -> None:
+        """Freeze each site's ranking at its first notification + production RCA delay.
+
+        Uses observed notifications only; expected roots never choose the deadline.
+        Later evidence remains available in the converged verdicts.
+        """
+        for system in self.systems_for(run.topology):
+            verdict = system.evaluate(alerts)
+            rankings = result.initial_rankings.setdefault(system.name, {})
+            deadlines = result.decision_at.setdefault(system.name, {})
+            for site, nodes in verdict.ranking.items():
+                in_site = [a for a in alerts if a.site == site and a.node_id in verdict.notified_nodes]
+                if site in rankings or not in_site:
+                    continue
+                deadline = min(a.fired_at for a in in_site) + RCA_DELAY_S
+                if run.now >= deadline:
+                    rankings[site] = tuple(nodes)
+                    deadlines[site] = run.now
+
+    @staticmethod
+    def _seed_offset(case: BenchmarkCase, repeat: int) -> int:
+        if case.case_id.startswith("iot/"):
+            from aiops_its.benchmarks.its.iot import IOT_SEEDS
+
+            return IOT_SEEDS[repeat % len(IOT_SEEDS)] + REPEAT_SEED_STRIDE * (repeat // len(IOT_SEEDS))
+        return REPEAT_SEED_STRIDE * repeat
 
     # -- stop condition ----------------------------------------------------
 
@@ -246,7 +285,8 @@ class OfflineDriver:
     # -- optional LLM RCA (Task 9) -----------------------------------------
 
     async def _analyse_due_sites(
-        self, run: SimRun, rankings: dict[str, tuple[str, ...]], usage: LlmUsage | None
+        self, run: SimRun, rankings: dict[str, tuple[str, ...]], usage: LlmUsage | None,
+        decision_at: dict[str, float] | None = None,
     ) -> LlmUsage | None:
         alerts = run.evaluator.alerts()
         if not alerts:
@@ -264,6 +304,8 @@ class OfflineDriver:
             except Exception as exc:  # LLM gateway/provider failure is infrastructure, not a wrong answer
                 raise InvalidRun(f"llm: {exc}") from exc
             rankings[site] = ranking
+            if decision_at is not None:
+                decision_at[site] = run.now
             if usage is None:
                 usage = LlmUsage(model=spent.model)
             usage.add(spent)

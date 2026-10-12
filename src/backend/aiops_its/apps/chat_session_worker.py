@@ -4,27 +4,39 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import suppress
+from typing import Any
+
+from pymongo.asynchronous.database import AsyncDatabase
 
 from aiops_its.chat_sessions.worker import ChatSessionMaintenanceWorker
 from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.database import get_session_factory
+from aiops_its.platform_kernel.mongo import get_mongo_database
 from aiops_its.platform_kernel.observability import get_logger
-from aiops_its.platform_kernel.work_wake import PostgresWakeListener, database_url_to_asyncpg_dsn
+from aiops_its.platform_kernel.mongo_wake import MongoWakeListener, QueueWatch
+from aiops_its.platform_kernel.work_wake import WorkKind
 
 logger = get_logger("aiops_its.apps.chat_session_worker")
 
 
-async def main() -> None:
-    session_factory = get_session_factory()
-    wake_listener: PostgresWakeListener | None = None
-    if settings.DATABASE_URL.startswith(("postgresql", "postgres")):
-        with suppress(Exception):
-            dsn = database_url_to_asyncpg_dsn(settings.DATABASE_URL)
-            wake_listener = PostgresWakeListener(dsn)
-            await wake_listener.start()
+async def main(db: AsyncDatabase | None = None) -> None:
+    if db is None:
+        db = get_mongo_database()
+
+    wake_listener: MongoWakeListener | None = None
+    with suppress(Exception):
+        wake_listener = MongoWakeListener(
+            db,
+            watches=(
+                QueueWatch(
+                    collection_name="chat_sessions",
+                    kind=WorkKind.CHAT_SESSION,
+                ),
+            ),
+        )
+        await wake_listener.start()
 
     worker = ChatSessionMaintenanceWorker(
-        session_factory=session_factory,
+        db=db,
         lease_seconds=settings.CHAT_SESSION_MAINTENANCE_LEASE_SECONDS,
         max_title_attempts=settings.CHAT_SESSION_TITLE_MAX_ATTEMPTS,
         title_retry_seconds=settings.CHAT_SESSION_TITLE_RETRY_SECONDS,

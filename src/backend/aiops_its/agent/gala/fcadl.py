@@ -233,46 +233,65 @@ class FcAdlLocalizer:
                 series_records[col_id][pt.timestamp.timestamp()] = pt.value
 
         if len(series_records) < 2:
-            # Need at least 2 series for correlation
-            services = tuple(sorted(set(col_to_service.values())))
-            items = []
-            for rank, svc in enumerate(services, start=1):
-                ev_ids = []
-                for cid, sk in col_to_service.items():
-                    if sk == svc:
-                        ev_ids.extend(col_to_evidence.get(cid, []))
-                items.append(
-                    ModalityScore(
-                        service=svc,
-                        score=1.0 / rank,
-                        rank=rank,
-                        evidence_ids=tuple(sorted(set(ev_ids))),
-                        features={"single_variable": 1.0},
-                    )
-                )
-            return ModalityRanking(
-                modality="fcadl",
-                status="ok" if items else "insufficient_data",
-                items=tuple(items),
-                reason="fewer than 2 metric series available for full correlation",
-            )
-
-        df = pd.DataFrame.from_dict(series_records).sort_index().ffill().bfill().fillna(0.0)
-        columns = list(df.columns)
-        n = len(columns)
-
-        if len(df) < 2:
             return ModalityRanking(
                 modality="fcadl",
                 status="insufficient_data",
                 items=(),
-                reason="fewer than 2 time samples available for correlation",
+                reason="fewer than 2 metric series available for correlation",
             )
 
-        # Determine normal and abnormal windows
-        mid = len(df) // 2
-        df_normal = df.iloc[:mid] if mid > 1 else df
-        df_abnormal = df.iloc[mid:] if len(df) - mid > 1 else df
+        raw_df = pd.DataFrame.from_dict(series_records).sort_index()
+        max_null_ratio = getattr(self.config, "max_null_ratio", 0.2)
+        null_ratios = raw_df.isna().mean()
+        valid_columns = [col for col in raw_df.columns if null_ratios[col] <= max_null_ratio]
+
+        if len(valid_columns) < 2:
+            return ModalityRanking(
+                modality="fcadl",
+                status="insufficient_data",
+                items=(),
+                reason=f"fewer than 2 valid metric series with null ratio <= {max_null_ratio}",
+            )
+
+        df = raw_df[valid_columns].ffill().bfill()
+        if df.isna().any().any():
+            df = df.dropna()
+
+        columns = list(df.columns)
+        n = len(columns)
+
+        if len(columns) < 2 or len(df) < 6:
+            return ModalityRanking(
+                modality="fcadl",
+                status="insufficient_data",
+                items=(),
+                reason="insufficient samples or series after filtering missing values",
+            )
+
+        # Determine normal and abnormal windows based on snapshot.tau
+        if snapshot.tau is not None:
+            tau_ts = (
+                snapshot.tau.timestamp()
+                if snapshot.tau.tzinfo is not None
+                else snapshot.tau.replace(tzinfo=timezone.utc).timestamp()
+            )
+        else:
+            mid = len(df) // 2
+            tau_ts = float(df.index[mid])
+
+        df_normal = df[df.index < tau_ts]
+        df_abnormal = df[df.index >= tau_ts]
+
+        if len(df_normal) < 3 or len(df_abnormal) < 3:
+            return ModalityRanking(
+                modality="fcadl",
+                status="insufficient_data",
+                items=(),
+                reason=(
+                    f"insufficient samples in normal ({len(df_normal)}) or "
+                    f"abnormal ({len(df_abnormal)}) window around tau (require >= 3 each)"
+                ),
+            )
 
         w_norm = win_shape(len(df_normal), "square")
         w_abnorm = win_shape(len(df_abnormal), "tapered")

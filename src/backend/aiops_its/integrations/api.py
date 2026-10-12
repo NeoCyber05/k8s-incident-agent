@@ -3,7 +3,20 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Header, Query, Response, status
-from sqlalchemy.ext.asyncio import AsyncSession
+from typing import Any
+from pymongo.asynchronous.database import AsyncDatabase
+from fastapi import Request
+from aiops_its.platform_kernel.mongo import get_mongo_database
+
+def get_db(request: Request) -> AsyncDatabase:
+    if get_mongo_database in request.app.dependency_overrides:
+        return request.app.dependency_overrides[get_mongo_database]()
+    if getattr(request.app.state, "mongo_db", None) is not None:
+        return request.app.state.mongo_db
+    return get_mongo_database()
+
+get_db_session = get_db
+AsyncSession = Any
 
 from aiops_its.integrations.schemas import (
     BindingResponse,
@@ -22,7 +35,6 @@ from aiops_its.integrations.schemas import (
 )
 from aiops_its.integrations.service import IntegrationService
 from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.database import get_db_session
 from aiops_its.platform_kernel.errors import AuthenticationError
 from aiops_its.platform_kernel.security import verify_bearer_token
 from aiops_its.providers.contracts import ProviderCapability

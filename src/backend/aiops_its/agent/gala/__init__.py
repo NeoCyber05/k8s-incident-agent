@@ -60,11 +60,8 @@ from .bundles import (
     bundle_to_evidence,
 )
 from .graph import (
-    build_investigator_prompt,
     build_synthesis_prompt,
-    run_graph_guided_investigation,
     synthesize_result,
-    validate_investigator_output,
 )
 from .runner import run_gala_graph
 
@@ -106,7 +103,6 @@ __all__ = [
     "build_delta_graph",
     "build_diagnostic_bundle",
     "build_incident_snapshot",
-    "build_investigator_prompt",
     "build_synthesis_prompt",
     "bundle_to_evidence",
     "cause_neighbors",
@@ -119,9 +115,7 @@ __all__ = [
     "parse_jaeger_traces",
     "random_walk_with_restart",
     "run_gala_graph",
-    "run_graph_guided_investigation",
     "series_column_key",
     "synthesize_result",
     "traverse",
-    "validate_investigator_output",
 ]

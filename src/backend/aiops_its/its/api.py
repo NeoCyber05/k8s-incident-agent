@@ -5,7 +5,19 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy.ext.asyncio import AsyncSession
+from pymongo.asynchronous.database import AsyncDatabase
+from fastapi import Request
+from aiops_its.platform_kernel.mongo import get_mongo_database
+
+def get_db(request: Request) -> AsyncDatabase:
+    if get_mongo_database in request.app.dependency_overrides:
+        return request.app.dependency_overrides[get_mongo_database]()
+    if getattr(request.app.state, "mongo_db", None) is not None:
+        return request.app.state.mongo_db
+    return get_mongo_database()
+
+get_db_session = get_db
+AsyncSession = Any
 
 from aiops_its.its.incident_views import (
     IncidentNotFoundError,
@@ -15,7 +27,6 @@ from aiops_its.its.incident_views import (
     list_topology_incidents,
 )
 from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.database import get_db_session
 from aiops_its.platform_kernel.observability import get_logger
 
 logger = get_logger("aiops_its.its.api")

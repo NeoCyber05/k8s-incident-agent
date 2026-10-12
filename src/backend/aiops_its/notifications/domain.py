@@ -100,6 +100,10 @@ class NotificationAttempt:
         self.claim_token = claim_token
         self.claimed_by = claimed_by
 
+    @property
+    def status(self) -> str:
+        return self.state.value
+
     @classmethod
     def create(
         cls,

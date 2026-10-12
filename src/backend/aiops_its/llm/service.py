@@ -10,11 +10,11 @@ from urllib.parse import urlparse
 
 import httpx
 import litellm
-from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pymongo.asynchronous.database import AsyncDatabase
 
 from aiops_its.llm.models import LLM_SETTINGS_ROW_ID, LlmSettingsModel, utc_now
+from aiops_its.llm.repository import LlmRepository, LlmSettingsDTO
 from aiops_its.llm.runtime import (
     LlmConnection,
     LlmProviderKind,
@@ -40,11 +40,20 @@ GATEWAY_MODELS: list[dict[str, str]] = [
     {"id": "glm-5-3-flash", "name": "GLM-5.3 Flash", "vendor": "Z.ai", "kind": "chat"},
     {"id": "bge-m3", "name": "BGE-M3", "vendor": "BAAI", "kind": "embedding"},
 ]
+# Fills the Gemini picker before the key is used to call models.list.
+GEMINI_MODELS: list[dict[str, str]] = [
+    {"id": "gemini-2.5-flash", "name": "Gemini 2.5 Flash", "vendor": "Google", "kind": "chat"},
+    {"id": "gemini-2.5-pro", "name": "Gemini 2.5 Pro", "vendor": "Google", "kind": "chat"},
+    {"id": "gemini-2.5-flash-lite", "name": "Gemini 2.5 Flash-Lite", "vendor": "Google", "kind": "chat"},
+    {"id": "gemini-2.0-flash", "name": "Gemini 2.0 Flash", "vendor": "Google", "kind": "chat"},
+]
+GEMINI_API_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 _EMBEDDING_MODEL_HINTS = ("bge-", "embed")
 _DNS_HINT = (
     "Không phân giải/kết nối được gateway. Nếu chạy trong mạng nội bộ, trỏ "
     "stream-netmind.viettel.vn → 10.255.62.213 trong /etc/hosts (hoặc extra_hosts của container)."
 )
+_GENERIC_CONNECT_HINT = "Không kết nối được tới endpoint của provider — kiểm tra mạng/proxy và Base URL."
 
 
 class LlmSettingsUpdate(BaseModel):
@@ -82,6 +91,13 @@ class LlmSettingsUpdate(BaseModel):
     def strip_key(cls, value: str | None) -> str | None:
         return value.strip() if value and value.strip() else None
 
+    @model_validator(mode="after")
+    def gemini_uses_google_endpoint(self) -> LlmSettingsUpdate:
+        # LiteLLM routes gemini/* to Google AI itself; a stray gateway URL would break it.
+        if self.provider == "gemini":
+            self.base_url = None
+        return self
+
 
 class LlmSettingsResponse(BaseModel):
     source: Literal["database", "environment"]
@@ -112,7 +128,7 @@ class LlmModelInfo(BaseModel):
     kind: Literal["chat", "embedding"] = "chat"
 
 
-def connection_from_row(row: LlmSettingsModel) -> LlmConnection:
+def connection_from_row(row: LlmSettingsModel | LlmSettingsDTO) -> LlmConnection:
     api_key: str | None = None
     if row.encrypted_api_key:
         try:
@@ -129,29 +145,27 @@ def connection_from_row(row: LlmSettingsModel) -> LlmConnection:
     )
 
 
-def _explain_failure(exc: Exception) -> str:
+def _explain_failure(exc: Exception, provider: LlmProviderKind = "openai_compatible") -> str:
     if isinstance(exc, litellm.AuthenticationError):
         return "401 Unauthorized: API key sai, hết hạn, bị khoá hoặc không được phép dùng model này."
     if isinstance(exc, litellm.NotFoundError):
-        return "404: Model ID không tồn tại trên gateway — kiểm tra lại đúng ID."
+        return "404: Model ID không tồn tại trên provider — kiểm tra lại đúng ID."
     if isinstance(exc, litellm.RateLimitError):
         return "429: Key đã vượt hạn mức/budget."
     if isinstance(exc, (litellm.APIConnectionError, httpx.ConnectError)):
-        return _DNS_HINT
+        return _DNS_HINT if provider == "openai_compatible" else _GENERIC_CONNECT_HINT
     if isinstance(exc, (litellm.Timeout, httpx.TimeoutException)):
         return "Hết thời gian chờ phản hồi từ model."
     return redact_diagnostics(f"{type(exc).__name__}: {exc}")[:500]
 
 
 class LlmSettingsService:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: Any) -> None:
         self.session = session
+        self.repo = LlmRepository(session)
 
-    async def _row(self, *, lock: bool = False) -> LlmSettingsModel | None:
-        query = select(LlmSettingsModel).where(LlmSettingsModel.id == LLM_SETTINGS_ROW_ID)
-        if lock:
-            query = query.with_for_update()
-        return await self.session.scalar(query)
+    async def _row(self, *, lock: bool = False) -> LlmSettingsModel | LlmSettingsDTO | None:
+        return await self.repo.get_settings(for_update=lock)
 
     async def get(self) -> LlmSettingsResponse:
         row = await self._row()
@@ -190,31 +204,34 @@ class LlmSettingsService:
         if body.provider == "openai_compatible" and not body.base_url:
             raise DomainError("base_url là bắt buộc với provider OpenAI-compatible")
         row = await self._row(lock=True)
-        if row is None:
-            row = LlmSettingsModel(id=LLM_SETTINGS_ROW_ID, revision=0, updated_at=utc_now())
-            self.session.add(row)
-        row.provider = body.provider
-        row.base_url = body.base_url
-        row.model = body.model
-        row.timeout_seconds = body.timeout_seconds
+        if row is not None and row.provider != body.provider and not body.api_key and row.encrypted_api_key:
+            # A key issued by one provider is never valid for another; don't silently carry it over.
+            if not body.clear_api_key:
+                raise DomainError("Đổi provider cần nhập API key mới của provider đó")
+
+        enc_key = row.encrypted_api_key if row else None
+        hint = row.api_key_hint if row else None
         if body.api_key:
-            row.encrypted_api_key = encrypt_api_key(body.api_key)
-            row.api_key_hint = api_key_hint(body.api_key)
+            enc_key = encrypt_api_key(body.api_key)
+            hint = api_key_hint(body.api_key)
         elif body.clear_api_key:
-            row.encrypted_api_key = None
-            row.api_key_hint = None
-        row.revision = int(row.revision or 0) + 1
-        row.updated_at = utc_now()
-        await self.session.commit()
+            enc_key = None
+            hint = None
+
+        saved = await self.repo.save_settings(
+            provider=body.provider,
+            base_url=body.base_url,
+            model=body.model,
+            timeout_seconds=body.timeout_seconds,
+            encrypted_api_key=enc_key,
+            api_key_hint=hint,
+        )
         invalidate_llm_connection_cache()
-        logger.info("LLM settings saved: provider=%s model=%s revision=%s", row.provider, row.model, row.revision)
+        logger.info("LLM settings saved: provider=%s model=%s revision=%s", saved.provider, saved.model, saved.revision)
         return await self.get()
 
     async def reset(self) -> LlmSettingsResponse:
-        row = await self._row(lock=True)
-        if row is not None:
-            await self.session.delete(row)
-            await self.session.commit()
+        await self.repo.reset_settings()
         invalidate_llm_connection_cache()
         return await self.get()
 
@@ -226,7 +243,8 @@ class LlmSettingsService:
             return saved
         api_key = body.api_key
         if api_key is None and not body.clear_api_key:
-            api_key = saved.api_key if saved.source == "database" else None
+            same_provider = saved.source == "database" and saved.provider == body.provider
+            api_key = saved.api_key if same_provider else None
         return replace(
             saved,
             provider=body.provider,
@@ -258,16 +276,28 @@ async def probe_connection(connection: LlmConnection) -> LlmTestResult:
             ok=False,
             model=connection.model,
             latency_ms=int((time.perf_counter() - started) * 1000),
-            error=_explain_failure(exc),
+            error=_explain_failure(exc, connection.provider),
         )
 
 
+def _raise_for_listing_status(response: httpx.Response) -> None:
+    if response.status_code in {401, 403}:
+        raise DomainError(
+            f"{response.status_code}: API key sai, hết hạn, bị khoá hoặc không có quyền liệt kê model.",
+            status_code=502,
+        )
+    if response.status_code >= 400:
+        raise DomainError(f"Provider trả về HTTP {response.status_code}", status_code=502)
+
+
 async def list_remote_models(connection: LlmConnection) -> list[LlmModelInfo]:
-    """GET {base_url}/models with the connection's key (OpenAI-compatible endpoints only)."""
-    if connection.provider != "openai_compatible" or not connection.base_url:
-        raise DomainError("Chỉ lấy được danh sách model từ endpoint OpenAI-compatible")
+    """Models the connection's key may call, from the provider's own model-listing API."""
     if not connection.api_key:
         raise DomainError("Cần API key để lấy danh sách model")
+    if connection.provider == "gemini":
+        return await _list_gemini_models(connection)
+    if connection.provider != "openai_compatible" or not connection.base_url:
+        raise DomainError("Chỉ lấy được danh sách model từ endpoint OpenAI-compatible hoặc Gemini")
     known = {item["id"]: item for item in GATEWAY_MODELS}
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
@@ -276,11 +306,8 @@ async def list_remote_models(connection: LlmConnection) -> list[LlmModelInfo]:
                 headers={"Authorization": f"Bearer {connection.api_key}"},
             )
     except httpx.HTTPError as exc:
-        raise DomainError(_explain_failure(exc), status_code=502) from exc
-    if response.status_code == 401:
-        raise DomainError("401 Unauthorized: API key sai, hết hạn hoặc bị khoá.", status_code=502)
-    if response.status_code >= 400:
-        raise DomainError(f"Gateway trả về HTTP {response.status_code}", status_code=502)
+        raise DomainError(_explain_failure(exc, connection.provider), status_code=502) from exc
+    _raise_for_listing_status(response)
     payload: Any = response.json()
     items = payload.get("data", []) if isinstance(payload, dict) else []
     models: list[LlmModelInfo] = []
@@ -301,3 +328,44 @@ async def list_remote_models(connection: LlmConnection) -> list[LlmModelInfo]:
             )
         )
     return sorted(models, key=lambda model: (model.kind != "chat", model.id))
+
+
+async def _list_gemini_models(connection: LlmConnection) -> list[LlmModelInfo]:
+    """Google AI ``models.list``: keep models that can chat (generateContent) or embed."""
+    models: dict[str, LlmModelInfo] = {}
+    page_token: str | None = None
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            for _ in range(20):  # Hard stop on a misbehaving pager.
+                params: dict[str, Any] = {"pageSize": 1000}
+                if page_token:
+                    params["pageToken"] = page_token
+                response = await client.get(
+                    f"{GEMINI_API_BASE_URL}/models",
+                    params=params,
+                    headers={"x-goog-api-key": connection.api_key or ""},
+                )
+                if response.status_code == 400:
+                    # Google answers an invalid key with 400 API_KEY_INVALID.
+                    raise DomainError("400: API key Gemini không hợp lệ.", status_code=502)
+                _raise_for_listing_status(response)
+                payload: Any = response.json()
+                for item in payload.get("models", []) if isinstance(payload, dict) else []:
+                    if not isinstance(item, dict):
+                        continue
+                    model_id = str(item.get("name", "")).removeprefix("models/").strip()
+                    methods = item.get("supportedGenerationMethods") or []
+                    if not model_id or not ({"generateContent", "embedContent"} & set(methods)):
+                        continue
+                    models[model_id] = LlmModelInfo(
+                        id=model_id,
+                        name=str(item.get("displayName") or model_id),
+                        vendor="Google",
+                        kind="chat" if "generateContent" in methods else "embedding",
+                    )
+                page_token = payload.get("nextPageToken") if isinstance(payload, dict) else None
+                if not page_token:
+                    break
+    except httpx.HTTPError as exc:
+        raise DomainError(_explain_failure(exc, connection.provider), status_code=502) from exc
+    return sorted(models.values(), key=lambda model: (model.kind != "chat", model.id))

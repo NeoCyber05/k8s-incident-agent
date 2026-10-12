@@ -8,11 +8,12 @@ from typing import Any, Callable, Dict, List, Optional
 import httpx
 
 from aiops_its.alerts.domain import AlertRecord
+from aiops_its.logformats.registry import live_log_profiles
 from aiops_its.platform_kernel.config import settings
 from aiops_its.platform_kernel.observability import get_logger
 from aiops_its.rca.log_profiles import (
     LogProfileRegistry,
-    default_log_profiles_path,
+    configured_log_profiles_path,
     load_log_profiles,
 )
 from aiops_its.rca.miner import LogPatternAnalyzer
@@ -48,9 +49,7 @@ MAX_TOTAL_LOG_BYTES = 20480  # 20 KiB
 
 
 def load_configured_log_profiles() -> LogProfileRegistry:
-    configured_path = getattr(settings, "LOG_PROFILES_PATH", None)
-    path = configured_path if isinstance(configured_path, str) and configured_path.strip() else default_log_profiles_path()
-    return load_log_profiles(path)
+    return load_log_profiles(configured_log_profiles_path())
 
 
 def sanitize_identifier(value: str) -> str:
@@ -462,7 +461,18 @@ class LokiEvidenceClient:
         registry: Optional[LogProfileRegistry] = None,
     ):
         self.base_url = (base_url or settings.LOKI_URL).rstrip("/")
-        self.registry = registry or load_configured_log_profiles()
+        self._pinned_registry = registry
+        if registry is None:
+            live_log_profiles()  # fail fast on an invalid YAML profile file
+
+    @property
+    def registry(self) -> LogProfileRegistry:
+        """Pinned registry (tests, lab) or the live built-in + custom registry."""
+        return self._pinned_registry if self._pinned_registry is not None else live_log_profiles()
+
+    @registry.setter
+    def registry(self, value: Optional[LogProfileRegistry]) -> None:
+        self._pinned_registry = value
 
     async def query(
         self,
@@ -483,8 +493,9 @@ class LokiEvidenceClient:
             "environment",
             getattr(settings, "ENVIRONMENT", "unknown-environment") or "unknown-environment",
         )
-        profile = self.registry.resolve(requested_log_type)
-        safe_label_params = self.registry.sanitize_label_parameters(
+        registry = self.registry
+        profile = registry.resolve(requested_log_type)
+        safe_label_params = registry.sanitize_label_parameters(
             requested_log_type,
             label_params,
         )
@@ -494,7 +505,7 @@ class LokiEvidenceClient:
         render_template_id = template_id
         if render_template_id == "errors" and render_template_id not in profile.query_templates:
             render_template_id = "error_logs"
-        query_expr = self.registry.render_query(
+        query_expr = registry.render_query(
             requested_log_type,
             render_template_id,
             safe_label_params,
@@ -644,13 +655,15 @@ class EvidenceCollector:
         self.smart_evidence_adapter = smart_evidence_adapter
         self.smart_evidence_session_factory = smart_evidence_session_factory
         self.prom_client = prom_client or PrometheusEvidenceClient()
-        self.registry = registry or load_configured_log_profiles()
+        self._pinned_registry = registry
+        if registry is None:
+            live_log_profiles()  # fail fast on an invalid YAML profile file
         self.service_defaults = dict(service_defaults or {})
         self.service_registry = service_registry or load_configured_service_registry()
         self.signal_registry = signal_registry or load_configured_signal_families()
         self.metric_registry = metric_registry or load_configured_metric_queries()
         self.pattern_analyzer = pattern_analyzer or LogPatternAnalyzer()
-        self.loki_client = loki_client or LokiEvidenceClient(registry=self.registry)
+        self.loki_client = loki_client or LokiEvidenceClient(registry=registry)
         # Benchmark evidence belongs to an explicit Lab composition.  The
         # production collector must never import the Lab provider implicitly.
         self.benchmark_provider = benchmark_provider
@@ -658,8 +671,16 @@ class EvidenceCollector:
         self.trace_sink = trace_sink
         if isinstance(self.prom_client, PrometheusEvidenceClient):
             self.prom_client.registry = self.metric_registry
-        if isinstance(self.loki_client, LokiEvidenceClient):
-            self.loki_client.registry = self.registry
+        if registry is not None and isinstance(self.loki_client, LokiEvidenceClient):
+            self.loki_client.registry = registry
+
+    @property
+    def registry(self) -> LogProfileRegistry:
+        return self._pinned_registry if self._pinned_registry is not None else live_log_profiles()
+
+    @registry.setter
+    def registry(self, value: Optional[LogProfileRegistry]) -> None:
+        self._pinned_registry = value
 
     async def _collect_smart_evidence(self, alert: AlertRecord, window: Dict[str, Any]) -> Dict[str, Any]:
         if self.smart_evidence_adapter is not None:

@@ -14,6 +14,8 @@ import litellm
 
 from aiops_its.agent.chat.schemas import ChatDecision
 from aiops_its.llm.runtime import LlmConnection, resolve_llm_for
+from aiops_its.llm.contracts import ResolvedLlm
+from aiops_its.llm.execution import record_attempt, record_response
 from aiops_its.platform_kernel.observability import get_logger
 
 logger = get_logger("aiops_its.agent.chat")
@@ -49,17 +51,28 @@ class LiteLlmChatProvider:
         api_key: str | None = None,
         base_url: str | None = None,
         timeout: float | None = None,
+        *,
+        resolved: ResolvedLlm | None = None,
     ) -> None:
         # None = follow the operator-selected connection (LLM settings page).
         self.model = model
         self.api_key = api_key
         self.base_url = base_url
         self.timeout = timeout
+        self.resolved = resolved
+        self.execution_snapshot = resolved.snapshot if resolved else None
 
     async def _connection(self) -> LlmConnection:
+        if self.resolved is not None:
+            return self.resolved.connection
         return await resolve_llm_for(
             model=self.model, api_key=self.api_key, base_url=self.base_url, timeout=self.timeout
         )
+
+    @staticmethod
+    def _response_model(response: Any) -> str | None:
+        model = getattr(response, "model", None)
+        return str(model) if model else None
 
     _DEFAULT_SYSTEM_PROMPT = (
         "You are the AIOps-ITS operations assistant with controlled, approval-gated "
@@ -147,12 +160,15 @@ class LiteLlmChatProvider:
             request["response_format"] = {"type": "json_object"}
         elif require_tool:
             request["tool_choice"] = "required"
+        self.execution_snapshot = record_attempt(self.execution_snapshot)
         response = await litellm.acompletion(**request)
+        self.execution_snapshot = record_response(self.execution_snapshot, self._response_model(response))
         model_message = response.choices[0].message
         return self._tool_call_decision(model_message) or self._text_decision(model_message.content)
 
     async def stream_answer(self, messages: Sequence[dict[str, Any]]) -> AsyncIterator[str]:
         connection = await self._connection()
+        self.execution_snapshot = record_attempt(self.execution_snapshot)
         response = await litellm.acompletion(
             **connection.completion_kwargs(),
             messages=[
@@ -175,6 +191,9 @@ class LiteLlmChatProvider:
             stream=True,
         )
         async for chunk in response:
+            self.execution_snapshot = record_response(
+                self.execution_snapshot, getattr(chunk, "model", None)
+            )
             delta = getattr(chunk.choices[0].delta, "content", None)
             if delta:
                 yield str(delta)

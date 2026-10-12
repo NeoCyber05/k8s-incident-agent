@@ -29,6 +29,7 @@ class ExpectedRoot:
     node: str
     alerts: frozenset[str]
     site: str
+    fault_start_s: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,15 @@ class HardwareInjection:
     restore: str
     mqtt_fault: str | None = None
     mqtt_target: str | None = None
+
+
+@dataclass(frozen=True)
+class TelemetryGap:
+    """Observer transport outage; physical fault timing is unchanged."""
+    node: str
+    at: float
+    duration_s: float
+    metric: str = "its_uplink_up"
 
 
 @dataclass(frozen=True)
@@ -69,6 +79,8 @@ class BenchmarkCase:
     injection: HardwareInjection | None = None
     twin_of: str | None = None
     negative_control: bool = False
+    observation_kind: Literal["fault", "environment", "normal", "insufficient_data"] = "fault"
+    telemetry_gaps: tuple[TelemetryGap, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -133,3 +145,5 @@ class RunResult:
     verdicts: dict[str, SystemVerdict] = field(default_factory=dict)
     remediation: RemediationOutcome | None = None
     llm: LlmUsage | None = None
+    initial_rankings: dict[str, dict[str, tuple[str, ...]]] = field(default_factory=dict)
+    decision_at: dict[str, dict[str, float]] = field(default_factory=dict)

@@ -20,6 +20,59 @@ from .models import (
 )
 
 
+def validate_trace_quality(
+    snapshot: IncidentSnapshot,
+    config: GalaConfig | None = None,
+    graph: DependencyGraph | None = None,
+) -> tuple[bool, str | None]:
+    """Validate trace telemetry quality against sample count, time coverage, and topology alignment."""
+    cfg = config or GalaConfig()
+    min_samples = cfg.strix_min_samples
+    delta_s = cfg.diagnostic_delta_seconds
+
+    if not snapshot.traces:
+        return False, "no trace spans in incident snapshot"
+
+    if len(snapshot.traces) < min_samples:
+        return False, f"fewer than {min_samples} trace spans in snapshot (got {len(snapshot.traces)})"
+
+    # Time delta check
+    ref_time = snapshot.tau or snapshot.window_start
+    aligned_spans = [
+        s for s in snapshot.traces
+        if abs((s.started_at - ref_time).total_seconds()) <= delta_s
+    ]
+    if len(aligned_spans) < min_samples:
+        return False, (
+            f"fewer than {min_samples} trace spans within diagnostic_delta_seconds "
+            f"({delta_s}s) of incident (got {len(aligned_spans)})"
+        )
+
+    # Caller-callee relationship check:
+    # 1. Look for parent-child link between distinct services in traces
+    span_by_id = {s.span_id: s for s in snapshot.traces}
+    has_caller_callee = False
+    for s in snapshot.traces:
+        if s.parent_span_id and s.parent_span_id in span_by_id:
+            parent = span_by_id[s.parent_span_id]
+            if parent.service != s.service:
+                has_caller_callee = True
+                break
+
+    # 2. Alternatively check if dependency graph contains an edge connecting trace services
+    if not has_caller_callee and graph is not None:
+        trace_services = {s.service for s in snapshot.traces}
+        for edge in (graph.traversable_edges or graph.edges):
+            if edge.caller in trace_services and edge.callee in trace_services and edge.caller != edge.callee:
+                has_caller_callee = True
+                break
+
+    if not has_caller_callee:
+        return False, "no valid caller-callee relationship observed across trace spans"
+
+    return True, None
+
+
 class StrixRanker:
     """Ranks root-cause candidate services using trace telemetry (STRIX)."""
 
@@ -31,12 +84,13 @@ class StrixRanker:
         snapshot: IncidentSnapshot,
         graph: DependencyGraph,
     ) -> ModalityRanking:
-        if not snapshot.traces:
+        is_valid, reason = validate_trace_quality(snapshot, self.config, graph)
+        if not is_valid:
             return ModalityRanking(
                 modality="strix",
                 status="insufficient_data",
                 items=(),
-                reason="no trace spans in incident snapshot",
+                reason=reason,
                 metadata={"graph_orientation": "caller_to_callee"},
             )
 
@@ -214,3 +268,6 @@ class StrixRanker:
                 "graph_orientation": "caller_to_callee",
             },
         )
+
+
+__all__ = ["StrixRanker", "validate_trace_quality"]

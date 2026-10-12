@@ -118,20 +118,20 @@ def _simple_condition(spec: RuleSpec) -> Condition | None:
 
 
 def _metric_breaches(store: SeriesStore, level: str) -> dict[Any, LabelSet]:
-    thresholds: dict[tuple[str, str], list[tuple[str, float, str, str]]] = {}
+    thresholds: dict[tuple[str, str], list[tuple[str, float, str, str, str]]] = {}
     for sample in store.instant("its_device_metric_threshold"):
         if sample.labels.get("level") != level:
             continue
         key = (sample.labels.get("device_id", ""), sample.labels.get("metric", ""))
         thresholds.setdefault(key, []).append(
-            (sample.labels.get("direction", ""), sample.value, sample.labels.get("label_vi", ""), sample.labels.get("unit", ""))
+            (sample.labels.get("direction", ""), sample.value, sample.labels.get("label_vi", ""), sample.labels.get("unit", ""), sample.labels.get("meaning", "device_health"))
         )
     breaches: dict[Any, LabelSet] = {}
     for sample in store.instant("its_device_metric"):
         key = (sample.labels.get("device_id", ""), sample.labels.get("metric", ""))
-        for direction, limit, label_vi, unit in thresholds.get(key, ()):
+        for direction, limit, label_vi, unit, meaning in thresholds.get(key, ()):
             if (direction == "above" and sample.value > limit) or (direction == "below" and sample.value < limit):
-                breaches[sample.key] = {**sample.labels, "label_vi": label_vi, "unit": unit}
+                breaches[sample.key] = {**sample.labels, "label_vi": label_vi, "unit": unit, "meaning": meaning}
     return breaches
 
 

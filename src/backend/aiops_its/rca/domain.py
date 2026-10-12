@@ -45,6 +45,7 @@ class RcaReport:
     agent_thoughts: List[str] = field(default_factory=list)
     tool_calls: List[Dict[str, Any]] = field(default_factory=list)
     trace_events: List[TraceEvent] = field(default_factory=list)
+    hypotheses: List[Dict[str, Any]] = field(default_factory=list)
 
 
 class RcaRun:
@@ -69,6 +70,7 @@ class RcaRun:
         attempt: int = 0,
         last_error: Optional[str] = None,
         updated_at: Optional[datetime] = None,
+        llm_execution: Optional[Dict[str, Any]] = None,
     ):
         self.id = id
         self.alert_id = alert_id
@@ -90,6 +92,7 @@ class RcaRun:
         self.attempt = attempt
         self.last_error = last_error
         self.updated_at = updated_at or self.started_at
+        self.llm_execution = llm_execution
 
     @classmethod
     def create(cls, alert_id: str, analysis_version: int = 1) -> "RcaRun":

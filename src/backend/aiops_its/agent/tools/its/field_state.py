@@ -136,7 +136,6 @@ class LocateItsUpstreamFailureTool(ItsLiveTool):
             item.get("node_id") == suspected["node_id"] and item.get("its_device_host_reachable") == 0
             for item in evidence.parsed
         )
-        root_is_device = root_kind == "device" and not host_silent
         failing = evidence.metadata.get("failing_nodes", {})
         healthy_upstream = [
             ancestor
@@ -146,6 +145,7 @@ class LocateItsUpstreamFailureTool(ItsLiveTool):
         recommended = (
             self._recommended_action(suspected["node_id"], root_kind, host_silent=host_silent) if suspected else None
         )
+        root_is_device = bool(recommended and recommended["tool"] in ("its_reset_poe_port", "its_reboot_device"))
         return ToolResult(
             status="success",
             summary=self._summarize(
@@ -180,6 +180,11 @@ class LocateItsUpstreamFailureTool(ItsLiveTool):
                 "priority": "P2",
             }
         if root_kind == "device":
+            actions = root.type_spec.allowed_actions if root.type_spec else ()
+            if "reset_poe_port" not in actions or root.type_spec.poe_watts <= 0:
+                if "reboot_device" in actions:
+                    return {"tool": "its_reboot_device", "device_id": root.id}
+                return {"tool": "its_create_field_work_order", "node_id": root.id, "category": "device_hardware", "priority": "P2"}
             return {
                 "tool": "its_reset_poe_port",
                 "device_id": root.id,
@@ -216,10 +221,11 @@ class LocateItsUpstreamFailureTool(ItsLiveTool):
             )
         if recommended and recommended.get("category") == "device_hardware":
             return (
-                f"{root}{healthy} The device host does not answer at all (no TCP, no MQTT) while its cabinet "
-                f"and switch are healthy: likely local power or cable loss. A PoE reset or reboot will not help; "
-                f"a field work order for {suspected['node_id']} is needed."
+                f"{root}{healthy} Field inspection of power, cabling or sensor calibration is needed. "
+                f"An unsupported remote reset will not help; a field work order for {suspected['node_id']} is recommended."
             )
+        if recommended and recommended["tool"] == "its_reboot_device":
+            return f"{root}{healthy} A supported device reboot may recover its service; approval is required."
         symptom = (
             f" {node_id} is a downstream symptom of {suspected['node_id']}."
             if suspected["node_id"] != node_id

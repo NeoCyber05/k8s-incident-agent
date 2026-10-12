@@ -1,52 +1,43 @@
-"""Live, append-only persistence of RCA trace steps for real-time UI."""
+"""Live, append-only persistence of RCA trace steps for real-time UI on MongoDB."""
 
 from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Callable
+from typing import Any, AsyncIterator, Callable, Optional, Union
 import uuid
 
-from sqlalchemy import JSON, DateTime, Index, Integer, String, UniqueConstraint, delete, select
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import Mapped, mapped_column
-
-from aiops_its.platform_kernel.database import Base
+from pymongo.asynchronous.database import AsyncDatabase
 from aiops_its.platform_kernel.live_events import publish_live_event
 from aiops_its.platform_kernel.observability import get_logger
+from aiops_its.rca.documents import trace_event_to_document
+from aiops_its.rca.schema import RCA_TRACE_EVENTS_COLLECTION
 from aiops_its.rca.trace import TraceEvent, trace_event_to_dict
 
 logger = get_logger("aiops_its.rca.live_trace")
 
 
-class RcaTraceEventModel(Base):
-    __tablename__ = "rca_trace_event"
-    __table_args__ = (
-        UniqueConstraint("run_id", "sequence", name="uq_rca_trace_event_run_sequence"),
-        Index("ix_rca_trace_event_run", "run_id", "sequence"),
-    )
-
-    id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    run_id: Mapped[str] = mapped_column(String(64), nullable=False)
-    sequence: Mapped[int] = mapped_column(Integer, nullable=False)
-    payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+@dataclass
+class RcaTraceEventModel:
+    id: str = ""
+    run_id: str = ""
+    sequence: int = 0
+    payload: dict[str, Any] = field(default_factory=dict)
+    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 class RcaTraceRepository:
-    def __init__(self, session: AsyncSession) -> None:
-        self.session = session
+    def __init__(self, session_or_db: Any) -> None:
+        self.db = session_or_db
+        self.session = None
+        self._traces_col = self.db[RCA_TRACE_EVENTS_COLLECTION]
 
     async def list_for_run(self, run_id: str) -> list[dict[str, Any]]:
-        rows = (
-            await self.session.execute(
-                select(RcaTraceEventModel.payload)
-                .where(RcaTraceEventModel.run_id == run_id)
-                .order_by(RcaTraceEventModel.sequence)
-            )
-        ).scalars()
-        return list(rows)
+        cursor = self._traces_col.find({"run_id": run_id}).sort("sequence", 1)
+        return [doc["payload"] async for doc in cursor]
 
 
 class LiveTraceWriter:
@@ -66,24 +57,30 @@ class LiveTraceWriter:
         self._queue: asyncio.Queue[TraceEvent] = asyncio.Queue()
         self._worker: "asyncio.Task[None] | concurrent.futures.Future[None] | None" = None
         self._loop: asyncio.AbstractEventLoop | None = None
-        # Some backends used in tests (e.g. a single shared SQLite connection)
-        # cannot tolerate a second session committing while the caller's own
-        # session is mid-transaction. When a lock is supplied, share it with
-        # the caller so live writes and the caller's own commits never
-        # interleave on the same connection.
         self._db_lock = db_lock or asyncio.Lock()
+
+    @asynccontextmanager
+    async def _db(self) -> AsyncIterator[Any]:
+        """Yield a database handle from a db, a sync/async factory, or a context-manager factory."""
+        source = self._session_factory
+        if isinstance(source, AsyncDatabase) or hasattr(source, "__getitem__"):
+            yield source
+            return
+        target = source()
+        if hasattr(target, "__aenter__"):
+            async with target as db:
+                yield db
+        elif hasattr(target, "__await__"):
+            yield await target
+        else:
+            yield target
 
     async def reset(self) -> None:
         """Drop steps from a previous attempt of the same run."""
-        # Captured while we know a loop is actually running: callers that
-        # later invoke enqueue() from a node scheduler with no *current*
-        # running-loop context (e.g. LangGraph's own coroutine trampoline)
-        # can still schedule work onto this loop thread-safely.
         self._loop = asyncio.get_running_loop()
         try:
-            async with self._session_factory() as session:
-                await session.execute(delete(RcaTraceEventModel).where(RcaTraceEventModel.run_id == self._run_id))
-                await session.commit()
+            async with self._db() as db:
+                await db[RCA_TRACE_EVENTS_COLLECTION].delete_many({"run_id": self._run_id})
         except Exception as exc:
             logger.warning(f"rca_live_trace_reset_failed: {exc}")
 
@@ -110,7 +107,6 @@ class LiveTraceWriter:
             await self._worker
 
     async def _run(self) -> None:
-        # A single consumer keeps rows and notifications in sequence order.
         while not self._queue.empty():
             event = self._queue.get_nowait()
             try:
@@ -120,20 +116,12 @@ class LiveTraceWriter:
 
     async def _write(self, event: TraceEvent) -> None:
         payload = trace_event_to_dict(event)
-        async with self._db_lock:
-            async with self._session_factory() as session:
-                session.add(
-                    RcaTraceEventModel(
-                        id=str(uuid.uuid4()),
-                        run_id=self._run_id,
-                        sequence=event.sequence,
-                        payload=payload,
-                        created_at=datetime.now(timezone.utc),
-                    )
-                )
-                await publish_live_event(
-                    session,
-                    "rca.trace",
-                    {"run_id": self._run_id, "alert_id": self._alert_id, "sequence": event.sequence, "event": payload},
-                )
-                await session.commit()
+        async with self._db_lock, self._db() as db:
+            doc = trace_event_to_document(self._run_id, event.sequence, payload)
+            await db[RCA_TRACE_EVENTS_COLLECTION].insert_one(doc)
+            await publish_live_event(
+                db,
+                None,
+                "rca.trace",
+                {"run_id": self._run_id, "alert_id": self._alert_id, "sequence": event.sequence, "event": payload},
+            )

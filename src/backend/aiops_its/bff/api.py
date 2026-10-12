@@ -1,9 +1,22 @@
-from typing import Optional
+from collections.abc import Iterable
+from typing import Any, Optional
 import uuid
 from fastapi import APIRouter, Depends, Header, Query, Request, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
+from pymongo.asynchronous.database import AsyncDatabase
+from pymongo.errors import DuplicateKeyError
+from aiops_its.platform_kernel.mongo import get_mongo_database
+
+AsyncSession = Any
+
+def get_db(request: Request) -> AsyncDatabase:
+    if get_mongo_database in request.app.dependency_overrides:
+        return request.app.dependency_overrides[get_mongo_database]()
+    if getattr(request.app.state, "mongo_db", None) is not None:
+        return request.app.state.mongo_db
+    return get_mongo_database()
+
+get_db_session = get_db
 
 from aiops_its.alerts.domain import AlertRecord
 from aiops_its.alerts.repository import AlertRepository
@@ -11,7 +24,7 @@ from aiops_its.alerts.schemas import AlertItemSchema, AlertListResponse
 from aiops_its.bff.sse import sse_broadcaster
 from aiops_its.chat_sessions.repository import IncidentRepository, SessionRepository
 from aiops_its.notifications.repository import NotificationRepository
-from aiops_its.platform_kernel.database import get_db_session
+from aiops_its.llm.usage import execution_view
 from aiops_its.platform_kernel.errors import NotFoundError
 from aiops_its.rca.domain import RcaRun, RcaState
 from aiops_its.rca.repository import RcaRepository
@@ -96,6 +109,7 @@ async def get_alert_detail(
                     trace_event_to_dict(event)
                     for event in getattr(latest_run.report, "trace_events", [])
                 ],
+                "hypotheses": getattr(latest_run.report, "hypotheses", []) or [],
                 "created_at": latest_run.report.created_at.isoformat(),
             }
 
@@ -105,6 +119,7 @@ async def get_alert_detail(
             "state": latest_run.state.value,
             "provider": latest_run.provider,
             "model": latest_run.model,
+            "llm_execution": execution_view(latest_run.llm_execution),
             "started_at": latest_run.started_at.isoformat(),
             "completed_at": latest_run.completed_at.isoformat() if latest_run.completed_at else None,
             "error_code": latest_run.error_code,
@@ -203,6 +218,7 @@ async def get_rca_run_detail(
                 trace_event_to_dict(event)
                 for event in getattr(run.report, "trace_events", [])
             ],
+            hypotheses=getattr(run.report, "hypotheses", []) or [],
         )
 
     evidence_schemas = [
@@ -229,6 +245,7 @@ async def get_rca_run_detail(
         state=run.state,
         provider=run.provider,
         model=run.model,
+        llm_execution=execution_view(run.llm_execution),
         started_at=run.started_at,
         completed_at=run.completed_at,
         error_code=run.error_code,
@@ -281,15 +298,10 @@ async def reanalyze_alert(
 
         try:
             await rca_repo.save_run(new_run)
-            await session.flush()
-            await session.commit()
-        except IntegrityError:
-            await session.rollback()
+        except DuplicateKeyError:
+            # A concurrent reanalyze took this analysis_version; recompute and retry.
             if retry == 2:
                 raise
-            alert = await alert_repo.get_by_id(alert_id, for_update=True)
-            if not alert:
-                raise NotFoundError(f"Alert {alert_id} not found")
             continue
 
         return {
@@ -319,6 +331,18 @@ async def stream_events(
     )
 
 
+def summarize_alerts(alerts: Iterable[Any], total: int) -> dict[str, int]:
+    """Firing count plus severity breakdown of the firing alerts only."""
+    firing = [a for a in alerts if getattr(a, "status", "") == "FIRING"]
+    severities = [str(getattr(a, "severity", "")).lower() for a in firing]
+    return {
+        "total": total,
+        "firing": len(firing),
+        "critical": severities.count("critical"),
+        "warning": severities.count("warning"),
+    }
+
+
 @bff_router.get("/dashboard/overview")
 async def get_dashboard_overview(
     source_id: Optional[str] = Query(None, description="Validated telemetry source identifier"),
@@ -334,18 +358,9 @@ async def get_dashboard_overview(
     alert_repo = AlertRepository(session)
     alerts, _, total_count = await alert_repo.list_alerts(limit=100)
 
-    firing_count = sum(1 for a in alerts if getattr(a, "status", "") == "FIRING")
-    critical_count = sum(1 for a in alerts if str(getattr(a, "severity", "")).lower() == "critical")
-    warning_count = sum(1 for a in alerts if str(getattr(a, "severity", "")).lower() == "warning")
-
     return {
         **telemetry,
-        "alerts_summary": {
-            "total": total_count,
-            "firing": firing_count,
-            "critical": critical_count,
-            "warning": warning_count,
-        },
+        "alerts_summary": summarize_alerts(alerts, total_count),
     }
 
 

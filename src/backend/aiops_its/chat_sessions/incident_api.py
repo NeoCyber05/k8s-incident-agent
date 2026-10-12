@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy.ext.asyncio import AsyncSession
+from pymongo.asynchronous.database import AsyncDatabase
 
 from aiops_its.chat_sessions.incident_read import IncidentReadRepository
 from aiops_its.chat_sessions.incident_schemas import (
@@ -11,7 +11,7 @@ from aiops_its.chat_sessions.incident_schemas import (
     IncidentListResponse,
     IncidentSummaryResponse,
 )
-from aiops_its.platform_kernel.database import get_db_session
+from aiops_its.platform_kernel.database_mongo import get_db
 
 incidents_router = APIRouter(prefix="/api/v1/incidents", tags=["incidents"])
 
@@ -36,7 +36,7 @@ async def list_incidents(
     search: str | None = Query(None),
     limit: int = Query(20, ge=1, le=100),
     cursor: str | None = Query(None),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncDatabase = Depends(get_db),
 ) -> IncidentListResponse:
     catalog = _get_catalog(request)
     repo = IncidentReadRepository(db, catalog=catalog)
@@ -53,7 +53,7 @@ async def list_incidents(
 @incidents_router.get("/summary", response_model=IncidentSummaryResponse)
 async def get_incident_summary(
     request: Request,
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncDatabase = Depends(get_db),
 ) -> IncidentSummaryResponse:
     catalog = _get_catalog(request)
     repo = IncidentReadRepository(db, catalog=catalog)
@@ -64,7 +64,7 @@ async def get_incident_summary(
 async def get_incident_detail(
     incident_id: str,
     request: Request,
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncDatabase = Depends(get_db),
 ) -> IncidentDetailResponse:
     catalog = _get_catalog(request)
     repo = IncidentReadRepository(db, catalog=catalog)

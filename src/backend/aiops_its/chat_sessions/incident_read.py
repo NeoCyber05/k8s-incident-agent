@@ -1,15 +1,13 @@
-"""Incident read projection, queries, cursors, and aggregation repository."""
+"""Incident read projection, queries, cursors, and aggregation repository for MongoDB."""
 
 from __future__ import annotations
 
 import base64
 from datetime import datetime, timezone
+import functools
 from typing import Any
 from fastapi import HTTPException, status
-from sqlalchemy import and_, case, exists, func, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from aiops_its.alerts.persistence import AlertRecordModel
 from aiops_its.chat_sessions.domain import IncidentStatus
 from aiops_its.chat_sessions.incident_schemas import (
     IncidentDetailResponse,
@@ -19,13 +17,18 @@ from aiops_its.chat_sessions.incident_schemas import (
     LinkedAlertSummary,
     ObservedSubjectRef,
 )
-from aiops_its.chat_sessions.persistence import (
-    ChatSessionModel,
-    IncidentAlertModel,
-    IncidentCaseModel,
-    _ensure_utc,
-)
-from aiops_its.rca.persistence import RcaRunModel
+from aiops_its.platform_kernel.database_mongo import get_mongo_database
+
+
+def _ensure_utc(dt: Any) -> datetime | None:
+    if dt is None:
+        return None
+    if isinstance(dt, datetime):
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    return None
+
 
 SEVERITY_RANK = {"critical": 3, "warning": 2, "info": 1, "unknown": 0}
 STATUS_RANK = {"OPEN": 0, "RECOVERY_PENDING": 1, "CLOSED": 2}
@@ -39,6 +42,13 @@ def current_severity(status: str, firing_values: list[str]) -> str:
     if not recognized:
         return "unknown"
     return max(recognized, key=lambda val: SEVERITY_RANK.get(val, 0))
+
+
+def _compute_incident_severity(status: str, firing_alerts: list[dict[str, Any]]) -> str:
+    if status != "OPEN":
+        return "unknown"
+    firing_severities = [a.get("severity", "unknown") for a in firing_alerts]
+    return current_severity(status, firing_severities)
 
 
 def decode_correlation_rule_label(correlation_key: str | None) -> str:
@@ -127,65 +137,17 @@ def decode_incident_cursor(cursor_str: str) -> tuple[int, int, datetime, str]:
 
 
 class IncidentReadRepository:
-    """Read projection and bounded SQL queries for IncidentCase."""
+    """Read projection and bounded queries for IncidentCase on MongoDB."""
 
-    def __init__(self, session: AsyncSession, catalog: Any | None = None) -> None:
+    def __init__(self, session: Any, catalog: Any | None = None) -> None:
         self.session = session
         self.catalog = catalog
 
-    def _sql_expressions(self):
-        has_firing_critical = exists().where(
-            IncidentAlertModel.incident_id == IncidentCaseModel.id,
-            IncidentAlertModel.alert_id == AlertRecordModel.id,
-            IncidentAlertModel.resolved_at.is_(None),
-            AlertRecordModel.severity == "critical",
-        )
-        has_firing_warning = exists().where(
-            IncidentAlertModel.incident_id == IncidentCaseModel.id,
-            IncidentAlertModel.alert_id == AlertRecordModel.id,
-            IncidentAlertModel.resolved_at.is_(None),
-            AlertRecordModel.severity == "warning",
-        )
-        has_firing_info = exists().where(
-            IncidentAlertModel.incident_id == IncidentCaseModel.id,
-            IncidentAlertModel.alert_id == AlertRecordModel.id,
-            IncidentAlertModel.resolved_at.is_(None),
-            AlertRecordModel.severity == "info",
-        )
-
-        sql_severity_rank = case(
-            (
-                IncidentCaseModel.status == IncidentStatus.OPEN.value,
-                case(
-                    (has_firing_critical, 3),
-                    (has_firing_warning, 2),
-                    (has_firing_info, 1),
-                    else_=0,
-                ),
-            ),
-            else_=0,
-        )
-
-        sql_current_severity = case(
-            (
-                IncidentCaseModel.status == IncidentStatus.OPEN.value,
-                case(
-                    (has_firing_critical, "critical"),
-                    (has_firing_warning, "warning"),
-                    (has_firing_info, "info"),
-                    else_="unknown",
-                ),
-            ),
-            else_="unknown",
-        )
-
-        sql_status_rank = case(
-            (IncidentCaseModel.status == IncidentStatus.OPEN.value, 0),
-            (IncidentCaseModel.status == IncidentStatus.RECOVERY_PENDING.value, 1),
-            else_=2,
-        )
-
-        return sql_status_rank, sql_severity_rank, sql_current_severity
+    @property
+    def db(self) -> Any:
+        if hasattr(self.session, "incidents"):
+            return self.session
+        return get_mongo_database()
 
     async def list(
         self,
@@ -197,173 +159,206 @@ class IncidentReadRepository:
         limit: int = 20,
         cursor: str | None = None,
     ) -> IncidentListResponse:
-        sql_status_rank, sql_severity_rank, sql_current_severity = self._sql_expressions()
-
-        base_conditions = []
+        db = self.db
+        query: dict[str, Any] = {}
         if status_filter:
-            base_conditions.append(IncidentCaseModel.status == status_filter)
-        if severity_filter:
-            base_conditions.append(sql_current_severity == severity_filter)
+            query["status"] = status_filter
         if search and search.strip():
-            term = f"%{search.strip()}%"
-            base_conditions.append(
-                or_(
-                    IncidentCaseModel.title.ilike(term),
-                    IncidentCaseModel.id.ilike(term),
-                    IncidentCaseModel.primary_target_id.ilike(term),
+            term = search.strip()
+            query["$or"] = [
+                {"title": {"$regex": term, "$options": "i"}},
+                {"_id": {"$regex": term, "$options": "i"}},
+                {"primary_target_id": {"$regex": term, "$options": "i"}},
+            ]
+
+        cursor_res = db.incidents.find(query)
+        raw_incidents = [doc async for doc in cursor_res]
+
+        if not raw_incidents:
+            return IncidentListResponse(items=[], next_cursor=None, total=0)
+
+        incident_ids = [doc["_id"] for doc in raw_incidents]
+
+        ia_cursor = db.incident_alerts.find({"incident_id": {"$in": incident_ids}})
+        all_links = [doc async for doc in ia_cursor]
+
+        alert_ids = list({link["alert_id"] for link in all_links if "alert_id" in link})
+        alerts_map: dict[str, dict[str, Any]] = {}
+        if alert_ids:
+            a_cursor = db.alerts.find({"_id": {"$in": alert_ids}})
+            async for a_doc in a_cursor:
+                alerts_map[a_doc["_id"]] = a_doc
+
+        links_by_inc: dict[str, list[dict[str, Any]]] = {}
+        first_alert_labels: dict[str, dict[str, Any]] = {}
+        alert_counts: dict[str, int] = {}
+
+        for link in all_links:
+            inc_id = link["incident_id"]
+            links_by_inc.setdefault(inc_id, []).append(link)
+            alert_counts[inc_id] = alert_counts.get(inc_id, 0) + 1
+
+        for inc_id, links in links_by_inc.items():
+            links.sort(
+                key=lambda l: (
+                    _ensure_utc(l.get("attached_at")) or datetime.min.replace(tzinfo=timezone.utc),
+                    l.get("alert_id", ""),
                 )
             )
+            first_alert_id = links[0].get("alert_id")
+            if first_alert_id and first_alert_id in alerts_map:
+                first_alert_labels[inc_id] = alerts_map[first_alert_id].get("labels") or {}
 
-        # 1. Total matching count before cursor
-        total_stmt = select(func.count(IncidentCaseModel.id)).where(*base_conditions)
-        total = await self.session.scalar(total_stmt) or 0
+        enriched: list[dict[str, Any]] = []
+        for inc in raw_incidents:
+            inc_id = inc["_id"]
+            inc_status = inc.get("status", "OPEN")
+            links = links_by_inc.get(inc_id, [])
+            firing_alerts = [
+                alerts_map[l["alert_id"]]
+                for l in links
+                if l.get("resolved_at") is None and l.get("alert_id") in alerts_map
+            ]
+            cur_sev = _compute_incident_severity(inc_status, firing_alerts)
 
-        # 2. Cursor pagination condition
-        query_conditions = list(base_conditions)
-        if cursor:
-            c_st_rank, c_sev_rank, c_dt, c_id = decode_incident_cursor(cursor)
-            cursor_cond = or_(
-                sql_status_rank > c_st_rank,
-                and_(
-                    sql_status_rank == c_st_rank,
-                    sql_severity_rank < c_sev_rank,
-                ),
-                and_(
-                    sql_status_rank == c_st_rank,
-                    sql_severity_rank == c_sev_rank,
-                    IncidentCaseModel.last_operational_activity_at < c_dt,
-                ),
-                and_(
-                    sql_status_rank == c_st_rank,
-                    sql_severity_rank == c_sev_rank,
-                    IncidentCaseModel.last_operational_activity_at == c_dt,
-                    IncidentCaseModel.id < c_id,
-                ),
-            )
-            query_conditions.append(cursor_cond)
+            if severity_filter and cur_sev != severity_filter:
+                continue
 
-        stmt = (
-            select(
-                IncidentCaseModel,
-                sql_status_rank.label("st_rank"),
-                sql_severity_rank.label("sev_rank"),
-                sql_current_severity.label("cur_sev"),
-            )
-            .where(*query_conditions)
-            .order_by(
-                sql_status_rank.asc(),
-                sql_severity_rank.desc(),
-                IncidentCaseModel.last_operational_activity_at.desc(),
-                IncidentCaseModel.id.desc(),
-            )
-            .limit(limit + 1)
-        )
-
-        rows = (await self.session.execute(stmt)).all()
-        has_next = len(rows) > limit
-        page_rows = rows[:limit]
-
-        if not page_rows:
-            return IncidentListResponse(items=[], next_cursor=None, total=total)
-
-        page_case_ids = [row[0].id for row in page_rows]
-
-        # 3. Batch fetch alert counts
-        counts_stmt = (
-            select(IncidentAlertModel.incident_id, func.count(IncidentAlertModel.alert_id))
-            .where(IncidentAlertModel.incident_id.in_(page_case_ids))
-            .group_by(IncidentAlertModel.incident_id)
-        )
-        counts = dict((await self.session.execute(counts_stmt)).all())
-
-        # 4. Batch fetch first attached alert for subject provenance
-        first_alerts_stmt = (
-            select(IncidentAlertModel.incident_id, AlertRecordModel.labels)
-            .join(AlertRecordModel, IncidentAlertModel.alert_id == AlertRecordModel.id)
-            .where(IncidentAlertModel.incident_id.in_(page_case_ids))
-            .order_by(IncidentAlertModel.attached_at.asc(), IncidentAlertModel.alert_id.asc())
-        )
-        first_alerts_rows = (await self.session.execute(first_alerts_stmt)).all()
-        first_alert_labels: dict[str, dict[str, Any]] = {}
-        for inc_id, labels in first_alerts_rows:
-            if inc_id not in first_alert_labels:
-                first_alert_labels[inc_id] = labels or {}
-
-        items: list[IncidentListItem] = []
-        for case_model, st_rank, sev_rank, cur_sev in page_rows:
             primary_subject = build_primary_subject_ref(
-                case_model.primary_target_id,
-                first_alert_labels.get(case_model.id),
+                inc.get("primary_target_id"),
+                first_alert_labels.get(inc_id),
                 self.catalog,
             )
             if subject_kind_filter and primary_subject.kind != subject_kind_filter:
                 continue
 
-            items.append(
-                IncidentListItem(
-                    id=case_model.id,
-                    title=case_model.title,
-                    status=IncidentStatus(case_model.status),
-                    current_severity=cur_sev,
-                    primary_subject=primary_subject,
-                    alert_count=counts.get(case_model.id, 0),
-                    opened_at=_ensure_utc(case_model.opened_at),
-                    last_operational_activity_at=_ensure_utc(case_model.last_operational_activity_at),
-                    activity_time_estimated=bool(case_model.activity_time_estimated),
-                )
+            st_rank = STATUS_RANK.get(inc_status, 2)
+            sev_rank = SEVERITY_RANK.get(cur_sev, 0)
+            activity_at = (
+                _ensure_utc(inc.get("last_operational_activity_at"))
+                or _ensure_utc(inc.get("opened_at"))
+                or datetime.now(timezone.utc)
             )
 
+            enriched.append({
+                "doc": inc,
+                "cur_sev": cur_sev,
+                "st_rank": st_rank,
+                "sev_rank": sev_rank,
+                "activity_at": activity_at,
+                "primary_subject": primary_subject,
+                "alert_count": alert_counts.get(inc_id, 0),
+            })
+
+        total = len(enriched)
+
+        def compare_incidents(a: dict[str, Any], b: dict[str, Any]) -> int:
+            if a["st_rank"] != b["st_rank"]:
+                return -1 if a["st_rank"] < b["st_rank"] else 1
+            if a["sev_rank"] != b["sev_rank"]:
+                return -1 if a["sev_rank"] > b["sev_rank"] else 1
+            if a["activity_at"] != b["activity_at"]:
+                return -1 if a["activity_at"] > b["activity_at"] else 1
+            if a["doc"]["_id"] != b["doc"]["_id"]:
+                return -1 if a["doc"]["_id"] > b["doc"]["_id"] else 1
+            return 0
+
+        enriched.sort(key=functools.cmp_to_key(compare_incidents))
+
+        if cursor:
+            c_st, c_sev, c_dt, c_id = decode_incident_cursor(cursor)
+            filtered = []
+            for item in enriched:
+                st = item["st_rank"]
+                sev = item["sev_rank"]
+                act = item["activity_at"]
+                iid = item["doc"]["_id"]
+                if (
+                    st > c_st
+                    or (st == c_st and sev < c_sev)
+                    or (st == c_st and sev == c_sev and act < c_dt)
+                    or (st == c_st and sev == c_sev and act == c_dt and iid < c_id)
+                ):
+                    filtered.append(item)
+            enriched = filtered
+
+        has_next = len(enriched) > limit
+        page = enriched[:limit]
+
+        items = [
+            IncidentListItem(
+                id=x["doc"]["_id"],
+                title=x["doc"].get("title", ""),
+                status=IncidentStatus(x["doc"].get("status", "OPEN")),
+                current_severity=x["cur_sev"],
+                primary_subject=x["primary_subject"],
+                alert_count=x["alert_count"],
+                opened_at=_ensure_utc(x["doc"].get("opened_at")),
+                last_operational_activity_at=_ensure_utc(x["activity_at"]),
+                activity_time_estimated=bool(x["doc"].get("activity_time_estimated", False)),
+            )
+            for x in page
+        ]
+
         next_cursor = None
-        if has_next and page_rows:
-            last_model, last_st, last_sev, _ = page_rows[-1]
+        if has_next and page:
+            last = page[-1]
             next_cursor = encode_incident_cursor(
-                last_st,
-                last_sev,
-                _ensure_utc(last_model.last_operational_activity_at),
-                last_model.id,
+                last["st_rank"],
+                last["sev_rank"],
+                _ensure_utc(last["activity_at"]),
+                last["doc"]["_id"],
             )
 
         return IncidentListResponse(items=items, next_cursor=next_cursor, total=total)
 
     async def summary(self) -> IncidentSummaryResponse:
-        _, _, sql_current_severity = self._sql_expressions()
+        db = self.db
+        open_cnt = await db.incidents.count_documents({"status": "OPEN"})
+        rec_cnt = await db.incidents.count_documents({"status": "RECOVERY_PENDING"})
+        closed_cnt = await db.incidents.count_documents({"status": "CLOSED"})
 
-        open_cnt = await self.session.scalar(
-            select(func.count(IncidentCaseModel.id)).where(IncidentCaseModel.status == IncidentStatus.OPEN.value)
-        ) or 0
-        rec_cnt = await self.session.scalar(
-            select(func.count(IncidentCaseModel.id)).where(
-                IncidentCaseModel.status == IncidentStatus.RECOVERY_PENDING.value
-            )
-        ) or 0
-        closed_cnt = await self.session.scalar(
-            select(func.count(IncidentCaseModel.id)).where(IncidentCaseModel.status == IncidentStatus.CLOSED.value)
-        ) or 0
+        crit_cnt = 0
+        warn_cnt = 0
+        info_cnt = 0
+        unknown_sev_cnt = 0
 
-        crit_cnt = await self.session.scalar(
-            select(func.count(IncidentCaseModel.id)).where(
-                IncidentCaseModel.status == IncidentStatus.OPEN.value,
-                sql_current_severity == "critical",
-            )
-        ) or 0
-        warn_cnt = await self.session.scalar(
-            select(func.count(IncidentCaseModel.id)).where(
-                IncidentCaseModel.status == IncidentStatus.OPEN.value,
-                sql_current_severity == "warning",
-            )
-        ) or 0
-        info_cnt = await self.session.scalar(
-            select(func.count(IncidentCaseModel.id)).where(
-                IncidentCaseModel.status == IncidentStatus.OPEN.value,
-                sql_current_severity == "info",
-            )
-        ) or 0
-        unknown_sev_cnt = await self.session.scalar(
-            select(func.count(IncidentCaseModel.id)).where(
-                IncidentCaseModel.status == IncidentStatus.OPEN.value,
-                sql_current_severity == "unknown",
-            )
-        ) or 0
+        open_cursor = db.incidents.find({"status": "OPEN"}, {"_id": 1})
+        open_ids = [d["_id"] async for d in open_cursor]
+
+        if open_ids:
+            ia_cursor = db.incident_alerts.find({
+                "incident_id": {"$in": open_ids},
+                "resolved_at": None,
+            })
+            firing_links = [d async for d in ia_cursor]
+            alert_ids = list({d["alert_id"] for d in firing_links if "alert_id" in d})
+            alerts_map: dict[str, dict[str, Any]] = {}
+            if alert_ids:
+                a_cursor = db.alerts.find({"_id": {"$in": alert_ids}}, {"severity": 1})
+                async for a in a_cursor:
+                    alerts_map[a["_id"]] = a
+
+            firing_by_inc: dict[str, list[dict[str, Any]]] = {}
+            for link in firing_links:
+                inc_id = link["incident_id"]
+                aid = link.get("alert_id")
+                if aid and aid in alerts_map:
+                    firing_by_inc.setdefault(inc_id, []).append(alerts_map[aid])
+
+            for inc_id in open_ids:
+                firing = firing_by_inc.get(inc_id, [])
+                sev = _compute_incident_severity("OPEN", firing)
+                if sev == "critical":
+                    crit_cnt += 1
+                elif sev == "warning":
+                    warn_cnt += 1
+                elif sev == "info":
+                    info_cnt += 1
+                else:
+                    unknown_sev_cnt += 1
+        else:
+            unknown_sev_cnt = 0
 
         return IncidentSummaryResponse(
             open_count=open_cnt,
@@ -376,87 +371,96 @@ class IncidentReadRepository:
         )
 
     async def get_detail(self, incident_id: str) -> IncidentDetailResponse | None:
-        inc = await self.session.get(IncidentCaseModel, incident_id)
+        db = self.db
+        inc = await db.incidents.find_one({"_id": incident_id})
         if inc is None:
             return None
 
-        # Linked chat session ID
-        session_id = await self.session.scalar(
-            select(ChatSessionModel.id).where(ChatSessionModel.incident_id == incident_id)
-        )
+        sess_doc = await db.chat_sessions.find_one({"incident_id": incident_id}, {"_id": 1})
+        session_id = sess_doc["_id"] if sess_doc else None
 
-        # Linked alerts
-        alert_stmt = (
-            select(IncidentAlertModel, AlertRecordModel)
-            .join(AlertRecordModel, IncidentAlertModel.alert_id == AlertRecordModel.id)
-            .where(IncidentAlertModel.incident_id == incident_id)
-            .order_by(IncidentAlertModel.attached_at.asc(), IncidentAlertModel.alert_id.asc())
-        )
-        alert_rows = (await self.session.execute(alert_stmt)).all()
+        links_cursor = db.incident_alerts.find({"incident_id": incident_id}).sort([
+            ("attached_at", 1),
+            ("alert_id", 1),
+        ])
+        links = [d async for d in links_cursor]
+        alert_ids = [l["alert_id"] for l in links if "alert_id" in l]
 
-        # Latest RCA run per alert
-        alert_ids = [a_model.id for _, a_model in alert_rows]
+        alerts_map: dict[str, dict[str, Any]] = {}
+        if alert_ids:
+            a_cursor = db.alerts.find({"_id": {"$in": alert_ids}})
+            async for a in a_cursor:
+                alerts_map[a["_id"]] = a
+
         latest_rcas: dict[str, tuple[str, str]] = {}
         if alert_ids:
-            rca_stmt = (
-                select(RcaRunModel)
-                .where(RcaRunModel.alert_id.in_(alert_ids))
-                .order_by(RcaRunModel.analysis_version.desc(), RcaRunModel.started_at.desc())
-            )
-            runs = (await self.session.scalars(rca_stmt)).all()
-            for r in runs:
-                if r.alert_id not in latest_rcas:
-                    latest_rcas[r.alert_id] = (r.id, r.state)
+            rca_cursor = db.rca_runs.find({"alert_id": {"$in": alert_ids}}).sort([
+                ("analysis_version", -1),
+                ("started_at", -1),
+            ])
+            async for r in rca_cursor:
+                aid = r.get("alert_id")
+                if aid and aid not in latest_rcas:
+                    latest_rcas[aid] = (r["_id"], r.get("state"))
 
-        # Compute severity
-        firing_severities = [a_model.severity for link, a_model in alert_rows if link.resolved_at is None]
-        sev = current_severity(inc.status, firing_severities)
+        firing_severities = [
+            alerts_map[l["alert_id"]].get("severity", "unknown")
+            for l in links
+            if l.get("resolved_at") is None and l.get("alert_id") in alerts_map
+        ]
+        sev = current_severity(inc.get("status", "OPEN"), firing_severities)
 
-        first_labels = alert_rows[0][1].labels if alert_rows else None
+        first_labels = None
+        if links and links[0].get("alert_id") in alerts_map:
+            first_labels = alerts_map[links[0]["alert_id"]].get("labels")
+
         primary_subject = build_primary_subject_ref(
-            inc.primary_target_id,
+            inc.get("primary_target_id"),
             first_labels,
             self.catalog,
         )
 
         alert_summaries: list[LinkedAlertSummary] = []
-        for link, alert_m in alert_rows:
-            rca_info = latest_rcas.get(alert_m.id)
+        for link in links:
+            aid = link.get("alert_id")
+            alert_m = alerts_map.get(aid, {})
+            rca_info = latest_rcas.get(aid)
             alert_summaries.append(
                 LinkedAlertSummary(
-                    id=alert_m.id,
-                    fingerprint=alert_m.fingerprint,
-                    alert_name=alert_m.alert_name,
-                    service=alert_m.service,
-                    environment=alert_m.environment,
-                    severity=alert_m.severity,
-                    status=alert_m.status,
-                    starts_at=_ensure_utc(alert_m.starts_at),
-                    ends_at=_ensure_utc(alert_m.ends_at),
-                    labels=alert_m.labels or {},
-                    annotations=alert_m.annotations or {},
-                    attached_at=_ensure_utc(link.attached_at),
-                    resolved_at=_ensure_utc(link.resolved_at),
+                    id=alert_m.get("_id", aid),
+                    fingerprint=alert_m.get("fingerprint", link.get("fingerprint_snapshot", "")),
+                    alert_name=alert_m.get("alert_name", ""),
+                    service=alert_m.get("service", ""),
+                    environment=alert_m.get("environment", ""),
+                    severity=alert_m.get("severity", "unknown"),
+                    status=alert_m.get("status", "FIRING"),
+                    starts_at=_ensure_utc(alert_m.get("starts_at")),
+                    ends_at=_ensure_utc(alert_m.get("ends_at")),
+                    labels=alert_m.get("labels") or {},
+                    annotations=alert_m.get("annotations") or {},
+                    attached_at=_ensure_utc(link.get("attached_at")),
+                    resolved_at=_ensure_utc(link.get("resolved_at")),
                     latest_rca_state=rca_info[1] if rca_info else None,
                     latest_rca_run_id=rca_info[0] if rca_info else None,
                 )
             )
 
+        correlation_key = inc.get("correlation_key", "")
         return IncidentDetailResponse(
-            id=inc.id,
-            title=inc.title,
-            status=IncidentStatus(inc.status),
+            id=inc["_id"],
+            title=inc.get("title", ""),
+            status=IncidentStatus(inc.get("status", "OPEN")),
             current_severity=sev,
             primary_subject=primary_subject,
-            correlation_key=inc.correlation_key,
-            correlation_rule_label=decode_correlation_rule_label(inc.correlation_key),
+            correlation_key=correlation_key,
+            correlation_rule_label=decode_correlation_rule_label(correlation_key),
             affected_subjects_status="unknown",
-            opened_at=_ensure_utc(inc.opened_at),
-            recovery_started_at=_ensure_utc(inc.recovery_started_at),
-            close_after=_ensure_utc(inc.close_after),
-            closed_at=_ensure_utc(inc.closed_at),
-            last_operational_activity_at=_ensure_utc(inc.last_operational_activity_at),
-            activity_time_estimated=bool(inc.activity_time_estimated),
+            opened_at=_ensure_utc(inc.get("opened_at")),
+            recovery_started_at=_ensure_utc(inc.get("recovery_started_at")),
+            close_after=_ensure_utc(inc.get("close_after")),
+            closed_at=_ensure_utc(inc.get("closed_at")),
+            last_operational_activity_at=_ensure_utc(inc.get("last_operational_activity_at")),
+            activity_time_estimated=bool(inc.get("activity_time_estimated", False)),
             session_id=session_id,
             alerts=alert_summaries,
         )

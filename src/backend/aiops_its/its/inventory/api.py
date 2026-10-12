@@ -1,15 +1,16 @@
 """Inventory API: read freely, write with the inventory admin token.
 
 Every write goes through InventoryService.apply, so the topology rules in
-parse_topology are the single source of validation.
+parse_topology are the single source of validation. Inventory lives in
+MongoDB; the open-incident guard still reads PostgreSQL until incidents move
+(Phase 4).
 """
 
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
+from pymongo.asynchronous.database import AsyncDatabase
 import yaml
 
 from aiops_its.its.inventory.document import (
@@ -24,10 +25,10 @@ from aiops_its.its.inventory.document import (
     normalize,
     put_item,
 )
-from aiops_its.its.inventory.service import InventoryService
+from aiops_its.its.inventory.service import InventoryConcurrencyError, InventoryService
 from aiops_its.its.topology import TopologyConfigurationError
 from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.database import get_db_session
+from aiops_its.platform_kernel.mongo import get_mongo_database
 from aiops_its.platform_kernel.security import verify_bearer_token
 
 ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
@@ -70,6 +71,7 @@ class MetricBody(Strict):
     direction: Literal["above", "below"]
     warning: float
     critical: float
+    meaning: Literal["device_health", "environment"] = "device_health"
     sim: dict[str, list[float]] | None = None
 
 
@@ -135,7 +137,7 @@ BODIES: dict[str, type[Strict]] = {
 # -- helpers -------------------------------------------------------------------
 
 
-async def active_incident_nodes(db: AsyncSession) -> set[str]:
+async def active_incident_nodes(db: AsyncDatabase) -> set[str]:
     from aiops_its.its.incident_views import list_topology_incidents
 
     nodes: set[str] = set()
@@ -150,24 +152,23 @@ def _http_error(exc: Exception) -> HTTPException:
         return HTTPException(status_code=404, detail=str(exc))
     if isinstance(exc, InventoryConflictError):
         return HTTPException(status_code=409, detail={"message": str(exc), "dependents": list(exc.dependents)})
-    if isinstance(exc, IntegrityError):
+    if isinstance(exc, InventoryConcurrencyError):
         return HTTPException(status_code=409, detail={"message": "concurrent inventory write, retry", "dependents": []})
     return HTTPException(status_code=422, detail=str(exc))
 
 
-_WRITE_ERRORS = (InventoryNotFoundError, InventoryConflictError, TopologyConfigurationError, IntegrityError)
+_WRITE_ERRORS = (InventoryNotFoundError, InventoryConflictError, TopologyConfigurationError, InventoryConcurrencyError)
 
 
-async def _apply(db: AsyncSession, change) -> tuple[int, dict[str, Any]]:
+async def _apply(db: AsyncDatabase, change) -> tuple[int, dict[str, Any]]:
     try:
         return await InventoryService(db).apply(change)
     except _WRITE_ERRORS as exc:
-        await db.rollback()
         raise _http_error(exc) from exc
 
 
-async def _guard_incidents(db: AsyncSession, removed: set[str]) -> None:
-    busy = sorted(removed & await active_incident_nodes(db))
+async def _guard_incidents(incidents_db: AsyncDatabase, removed: set[str]) -> None:
+    busy = sorted(removed & await active_incident_nodes(incidents_db))
     if busy:
         raise HTTPException(
             status_code=409,
@@ -196,7 +197,7 @@ def _item_with_builtin(kind: str, item: dict[str, Any]) -> dict[str, Any]:
 
 
 @inventory_router.get("/snapshot")
-async def snapshot(since: int | None = Query(None), db: AsyncSession = Depends(get_db_session)):
+async def snapshot(since: int | None = Query(None), db: AsyncDatabase = Depends(get_mongo_database)):
     service = InventoryService(db)
     if since is not None and since == await service.revision():
         return Response(status_code=304)
@@ -205,7 +206,7 @@ async def snapshot(since: int | None = Query(None), db: AsyncSession = Depends(g
 
 
 @inventory_router.get("/export")
-async def export(db: AsyncSession = Depends(get_db_session)) -> Response:
+async def export(db: AsyncDatabase = Depends(get_mongo_database)) -> Response:
     _, document = await InventoryService(db).document()
     text = yaml.safe_dump(document, allow_unicode=True, sort_keys=False)
     return Response(
@@ -220,7 +221,7 @@ async def import_document(
     request: Request,
     mode: Literal["merge", "replace"] = Query("merge"),
     dry_run: bool = Query(False),
-    db: AsyncSession = Depends(get_db_session),
+    db: AsyncDatabase = Depends(get_mongo_database),
 ) -> dict[str, Any]:
     try:
         incoming = yaml.safe_load((await request.body()).decode("utf-8")) or {}
@@ -256,7 +257,7 @@ def _register(kind: str, body_model: type[Strict]) -> None:
     async def list_kind(
         site: str | None = Query(None),
         type: str | None = Query(None),
-        db: AsyncSession = Depends(get_db_session),
+        db: AsyncDatabase = Depends(get_mongo_database),
     ) -> list[dict[str, Any]]:
         _, document = await InventoryService(db).document()
         items = [_item_with_builtin(kind, item) for item in list_items(document, kind)]
@@ -269,7 +270,7 @@ def _register(kind: str, body_model: type[Strict]) -> None:
             items = [item for item in items if item.get("type") == type]
         return items
 
-    async def get_one(item_id: str, db: AsyncSession = Depends(get_db_session)) -> dict[str, Any]:
+    async def get_one(item_id: str, db: AsyncDatabase = Depends(get_mongo_database)) -> dict[str, Any]:
         _, document = await InventoryService(db).document()
         try:
             return _item_with_builtin(kind, get_item(document, kind, item_id))
@@ -279,7 +280,7 @@ def _register(kind: str, body_model: type[Strict]) -> None:
     async def create(
         item_id: str = Path(pattern=ID_PATTERN),
         body: body_model = ...,  # type: ignore[valid-type]
-        db: AsyncSession = Depends(get_db_session),
+        db: AsyncDatabase = Depends(get_mongo_database),
     ) -> dict[str, Any]:
         data = _body_dict(kind, body)
         revision, document = await _apply(db, lambda doc: put_item(doc, kind, item_id, data, create=True))
@@ -288,13 +289,16 @@ def _register(kind: str, body_model: type[Strict]) -> None:
     async def update(
         item_id: str,
         body: body_model = ...,  # type: ignore[valid-type]
-        db: AsyncSession = Depends(get_db_session),
+        db: AsyncDatabase = Depends(get_mongo_database),
     ) -> dict[str, Any]:
         data = _body_dict(kind, body)
         revision, document = await _apply(db, lambda doc: put_item(doc, kind, item_id, data, create=False))
         return {"revision": revision, "item": _item_with_builtin(kind, get_item(document, kind, item_id))}
 
-    async def delete(item_id: str, db: AsyncSession = Depends(get_db_session)) -> dict[str, Any]:
+    async def delete(
+        item_id: str,
+        db: AsyncDatabase = Depends(get_mongo_database),
+    ) -> dict[str, Any]:
         if kind != "device-types":
             await _guard_incidents(db, {item_id})
         revision, _ = await _apply(db, lambda doc: delete_item(doc, kind, item_id))

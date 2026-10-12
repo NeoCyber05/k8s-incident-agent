@@ -15,6 +15,8 @@ import asyncio
 
 import prometheus_client
 
+from pymongo.asynchronous.database import AsyncDatabase
+
 from aiops_its.detection.smart.exporter import SmartDecisionCollector, build_registry
 from aiops_its.detection.smart.prometheus import SmartSeriesReader
 from aiops_its.detection.smart.repository import SmartMonitorRepository
@@ -22,7 +24,7 @@ from aiops_its.detection.smart.service import SmartDetectionService
 from aiops_its.detection.smart.worker import SmartAlertWorker
 from aiops_its.lab.application_catalog import TelemetrySourceCatalog, default_telemetry_sources_path
 from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.database import get_session_factory
+from aiops_its.platform_kernel.mongo import close_mongo_client, get_mongo_database
 from aiops_its.platform_kernel.observability import get_logger
 from aiops_its.telemetry.prometheus import PrometheusClientFactory
 
@@ -37,7 +39,7 @@ def start_metrics_server(port: int, exporter: SmartDecisionCollector) -> None:
         logger.warning(f"Failed to start smart alerting metrics server on port {port}: {exc}")
 
 
-async def main() -> None:
+async def main(db: AsyncDatabase | None = None) -> None:
     exporter = SmartDecisionCollector()
     start_metrics_server(settings.SMART_ALERT_METRICS_PORT, exporter)
 
@@ -45,24 +47,27 @@ async def main() -> None:
     reader = SmartSeriesReader(PrometheusClientFactory(catalog))
     detector = SmartDetectionService()
 
-    session_factory = get_session_factory()
-    async with session_factory() as session:
-        repository = SmartMonitorRepository(session)
-        worker = SmartAlertWorker.from_config(
-            settings.SMART_ALERT_MONITORS_PATH,
-            reader=reader,
-            detector=detector,
-            repository=repository,
-            exporter=exporter,
-            lease_seconds=settings.SMART_ALERT_LEASE_SECONDS,
-            diagnostic_snapshot_seconds=settings.SMART_ALERT_DIAGNOSTIC_SNAPSHOT_SECONDS,
+    mongo_db = db if db is not None else get_mongo_database()
+    repository = SmartMonitorRepository(mongo_db)
+    worker = SmartAlertWorker.from_config(
+        settings.SMART_ALERT_MONITORS_PATH,
+        reader=reader,
+        detector=detector,
+        repository=repository,
+        exporter=exporter,
+        lease_seconds=settings.SMART_ALERT_LEASE_SECONDS,
+        diagnostic_snapshot_seconds=settings.SMART_ALERT_DIAGNOSTIC_SNAPSHOT_SECONDS,
+    )
+    if worker.monitor_load_failures:
+        logger.warning(
+            f"smart alert worker: {len(worker.monitor_load_failures)} monitor config entrie(s) "
+            f"failed to load: {[f.identifier for f in worker.monitor_load_failures]}"
         )
-        if worker.monitor_load_failures:
-            logger.warning(
-                f"smart alert worker: {len(worker.monitor_load_failures)} monitor config entrie(s) "
-                f"failed to load: {[f.identifier for f in worker.monitor_load_failures]}"
-            )
+    try:
         await worker.run_forever(settings.SMART_ALERT_TICK_INTERVAL_SECONDS)
+    finally:
+        if db is None:
+            await close_mongo_client()
 
 
 if __name__ == "__main__":

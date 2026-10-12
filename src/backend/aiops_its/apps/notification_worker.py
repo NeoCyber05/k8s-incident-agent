@@ -1,13 +1,13 @@
 import asyncio
 from collections.abc import Callable
-from contextlib import suppress
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timezone
 import time
 from typing import Optional
 import uuid
 
 import prometheus_client
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from pymongo.asynchronous.database import AsyncDatabase
 
 from aiops_its.notifications.consumer import NotificationConsumer
 from aiops_its.notifications.domain import NotificationAttempt, NotificationChannel, NotificationState
@@ -19,7 +19,6 @@ from aiops_its.notifications.repository import (
 from aiops_its.notifications.service import NotificationService
 from aiops_its.notifications.telegram import TelegramClient
 from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.database import get_session_factory
 from aiops_its.platform_kernel.events import EventEnvelope
 from aiops_its.platform_kernel.metrics import (
     AIOPS_REGISTRY,
@@ -31,12 +30,10 @@ from aiops_its.platform_kernel.metrics import (
     aiops_work_recovered_total,
     aiops_work_wake_total,
 )
+from aiops_its.platform_kernel.mongo import get_mongo_database, open_db
+from aiops_its.platform_kernel.mongo_wake import MongoWakeListener, QueueWatch
 from aiops_its.platform_kernel.observability import get_logger, redact_diagnostics
-from aiops_its.platform_kernel.work_wake import (
-    PostgresWakeListener,
-    WorkKind,
-    database_url_to_asyncpg_dsn,
-)
+from aiops_its.platform_kernel.work_wake import WorkKind
 
 logger = get_logger("aiops_its.notification_worker")
 
@@ -44,22 +41,27 @@ logger = get_logger("aiops_its.notification_worker")
 class NotificationWorker:
     def __init__(
         self,
-        session_factory: Optional[async_sessionmaker[AsyncSession]] = None,
+        session_factory: Any = None,
+        db: Optional[AsyncDatabase] = None,
         telegram_client: Optional[TelegramClient] = None,
         oncall_client: Optional[OnCallClient] = None,
         worker_id: Optional[str] = None,
-        wake_listener: Optional[PostgresWakeListener] = None,
+        wake_listener: Optional[Any] = None,
         batch_size: Optional[int] = None,
         concurrency: Optional[int] = None,
         lease_seconds: Optional[int] = None,
         sweep_interval_seconds: Optional[float] = None,
         now_fn: Optional[Callable[[], datetime]] = None,
     ):
-        self.session_factory = session_factory or get_session_factory()
+        self.session_factory = session_factory
+        self.db = db
+        if self.session_factory is None and self.db is None:
+            self.db = get_mongo_database()
         self._now_fn = now_fn or (lambda: datetime.now(timezone.utc))
-        self.consumer = NotificationConsumer(session_factory=self.session_factory)
+        self.consumer = NotificationConsumer(session_factory=self.session_factory, db=self.db)
         self.service = NotificationService(
             session_factory=self.session_factory,
+            db=self.db,
             telegram_client=telegram_client,
             oncall_client=oncall_client,
             now_fn=self._now,
@@ -84,16 +86,27 @@ class NotificationWorker:
         self._stopping = False
 
         if wake_listener is not None:
-            self.wake_listener: Optional[PostgresWakeListener] = wake_listener
+            self.wake_listener = wake_listener
             self._owns_listener = False
+        elif self.db is not None:
+            self.wake_listener = MongoWakeListener(
+                self.db,
+                (QueueWatch("notification_attempts", WorkKind.NOTIFICATION),),
+            )
+            self._owns_listener = True
         else:
-            dsn = database_url_to_asyncpg_dsn(settings.DATABASE_URL)
-            if dsn.startswith("postgresql://"):
-                self.wake_listener = PostgresWakeListener(dsn)
-                self._owns_listener = True
-            else:
-                self.wake_listener = None
-                self._owns_listener = False
+            self.wake_listener = None
+            self._owns_listener = False
+
+    @asynccontextmanager
+    async def _get_context(self):
+        if self.db is not None:
+            yield self.db
+        elif self.session_factory is not None:
+            async with open_db(self.session_factory) as session:
+                yield session
+        else:
+            raise RuntimeError("Neither db nor session_factory configured for NotificationWorker")
 
     def _now(self) -> datetime:
         now = self._now_fn()
@@ -103,7 +116,7 @@ class NotificationWorker:
 
     async def recover_expired_leases(self) -> int:
         now = self._now()
-        async with self.session_factory() as session:
+        async with self._get_context() as session:
             recovered = await NotificationRepository(session).recover_expired_leases(now)
         self._claims_recovered = True
         if recovered:
@@ -122,7 +135,7 @@ class NotificationWorker:
         self,
         lease_seconds: int = DEFAULT_CLAIM_LEASE_SECONDS,
     ) -> int:
-        async with self.session_factory() as session:
+        async with self._get_context() as session:
             recovered = await NotificationRepository(session).recover_stale_claims(lease_seconds)
         self._claims_recovered = True
         if recovered:
@@ -152,7 +165,7 @@ class NotificationWorker:
                     except asyncio.TimeoutError:
                         now = self._now()
                         try:
-                            async with self.session_factory() as session:
+                            async with self._get_context() as session:
                                 renewed = await NotificationRepository(session).renew_lease(
                                     work_id=attempt.id,
                                     claim_token=attempt.claim_token,
@@ -259,7 +272,7 @@ class NotificationWorker:
         total_processed = 0
         while not self._stopping:
             now = self._now()
-            async with self.session_factory() as session:
+            async with self._get_context() as session:
                 batch = await NotificationRepository(session).claim_due(
                     worker_id=self.worker_id,
                     now=now,
@@ -333,7 +346,7 @@ class NotificationWorker:
                     break
 
                 now = self._now()
-                async with self.session_factory() as session:
+                async with self._get_context() as session:
                     next_due = await NotificationRepository(session).next_due_at()
 
                 if next_due is not None:
@@ -381,7 +394,7 @@ class NotificationWorker:
             await self.recover_expired_leases()
 
         now = self._now()
-        async with self.session_factory() as session:
+        async with self._get_context() as session:
             attempts = await NotificationRepository(session).claim_due(
                 worker_id=self.worker_id,
                 now=now,
@@ -390,7 +403,7 @@ class NotificationWorker:
             )
 
         if not attempts:
-            async with self.session_factory() as session:
+            async with self._get_context() as session:
                 attempt = await NotificationRepository(session).claim_next_pending(now=now)
             if attempt is None:
                 aiops_work_claim_total.labels(kind="notification", result="empty").inc()
@@ -448,9 +461,10 @@ def start_metrics_server(port: int) -> None:
         logger.warning(f"Failed to start Prometheus metrics server on port {port}: {ex}")
 
 
-async def main():
+async def main(db: Optional[AsyncDatabase] = None):
     start_metrics_server(settings.NOTIFICATION_METRICS_PORT)
-    worker = NotificationWorker()
+    mongo_db = db if db is not None else get_mongo_database()
+    worker = NotificationWorker(db=mongo_db)
     await worker.run_loop()
 
 

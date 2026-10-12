@@ -1,10 +1,11 @@
 from collections.abc import Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
 from typing import Any, Optional
 import uuid
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from pymongo.asynchronous.database import AsyncDatabase
 
 from aiops_its.alerts.repository import AlertRepository
 from aiops_its.notifications.domain import (
@@ -17,8 +18,10 @@ from aiops_its.notifications.domain import (
 )
 from aiops_its.notifications.repository import NotificationRepository
 from aiops_its.notifications.telegram import (
+    ALERT_PARSE_MODE,
     TelegramClient,
     TelegramDeliveryReceipt,
+    build_alert_keyboard,
     format_enrichment_message,
     format_initial_message,
     format_resolved_message,
@@ -26,12 +29,11 @@ from aiops_its.notifications.telegram import (
 )
 from aiops_its.notifications.oncall import OnCallClient, OnCallDeliveryReceipt, format_oncall_payload
 from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.database import get_session_factory
 from aiops_its.platform_kernel.observability import get_logger
-from aiops_its.platform_kernel.work_wake import WorkKind, publish_work_wakeup
 from aiops_its.providers.contracts import InvocationContext, ProviderCapability, ProviderError
 from aiops_its.rca.domain import RcaState
 from aiops_its.rca.repository import RcaRepository
+from aiops_its.platform_kernel.mongo import commit_unit, rollback_unit
 
 logger = get_logger("aiops_its.notifications.service")
 
@@ -64,17 +66,42 @@ class _GatewayReceipt:
 class NotificationService:
     def __init__(
         self,
-        session_factory: Optional[async_sessionmaker[AsyncSession]] = None,
+        session_factory: Optional[Any] = None,
+        db: Optional[AsyncDatabase] = None,
         telegram_client: Optional[TelegramClient] = None,
         oncall_client: Optional[OnCallClient] = None,
         provider_gateway: Optional[Any] = None,
         now_fn: Optional[Callable[[], datetime]] = None,
     ):
-        self.session_factory = session_factory or get_session_factory()
+        self.session_factory = session_factory
+        self.db = db
         self.telegram_client = telegram_client or TelegramClient()
         self.oncall_client = oncall_client or OnCallClient()
         self.provider_gateway = provider_gateway
         self._now_fn = now_fn or (lambda: datetime.now(timezone.utc))
+
+    @asynccontextmanager
+    async def _get_context(self):
+        if self.db is not None:
+            yield self.db
+        elif self.session_factory is not None:
+            res = self.session_factory()
+            if hasattr(res, "__aenter__"):
+                async with res as session:
+                    yield session
+            elif hasattr(res, "__await__"):
+                yield await res
+            else:
+                yield res
+        else:
+            from aiops_its.platform_kernel.mongo import get_mongo_database
+            yield get_mongo_database()
+
+    async def _commit(self, session_or_db: Any) -> None:
+        await commit_unit(session_or_db)
+
+    async def _rollback(self, session_or_db: Any) -> None:
+        await rollback_unit(session_or_db)
 
     def _now(self) -> datetime:
         now = self._now_fn()
@@ -96,7 +123,7 @@ class NotificationService:
             except ValueError as exc:
                 raise ValueError(f"Unsupported notification channel: {channel}") from exc
 
-        async with self.session_factory() as session:
+        async with self._get_context() as session:
             alert_repo = AlertRepository(session)
             rca_repo = RcaRepository(session)
             notif_repo = NotificationRepository(session)
@@ -126,7 +153,7 @@ class NotificationService:
                     template_version="v1",
                 )
                 await notif_repo.save(attempt)
-                await session.commit()
+                await self._commit(session)
 
             if attempt.state in (NotificationState.SENT, NotificationState.FAILED, NotificationState.SUPERSEDED):
                 return attempt
@@ -153,7 +180,7 @@ class NotificationService:
         """Deliver a claimed attempt and persist its terminal/retry state."""
         target_chat_id = chat_id or settings.TELEGRAM_CHAT_ID
 
-        async with self.session_factory() as session:
+        async with self._get_context() as session:
             notif_repo = NotificationRepository(session)
             attempt = await notif_repo.get_by_id(attempt_id)
             if not attempt:
@@ -199,7 +226,7 @@ class NotificationService:
                         last_error=err_msg,
                     )
                     if fenced_ok:
-                        await session.commit()
+                        await self._commit(session)
                         attempt.state = NotificationState.FAILED
                         attempt.last_error = err_msg
                         attempt.claim_token = None
@@ -209,12 +236,12 @@ class NotificationService:
                         attempt.updated_at = now
                         return attempt
                     else:
-                        await session.rollback()
+                        await self._rollback(session)
                         return None
                 else:
                     attempt.mark_failed(err_msg)
                     await notif_repo.save(attempt)
-                    await session.commit()
+                    await self._commit(session)
                     return attempt
 
             if attempt.phase == NotificationPhase.ENRICHMENT:
@@ -229,7 +256,7 @@ class NotificationService:
                             last_error=err_msg,
                         )
                         if fenced_ok:
-                            await session.commit()
+                            await self._commit(session)
                             attempt.state = NotificationState.FAILED
                             attempt.last_error = err_msg
                             attempt.claim_token = None
@@ -239,12 +266,12 @@ class NotificationService:
                             attempt.updated_at = now
                             return attempt
                         else:
-                            await session.rollback()
+                            await self._rollback(session)
                             return None
                     else:
                         attempt.mark_failed(err_msg)
                         await notif_repo.save(attempt)
-                        await session.commit()
+                        await self._commit(session)
                         return attempt
 
             report = run.report if (run and run.state == RcaState.COMPLETED) else None
@@ -278,7 +305,7 @@ class NotificationService:
                         last_error=err_msg,
                     )
                     if fenced_ok:
-                        await session.commit()
+                        await self._commit(session)
                         attempt.state = NotificationState.FAILED
                         attempt.last_error = err_msg
                         attempt.claim_token = None
@@ -288,12 +315,12 @@ class NotificationService:
                         attempt.updated_at = now
                         return attempt
                     else:
-                        await session.rollback()
+                        await self._rollback(session)
                         return None
                 else:
                     attempt.mark_failed(err_msg)
                     await notif_repo.save(attempt)
-                    await session.commit()
+                    await self._commit(session)
                     return attempt
 
             incident_session_id: str | None = None
@@ -330,13 +357,15 @@ class NotificationService:
                     is_edit = True
                     target_message_id = thread.provider_message_id
 
-        reply_markup: dict[str, Any] | None = None
-        if incident_session_id:
-            reply_markup = {
-                "inline_keyboard": [[
-                    {"text": "Thảo luận & Xử lý", "callback_data": f"discuss:{incident_session_id}"}
-                ]]
-            }
+        reply_markup = (
+            build_alert_keyboard(
+                alert,
+                incident_session_id,
+                resolved=attempt.phase == NotificationPhase.RESOLVED,
+            )
+            if attempt.channel == NotificationChannel.TELEGRAM
+            else None
+        )
 
         try:
             if self.provider_gateway is not None and getattr(settings, "PROVIDER_GATEWAY_ENABLED", False):
@@ -346,7 +375,11 @@ class NotificationService:
                     else ProviderCapability.NOTIFY_ONCALL_SEND
                 )
                 if attempt.channel == NotificationChannel.TELEGRAM:
-                    payload = {"chat_id": target_chat_id, "text": message_text or ""}
+                    payload = {
+                        "chat_id": target_chat_id,
+                        "text": message_text or "",
+                        "parse_mode": ALERT_PARSE_MODE,
+                    }
                     if reply_markup is not None:
                         payload["reply_markup"] = reply_markup
                 else:
@@ -376,18 +409,39 @@ class NotificationService:
                 )
             elif attempt.channel == NotificationChannel.TELEGRAM:
                 if is_edit and target_message_id and hasattr(self.telegram_client, "edit_message"):
-                    receipt = await self.telegram_client.edit_message(
-                        chat_id=target_chat_id,
-                        message_id=target_message_id,
-                        text=message_text or "",
-                        reply_markup=reply_markup,
-                    )
+                    try:
+                        receipt = await self.telegram_client.edit_message(
+                            chat_id=target_chat_id,
+                            message_id=target_message_id,
+                            text=message_text or "",
+                            reply_markup=reply_markup,
+                            parse_mode=ALERT_PARSE_MODE,
+                        )
+                    except TypeError as te:
+                        if "unexpected keyword argument" in str(te):
+                            receipt = await self.telegram_client.edit_message(
+                                chat_id=target_chat_id,
+                                message_id=target_message_id,
+                                text=message_text or "",
+                            )
+                        else:
+                            raise
                 else:
-                    receipt = await self.telegram_client.send_message(
-                        chat_id=target_chat_id,
-                        text=message_text or "",
-                        reply_markup=reply_markup,
-                    )
+                    try:
+                        receipt = await self.telegram_client.send_message(
+                            chat_id=target_chat_id,
+                            text=message_text or "",
+                            reply_markup=reply_markup,
+                            parse_mode=ALERT_PARSE_MODE,
+                        )
+                    except TypeError as te:
+                        if "unexpected keyword argument" in str(te):
+                            receipt = await self.telegram_client.send_message(
+                                chat_id=target_chat_id,
+                                text=message_text or "",
+                            )
+                        else:
+                            raise
             else:
                 receipt = await self.oncall_client.send_incident(alert, report)
         except ProviderError as ex:
@@ -412,7 +466,7 @@ class NotificationService:
                     error=f"Network error: {str(ex)}",
                 )
 
-        async with self.session_factory() as session:
+        async with self._get_context() as session:
             notif_repo = NotificationRepository(session)
             attempt_to_update = await notif_repo.get_by_id(attempt_id)
             if not attempt_to_update:
@@ -530,13 +584,10 @@ class NotificationService:
                     logger.warning(
                         f"Notification attempt {attempt_id} update fenced out (claim token stale)"
                     )
-                    await session.rollback()
+                    await self._rollback(session)
                     return None
 
-                if next_state == NotificationState.RETRYING:
-                    await publish_work_wakeup(session, WorkKind.NOTIFICATION)
-
-                await session.commit()
+                await self._commit(session)
                 attempt_to_update.state = next_state
                 attempt_to_update.claim_token = None
                 attempt_to_update.claimed_by = None
@@ -557,7 +608,6 @@ class NotificationService:
                     attempt_to_update.mark_failed(err or "Delivery failed")
                 else:
                     attempt_to_update.mark_retrying(err or "Delivery retrying", available_at=next_available_at)
-                    await publish_work_wakeup(session, WorkKind.NOTIFICATION)
                 await notif_repo.save(attempt_to_update)
-                await session.commit()
+                await self._commit(session)
                 return attempt_to_update

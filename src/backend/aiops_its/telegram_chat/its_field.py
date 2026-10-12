@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import httpx
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
 
 from aiops_its.its.live import LiveFieldState, query_live_state
 from aiops_its.its.topology import Topology, get_configured_topology, load_configured_topology
@@ -19,6 +19,7 @@ from aiops_its.telegram_chat.its_presenter import (
     worst_health,
 )
 from aiops_its.telegram_chat.menu_presenter import TelegramView
+from aiops_its.platform_kernel.mongo import open_db
 
 logger = get_logger("aiops_its.telegram_chat.its_field")
 
@@ -30,7 +31,7 @@ def its_enabled() -> bool:
 class ItsFieldViews:
     def __init__(
         self,
-        session_factory: async_sessionmaker[AsyncSession] | None,
+        session_factory: Any = None,
         *,
         topology: Topology | None = None,
         prometheus_url: str | None = None,
@@ -73,7 +74,7 @@ class ItsFieldViews:
         from aiops_its.its.incident_views import list_topology_incidents
 
         try:
-            async with self.session_factory() as session:
+            async with open_db(self.session_factory) as session:
                 return await list_topology_incidents(session, status="ACTIVE", limit=10)
         except Exception as exc:
             logger.warning(f"ITS incidents unavailable for Telegram: {exc}")

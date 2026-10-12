@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -39,8 +39,10 @@ class GalaConfig(BaseModel):
     rwr_max_iterations: int = Field(default=100, ge=1)
     rwr_mass_tolerance: float = Field(default=1e-12, gt=0, allow_inf_nan=False)
     rrf_epsilon: float = Field(default=60, gt=0, allow_inf_nan=False)
+    investigation_mode: Literal["direct_synthesis", "graph_investigator"] = "direct_synthesis"
+    max_null_ratio: float = Field(default=0.2, ge=0.0, le=1.0, allow_inf_nan=False)
     modality_weights: dict[str, float] = Field(
-        default_factory=lambda: {"baro": 1 / 3, "fcadl": 1 / 3, "strix": 1 / 3}
+        default_factory=lambda: {"fcadl": 0.5, "strix": 0.5}
     )
     graph_depth: int = Field(default=2, ge=0, le=5)
     graph_depth_max: int = Field(default=5, ge=1, le=5)
@@ -64,13 +66,16 @@ class GalaConfig(BaseModel):
     whole_run_timeout_seconds: float = Field(default=240, gt=0, le=300, allow_inf_nan=False)
     max_total_tokens: int = Field(default=80_000, ge=1)
     production_temperature: float = Field(default=0.0, ge=0, le=2, allow_inf_nan=False)
+    agent_max_steps_per_service: int = Field(default=4, ge=1, le=10)
+    agent_tool_timeout_seconds: float = Field(default=20, gt=0, allow_inf_nan=False)
+    agent_recursion_limit: int = Field(default=200, ge=10)
 
     @field_validator("modality_weights")
     @classmethod
     def validate_modality_weights(cls, value: dict[str, float]) -> dict[str, float]:
-        expected = {"baro", "fcadl", "strix"}
-        if set(value) != expected:
-            raise ValueError("modality_weights must contain baro, fcadl, and strix")
+        valid_sets = ({"fcadl", "strix"}, {"fcadl"})
+        if set(value) not in valid_sets:
+            raise ValueError("modality_weights must contain {'fcadl', 'strix'} or {'fcadl'}; baro is no longer supported")
         if any(not math.isfinite(weight) or weight <= 0 for weight in value.values()):
             raise ValueError("modality_weights values must be finite and positive")
         return _FrozenWeights(sorted(value.items()))
@@ -87,9 +92,13 @@ class GalaConfig(BaseModel):
 
     @classmethod
     def from_settings(cls, settings: Settings) -> GalaConfig:
-        values = {
-            field_name: getattr(settings, f"GALA_{field_name.upper()}")
-            for field_name in cls.model_fields
-        }
-        values["modality_weights"] = dict(values["modality_weights"])
+        values = {}
+        for field_name, f_info in cls.model_fields.items():
+            attr = f"GALA_{field_name.upper()}"
+            if hasattr(settings, attr):
+                val = getattr(settings, attr)
+                if val is not None:
+                    values[field_name] = val
+        if "modality_weights" in values and isinstance(values["modality_weights"], dict):
+            values["modality_weights"] = dict(values["modality_weights"])
         return cls(**values)

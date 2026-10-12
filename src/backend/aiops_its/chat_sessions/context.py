@@ -6,8 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
 
 from aiops_its.agent.chat.graph import is_its_request
 from aiops_its.agent.tools import (
@@ -21,12 +20,12 @@ from aiops_its.chat_sessions.domain import (
     SessionKind,
     SessionScope,
 )
-from aiops_its.chat_sessions.persistence import IncidentAlertModel
 from aiops_its.chat_sessions.repository import IncidentRepository
 from aiops_its.platform_kernel.config import settings
 from aiops_its.rca.repository import RcaRepository
 from aiops_its.targets.models import OperationalTargetContext
 from aiops_its.targets.resolver import OperationalTargetResolver
+from aiops_its.platform_kernel.mongo import open_db
 
 
 @dataclass(frozen=True)
@@ -41,7 +40,7 @@ class SessionContextBuilder:
 
     def __init__(
         self,
-        session_factory: async_sessionmaker[AsyncSession],
+        session_factory: Any,
         target_resolver: Optional[OperationalTargetResolver] = None,
         lab_catalog: Optional[Any] = None,
         runbooks_dir: Optional[Path] = None,
@@ -83,17 +82,19 @@ class SessionContextBuilder:
 
     async def _bounded_context(self, session: ChatSession) -> str:
         if session.kind is SessionKind.INCIDENT and session.incident_id is not None:
-            async with self.session_factory() as db:
+            async with open_db(self.session_factory) as db:
                 inc_repo = IncidentRepository(db)
                 incident = await inc_repo.get(session.incident_id)
                 if incident is None:
                     return f"Incident Context: Incident {session.incident_id}"
 
-                alerts_stmt = select(IncidentAlertModel).where(
-                    IncidentAlertModel.incident_id == incident.id
-                )
-                linked_alerts = (await db.scalars(alerts_stmt)).all()
-                alert_ids = [a.alert_id for a in linked_alerts]
+                alert_ids: list[str] = []
+                if hasattr(db, "incident_alerts"):
+                    cursor = db.incident_alerts.find({"incident_id": str(incident.id)}, {"alert_id": 1})
+                    async for doc in cursor:
+                        aid = doc.get("alert_id")
+                        if aid:
+                            alert_ids.append(str(aid))
 
                 latest_report_summary = ""
                 if alert_ids:
@@ -110,7 +111,7 @@ class SessionContextBuilder:
                     f"- Status: {incident.status.value}",
                     f"- Target: {incident.primary_target_id or 'none'}",
                     f"- Opened: {incident.opened_at.isoformat() if incident.opened_at else 'unknown'}",
-                    f"- Linked alerts: {len(linked_alerts)}",
+                    f"- Linked alerts: {len(alert_ids)}",
                 ]
                 if latest_report_summary:
                     lines.append(f"- Investigation: {latest_report_summary}")

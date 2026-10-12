@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import inspect
 from typing import Any, Awaitable, Callable, Optional
 import uuid
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from pymongo.asynchronous.database import AsyncDatabase
 
 from aiops_its.agent.gala.runner import run_gala_graph
 from aiops_its.agent.incident.graph import run_incident_graph
@@ -15,14 +15,15 @@ from aiops_its.notifications.domain import (
     NotificationPhase,
 )
 from aiops_its.notifications.repository import NotificationRepository
-from aiops_its.platform_kernel.database import get_session_factory
 from aiops_its.platform_kernel.config import settings
 from aiops_its.platform_kernel.observability import get_logger
 from aiops_its.platform_kernel.work_wake import WorkKind, publish_work_wakeup
 from aiops_its.rca.domain import EvidenceReference, RcaReport, RcaRun, RcaState
+from aiops_its.rca.hypotheses import finalize_hypotheses
 from aiops_its.rca.evidence import EvidenceCollector, sanitize_evidence_item
 from aiops_its.rca.live_trace import LiveTraceWriter
 from aiops_its.rca.providers import LiteLlmProvider, LlmProvider
+from aiops_its.llm.routing import resolve_llm_for_purpose
 from aiops_its.rca.repository import DEFAULT_CLAIM_LEASE_SECONDS, RcaRepository
 from aiops_its.rca.schemas import RcaAnalysisResult
 from aiops_its.rca.trace import (
@@ -31,6 +32,7 @@ from aiops_its.rca.trace import (
     TraceEventStatus,
     TraceRecorder,
 )
+from aiops_its.platform_kernel.mongo import commit_unit, rollback_unit
 
 logger = get_logger("aiops_its.rca.service")
 
@@ -186,26 +188,53 @@ def _domain_evidences(bundle: Any, run_id: str) -> list[EvidenceReference]:
     ]
 
 
+from contextlib import asynccontextmanager
+from pymongo.asynchronous.database import AsyncDatabase
+
+
 class RcaService:
     def __init__(
         self,
-        session_factory: Optional[async_sessionmaker[AsyncSession]] = None,
+        session_factory: Any = None,
         evidence_collector: Optional[EvidenceCollector] = None,
         llm_provider: Optional[LlmProvider] = None,
         use_langgraph: Optional[bool] = None,
         graph_runner: Optional[Callable[..., Awaitable[IncidentGraphState]]] = None,
         graph_checkpointer: Optional[Any] = None,
         rca_engine: Optional[str] = None,
+        db: Optional[AsyncDatabase] = None,
     ):
-        self.session_factory = session_factory or get_session_factory()
+        self.db = db
+        self.session_factory = session_factory
         self.evidence_collector = evidence_collector or EvidenceCollector()
         self.llm_provider = llm_provider or LiteLlmProvider()
+        self._provider_injected = llm_provider is not None
         self.rca_engine = rca_engine or settings.RCA_ENGINE
         self.use_langgraph = settings.RCA_USE_LANGGRAPH if use_langgraph is None else use_langgraph
         self._graph_runner_override = graph_runner
         default_runner = run_gala_graph if self.rca_engine == "gala_plus" else run_incident_graph
         self.graph_runner = graph_runner or default_runner
         self.graph_checkpointer = graph_checkpointer
+
+    @asynccontextmanager
+    async def _session_context(self):
+        target = self.db if self.db is not None else (
+            self.session_factory if isinstance(self.session_factory, AsyncDatabase) else None
+        )
+        if target is not None:
+            yield target
+        elif self.session_factory is not None:
+            res = self.session_factory()
+            if hasattr(res, "__aenter__"):
+                async with res as session:
+                    yield session
+            elif hasattr(res, "__await__"):
+                yield await res
+            else:
+                yield res
+        else:
+            from aiops_its.platform_kernel.mongo import get_mongo_database
+            yield get_mongo_database()
 
     async def analyze_run(
         self,
@@ -216,7 +245,8 @@ class RcaService:
         # Steps are persisted and pushed to the UI as they happen, not only in the final report.
         live_writer: Optional[LiveTraceWriter] = None
         trace_recorder = TraceRecorder()
-        async with self.session_factory() as session:
+        run_provider: LlmProvider = self.llm_provider
+        async with self._session_context() as session:
             rca_repo = RcaRepository(session)
             alert_repo = AlertRepository(session)
 
@@ -247,7 +277,20 @@ class RcaService:
                 run.lease_expires_at = now + timedelta(seconds=DEFAULT_CLAIM_LEASE_SECONDS)
                 run.attempt += 1
                 await rca_repo.save_run(run)
-                await session.commit()
+                await commit_unit(session)
+
+            if not self._provider_injected:
+                resolved = await resolve_llm_for_purpose("rca", db=session)
+                run_provider = LiteLlmProvider(resolved=resolved)
+                run.llm_execution = resolved.snapshot.model_dump(mode="json")
+                if effective_token:
+                    saved = await rca_repo.save_execution_fenced(run_id, effective_token, run.llm_execution)
+                    if not saved:
+                        await rollback_unit(session)
+                        return None
+                else:
+                    await rca_repo.save_run(run)
+                await commit_unit(session)
 
         # A lock scoped to this single run: some session_factory backends used in
         # tests (e.g. a single shared SQLite connection) cannot tolerate the
@@ -255,8 +298,9 @@ class RcaService:
         # mid-transaction. Sharing this lock keeps that intra-run interleaving
         # safe without serializing unrelated concurrent runs.
         db_lock = asyncio.Lock()
+        trace_target = self.db if self.db is not None else self.session_factory
         live_writer = LiveTraceWriter(
-            self.session_factory,
+            trace_target,
             run_id=run_id,
             alert_id=run.alert_id,
             db_lock=db_lock,
@@ -268,6 +312,7 @@ class RcaService:
                 run_id=run_id,
                 effective_token=effective_token,
                 alert=alert,
+                run_provider=run_provider,
                 trace_recorder=trace_recorder,
                 db_lock=db_lock,
             )
@@ -280,6 +325,7 @@ class RcaService:
         run_id: str,
         effective_token: Optional[str],
         alert: Any,
+        run_provider: LlmProvider,
         trace_recorder: TraceRecorder,
         db_lock: "asyncio.Lock",
     ) -> Optional[RcaRun]:
@@ -294,7 +340,7 @@ class RcaService:
         for item in bundle.items:
             sanitize_evidence_item(item)
 
-        async with db_lock, self.session_factory() as session:
+        async with db_lock, self._session_context() as session:
             rca_repo = RcaRepository(session)
             persisted_run = await rca_repo.get_run_by_id(run_id)
             if not persisted_run:
@@ -365,7 +411,7 @@ class RcaService:
                     )
                     if not fenced_ok:
                         logger.warning(f"RcaRun {run_id} completion fenced out (claim token stale)")
-                        await session.rollback()
+                        await rollback_unit(session)
                         return None
                     await rca_repo.save_report(report)
                     persisted_run.report = report
@@ -376,14 +422,14 @@ class RcaService:
                     persisted_run.lease_expires_at = None
                     persisted_run.updated_at = now
                     persisted_run.completed_at = now
-                    await session.commit()
+                    await commit_unit(session)
                     return persisted_run
                 else:
                     await rca_repo.save_report(report)
                     persisted_run.report = report
                     persisted_run.transition_to(RcaState.INSUFFICIENT_DATA, error_code="NO_EVIDENCE_FOUND")
                     await rca_repo.save_run(persisted_run)
-                    await session.commit()
+                    await commit_unit(session)
                     return persisted_run
 
             now = datetime.now(timezone.utc)
@@ -395,15 +441,15 @@ class RcaService:
                 )
                 if not fenced_ok:
                     logger.warning(f"RcaRun {run_id} transition to ANALYZING fenced out (claim token stale)")
-                    await session.rollback()
+                    await rollback_unit(session)
                     return None
                 persisted_run.state = RcaState.ANALYZING
                 persisted_run.updated_at = now
-                await session.commit()
+                await commit_unit(session)
             else:
                 persisted_run.transition_to(RcaState.ANALYZING)
                 await rca_repo.save_run(persisted_run)
-                await session.commit()
+                await commit_unit(session)
 
         # Invoke the LLM with the existing two-attempt validation boundary, or
         # opt into the isolated LangGraph runtime. The graph receives the
@@ -422,7 +468,7 @@ class RcaService:
                 graph_state = await selected_runner(
                     alert,
                     self.evidence_collector,
-                    self.llm_provider,
+                    run_provider,
                     run_id=run_id,
                     thread_id=run_id,
                     bundle=bundle,
@@ -475,7 +521,7 @@ class RcaService:
                 )
                 try:
                     feedback = f"Error in previous attempt: {last_error}" if last_error else None
-                    analysis_result = await self.llm_provider.analyze(alert, bundle, feedback=feedback)
+                    analysis_result = await run_provider.analyze(alert, bundle, feedback=feedback)
 
                     invalid_cites = []
                     for cause in analysis_result.root_causes:
@@ -523,11 +569,11 @@ class RcaService:
         if uses_graph_engine:
             for item in bundle.items:
                 sanitize_evidence_item(item)
-            async with db_lock, self.session_factory() as session:
+            async with db_lock, self._session_context() as session:
                 graph_evidence_mapping = await RcaRepository(session).save_evidences(
                     _domain_evidences(bundle, run_id)
                 )
-                await session.commit()
+                await commit_unit(session)
             evidence_id_mapping.update(graph_evidence_mapping)
 
         if analysis_result is not None:
@@ -569,7 +615,7 @@ class RcaService:
         _remap_trace_evidence_ids(trace_recorder, evidence_id_mapping)
 
         # Persist the report, terminal state and notification request together.
-        async with db_lock, self.session_factory() as session:
+        async with db_lock, self._session_context() as session:
             rca_repo = RcaRepository(session)
             notif_repo = NotificationRepository(session)
             persisted_run = await rca_repo.get_run_by_id(run_id)
@@ -626,10 +672,18 @@ class RcaService:
                     agent_thoughts=agent_thoughts,
                     tool_calls=tool_calls,
                     trace_events=list(trace_recorder.events),
+                    hypotheses=finalize_hypotheses(
+                        analysis_result,
+                        evidence_id_mapping=evidence_id_mapping,
+                        allowed_evidence_ids={item.id for item in bundle.items},
+                    ),
                     created_at=now,
                 )
-                provider_name = getattr(self.llm_provider, "model", "llm-provider")
-                model_name = getattr(self.llm_provider, "model", "llm-model")
+                execution = getattr(run_provider, "execution_snapshot", None)
+                llm_execution = execution.model_dump(mode="json") if execution is not None else None
+                invocation_started = execution is not None and execution.invocation_status != "not_called"
+                provider_name = execution.provider if invocation_started else None
+                model_name = execution.requested_model if invocation_started else None
 
                 if effective_token:
                     fenced_ok = await rca_repo.complete_run_fenced(
@@ -639,10 +693,11 @@ class RcaService:
                         now=now,
                         provider=provider_name,
                         model=model_name,
+                        llm_execution=llm_execution,
                     )
                     if not fenced_ok:
                         logger.warning(f"RcaRun {run_id} completion fenced out (claim token stale)")
-                        await session.rollback()
+                        await rollback_unit(session)
                         return None
                     persisted_run.state = RcaState.COMPLETED
                     persisted_run.claim_token = None
@@ -651,15 +706,18 @@ class RcaService:
                     persisted_run.lease_expires_at = None
                     persisted_run.updated_at = now
                     persisted_run.completed_at = now
+                    persisted_run.provider = provider_name
+                    persisted_run.model = model_name
+                    persisted_run.llm_execution = llm_execution
                 else:
                     persisted_run.transition_to(RcaState.COMPLETED)
+                    persisted_run.provider = provider_name
+                    persisted_run.model = model_name
+                    persisted_run.llm_execution = llm_execution
                     await rca_repo.save_run(persisted_run)
 
                 await rca_repo.save_report(report)
                 persisted_run.report = report
-                persisted_run.provider = provider_name
-                persisted_run.model = model_name
-
                 # An ITS alert demoted to a downstream symptom while its analysis
                 # was running keeps the report but must not page on its own.
                 suppress_enrichment = False
@@ -695,7 +753,8 @@ class RcaService:
                         if existing_oncall is None:
                             await notif_repo.save(oncall_enrich)
 
-                await publish_work_wakeup(session, WorkKind.NOTIFICATION)
+                if hasattr(session, "connection"):
+                    await publish_work_wakeup(session, WorkKind.NOTIFICATION)
 
                 # Shadow-mode execution for allowlisted targets under legacy engine
                 canonical_target = getattr(alert, "target_id", None) or getattr(alert, "service", "")
@@ -710,7 +769,7 @@ class RcaService:
                             run_gala_graph(
                                 alert,
                                 self.evidence_collector,
-                                self.llm_provider,
+                                run_provider,
                                 run_id=run_id,
                                 thread_id=f"shadow-{run_id}",
                                 bundle=shadow_bundle,
@@ -718,11 +777,11 @@ class RcaService:
                             timeout=float(settings.GALA_WHOLE_RUN_TIMEOUT_SECONDS),
                         )
                         if shadow_state and shadow_state.get("bundle"):
-                            async with self.session_factory() as shadow_session:
+                            async with self._session_context() as shadow_session:
                                 await RcaRepository(shadow_session).save_evidences(
                                     _domain_evidences(shadow_state["bundle"], run_id)
                                 )
-                                await shadow_session.commit()
+                                await commit_unit(shadow_session)
                     except Exception as shadow_ex:
                         logger.info(f"GALA shadow run failed for {run_id}: {shadow_ex}")
 
@@ -760,6 +819,9 @@ class RcaService:
                     last_error
                     or ("NO_EVIDENCE_FOUND" if terminal_state == RcaState.INSUFFICIENT_DATA else "LLM_ANALYSIS_FAILED")
                 )[:64]
+                execution = getattr(run_provider, "execution_snapshot", None)
+                llm_execution = execution.model_dump(mode="json") if execution is not None else None
+                invocation_started = execution is not None and execution.invocation_status != "not_called"
 
                 if effective_token:
                     fenced_ok = await rca_repo.complete_run_fenced(
@@ -769,10 +831,13 @@ class RcaService:
                         now=now,
                         error_code=err_code,
                         last_error=last_error,
+                        provider=execution.provider if invocation_started else None,
+                        model=execution.requested_model if invocation_started else None,
+                        llm_execution=llm_execution,
                     )
                     if not fenced_ok:
                         logger.warning(f"RcaRun {run_id} completion fenced out (claim token stale)")
-                        await session.rollback()
+                        await rollback_unit(session)
                         return None
                     persisted_run.state = terminal_state
                     persisted_run.claim_token = None
@@ -781,6 +846,10 @@ class RcaService:
                     persisted_run.lease_expires_at = None
                     persisted_run.error_code = err_code
                     persisted_run.last_error = last_error
+                    persisted_run.llm_execution = llm_execution
+                    if invocation_started:
+                        persisted_run.provider = execution.provider
+                        persisted_run.model = execution.requested_model
                     persisted_run.updated_at = now
                     persisted_run.completed_at = now
                 else:
@@ -794,5 +863,5 @@ class RcaService:
                 await rca_repo.save_report(report)
                 persisted_run.report = report
 
-            await session.commit()
+            await commit_unit(session)
             return persisted_run

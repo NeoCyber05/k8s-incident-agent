@@ -1,10 +1,15 @@
 import asyncio
-from typing import Optional
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from datetime import datetime, timezone
+import json
+from typing import Any, Optional
 
-from aiops_its.platform_kernel.database import get_session_factory
-from aiops_its.platform_kernel.messaging import EventPublisher, KafkaEventPublisher, OutboxRepository
+from pymongo.asynchronous.database import AsyncDatabase
+
+from aiops_its.platform_kernel.messaging import EventPublisher, KafkaEventPublisher
+from aiops_its.platform_kernel.mongo import get_mongo_database, open_db
+from aiops_its.platform_kernel.mongo_messaging import MongoOutboxRepository
 from aiops_its.platform_kernel.observability import get_logger
+from aiops_its.platform_kernel.mongo import commit_unit
 
 logger = get_logger("aiops_its.outbox_relay")
 
@@ -12,34 +17,83 @@ logger = get_logger("aiops_its.outbox_relay")
 class OutboxRelayWorker:
     def __init__(
         self,
-        session_factory: Optional[async_sessionmaker[AsyncSession]] = None,
+        session_factory: Any = None,
         publisher: Optional[EventPublisher] = None,
+        db: Optional[AsyncDatabase] = None,
+        worker_id: str = "outbox_relay_1",
     ):
-        self.session_factory = session_factory or get_session_factory()
+        if db is None and isinstance(session_factory, AsyncDatabase):
+            db = session_factory
+        if db is None and session_factory is None:
+            db = get_mongo_database()
+        self.db = db
+        self.session_factory = session_factory
         self.publisher = publisher or KafkaEventPublisher()
+        self.worker_id = worker_id
+        if self.db is not None:
+            self.mongo_outbox = MongoOutboxRepository(self.db)
+        else:
+            self.mongo_outbox = None
 
     async def process_batch(self, batch_size: int = 50) -> int:
-        async with self.session_factory() as session:
-            unpublished = await OutboxRepository.fetch_unpublished(session, limit=batch_size)
-            if not unpublished:
+        if self.mongo_outbox is not None:
+            now = datetime.now(timezone.utc)
+            claims = await self.mongo_outbox.claim_batch(
+                worker_id=self.worker_id,
+                now=now,
+                batch_size=batch_size,
+            )
+            if not claims:
                 return 0
 
             published_count = 0
-            for item in unpublished:
+            for claim in claims:
+                doc = claim.document
+                topic = doc.get("topic", "")
+                partition_key = doc.get("partition_key", "")
+                raw_payload = doc.get("payload", "")
+                payload_str = json.dumps(raw_payload) if isinstance(raw_payload, dict) else str(raw_payload)
+
                 try:
                     await self.publisher.publish(
-                        topic=item.topic,
-                        partition_key=item.partition_key,
-                        payload=item.payload,
+                        topic=topic,
+                        partition_key=partition_key,
+                        payload=payload_str,
                     )
-                    await OutboxRepository.mark_published(session, item.event_id)
+                    ack_now = datetime.now(timezone.utc)
+                    await self.mongo_outbox.mark_published(claim, now=ack_now)
                     published_count += 1
                 except Exception as ex:
-                    logger.error(f"Failed to publish event {item.event_id}: {ex}")
-                    await OutboxRepository.record_failure(session, item.event_id, str(ex))
+                    logger.error(f"Failed to publish event {claim.work_id}: {ex}")
+                    fail_now = datetime.now(timezone.utc)
+                    await self.mongo_outbox.record_failure(claim, now=fail_now, error_message=str(ex))
 
-            await session.commit()
             return published_count
+
+        if self.session_factory is not None:
+            from aiops_its.platform_kernel.messaging import OutboxRepository
+            async with open_db(self.session_factory) as session:
+                unpublished = await OutboxRepository.fetch_unpublished(session, limit=batch_size)
+                if not unpublished:
+                    return 0
+
+                published_count = 0
+                for item in unpublished:
+                    try:
+                        await self.publisher.publish(
+                            topic=item.topic,
+                            partition_key=item.partition_key,
+                            payload=item.payload,
+                        )
+                        await OutboxRepository.mark_published(session, item.event_id)
+                        published_count += 1
+                    except Exception as ex:
+                        logger.error(f"Failed to publish event {item.event_id}: {ex}")
+                        await OutboxRepository.record_failure(session, item.event_id, str(ex))
+
+                await commit_unit(session)
+                return published_count
+        return 0
 
     async def run_loop(self, poll_interval_seconds: float = 1.0) -> None:
         logger.info("Starting outbox relay worker loop...")
@@ -56,8 +110,8 @@ class OutboxRelayWorker:
                 await self.publisher.stop()
 
 
-async def main():
-    worker = OutboxRelayWorker()
+async def main(db: Optional[AsyncDatabase] = None):
+    worker = OutboxRelayWorker(db=db)
     await worker.run_loop()
 
 

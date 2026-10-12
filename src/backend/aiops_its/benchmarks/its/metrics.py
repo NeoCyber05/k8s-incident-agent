@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import replace
 import math
 import statistics
 from typing import Any
 
-from aiops_its.benchmarks.its.models import AIOPS, BASELINE, BenchmarkCase, LlmUsage, RunResult, SystemVerdict
+from aiops_its.benchmarks.its.models import AIOPS, AIOPS_LLM, BASELINE, BenchmarkCase, LlmUsage, RunResult, SystemVerdict
 
 Score = dict[str, Any]  # {"value": float | None, "n": int, "std": float | None}
 
@@ -103,6 +104,22 @@ def llm_cost_usd(usage: LlmUsage, pricing: Mapping[str, Mapping[str, float]]) ->
 # -- aggregation ---------------------------------------------------------------
 
 
+def localization_verdict(run: RunResult, system: str) -> SystemVerdict:
+    verdict = run.verdicts[system]
+    if run.case.case_id.startswith("iot/"):
+        return replace(verdict, ranking=run.initial_rankings.get(system, {}))
+    return verdict
+
+
+def localization_case(run: RunResult, system: str) -> BenchmarkCase:
+    if not run.case.case_id.startswith("iot/"):
+        return run.case
+    deadlines = run.decision_at.get(system, {})
+    roots = tuple(r for r in run.case.roots if r.site not in deadlines
+                  or run.fault_at + r.fault_start_s <= deadlines[r.site])
+    return replace(run.case, roots=roots)
+
+
 def _as_float(value: Any) -> float | None:
     if value is None:
         return None
@@ -140,18 +157,46 @@ def system_summary(runs: Sequence[RunResult], system: str) -> dict[str, Any]:
         return score(present, lambda run: fn(run.verdicts[system], run.case))
 
     detections = [value for value in (mttd(run, system) for run in present) if value is not None]
+    def initial_topk(run: RunResult, k: int) -> float | None:
+        return topk(localization_verdict(run, system), localization_case(run, system), k)
+
     return {
         "cases": len({run.case.case_id for run in present}),
         "runs": len(present),
         "notifications": sum(run.verdicts[system].notifications for run in present),
-        "top1": per(lambda v, c: topk(v, c, 1)),
-        "top3": per(lambda v, c: topk(v, c, 3)),
+        "top1": score(present, lambda run: initial_topk(run, 1)),
+        "top3": score(present, lambda run: initial_topk(run, 3)),
+        # The bounded LLM is one-shot; no later synthesis was performed.
+        "converged_top1": per(lambda v, c: None if system == AIOPS_LLM else topk(v, c, 1)),
+        "converged_top3": per(lambda v, c: None if system == AIOPS_LLM else topk(v, c, 3)),
         "root_recall": per(root_recall),
         "noise_reduction": noise_reduction(present, system),
         "incident_accuracy": per(incidents_ok),
         "false_root_rate": per(false_root),
         "mttd": describe(detections),
+        "detection": detection_summary(present, system),
     }
+
+
+def detection_summary(runs: Sequence[RunResult], system: str) -> dict[str, Any]:
+    """Case-level event detection; separate from root localization and device health.
+
+    A long data outage with an expected stale-data alert is a positive event.
+    A brief gap with no expected alarm is a negative control, not a zero reading.
+    """
+    counts = {"tp": 0, "fn": 0, "fp": 0, "tn": 0}
+    for run in runs:
+        case = run.case
+        if not case.expect_alerts and not case.roots and case.expect_incidents != 0:
+            continue  # No binary expectation supplied (e.g. legacy max-incident cases).
+        expected = bool(case.expect_alerts or case.roots)
+        detected = run.verdicts[system].notifications > 0
+        counts[("tp" if detected else "fn") if expected else ("fp" if detected else "tn")] += 1
+    tp, fn, fp, tn = (counts[k] for k in ("tp", "fn", "fp", "tn"))
+    def ratio(numerator, denominator):
+        return numerator / denominator if denominator else None
+    return {**counts, "precision": ratio(tp, tp + fp), "recall": ratio(tp, tp + fn),
+            "f1": ratio(2 * tp, 2 * tp + fp + fn), "false_positive_rate": ratio(fp, fp + tn)}
 
 
 def operations_summary(runs: Sequence[RunResult], pricing: Mapping[str, Mapping[str, float]]) -> dict[str, Any]:
@@ -196,6 +241,7 @@ def aggregate(
         "operations": operations_summary(runs, pricing),
         "by_category": _grouped(runs, systems, lambda run: run.case.category),
         "by_difficulty": _grouped(runs, systems, lambda run: run.case.difficulty),
+        "by_observation_kind": _grouped(runs, systems, lambda run: run.case.observation_kind),
         "hardware_pairs": hardware_pairs(runs),
         "invalid": _listing(runs, "invalid"),
         "skipped": _listing(runs, "skipped"),

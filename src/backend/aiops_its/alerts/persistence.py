@@ -1,37 +1,31 @@
+"""Domain-compatible model for operational alerts (SQL-free pure dataclass)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
-from sqlalchemy import DateTime, Index, Integer, JSON, String
-from sqlalchemy.orm import Mapped, mapped_column
 
 from aiops_its.alerts.domain import AlertRecord, AlertStatus, compute_alert_content_hash
-from aiops_its.platform_kernel.database import Base
 
 
-class AlertRecordModel(Base):
-    __tablename__ = "alert_record"
-    __table_args__ = (
-        Index("uq_alert_record_fingerprint", "fingerprint", unique=True),
-    )
-
-    id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    fingerprint: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
-    alert_name: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
-    service: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
-    environment: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
-    severity: Mapped[str] = mapped_column(String(32), nullable=False)
-    status: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
-    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    ends_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
-    labels: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
-    annotations: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
-    received_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
-    )
-    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
-    last_seen_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
-    )
-    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+@dataclass
+class AlertRecordModel:
+    id: str
+    fingerprint: str
+    alert_name: str
+    service: str
+    environment: str
+    severity: str
+    status: str
+    starts_at: datetime
+    ends_at: Optional[datetime] = None
+    labels: Dict[str, Any] = field(default_factory=dict)
+    annotations: Dict[str, Any] = field(default_factory=dict)
+    received_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    version: int = 1
+    last_seen_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    content_hash: str = ""
 
     def to_domain(self) -> AlertRecord:
         return AlertRecord(
@@ -53,7 +47,7 @@ class AlertRecordModel(Base):
         )
 
     @classmethod
-    def from_domain(cls, entity: AlertRecord) -> "AlertRecordModel":
+    def from_domain(cls, entity: AlertRecord) -> AlertRecordModel:
         return cls(
             id=entity.id,
             fingerprint=entity.fingerprint,

@@ -8,9 +8,16 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import and_, case, exists, or_, select
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
+IntegrityError = Exception
+AsyncSession = Any
+
+
+def _ensure_utc(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
 
 from aiops_its.alerts.domain import AlertRecord
 from aiops_its.chat_sessions.domain import (
@@ -34,16 +41,6 @@ from aiops_its.chat_sessions.domain import (
     SessionStatus,
     TitleSource,
     TitleState,
-)
-from aiops_its.chat_sessions.persistence import (
-    ChatChannelBindingModel,
-    ChatMessageModel,
-    ChatRunModel,
-    ChatSessionEventModel,
-    ChatSessionModel,
-    IncidentAlertModel,
-    IncidentCaseModel,
-    _ensure_utc,
 )
 from aiops_its.platform_kernel.live_events import publish_live_event
 
@@ -103,11 +100,43 @@ def mark_operational_activity(model: IncidentCaseModel, at: datetime) -> None:
 # INCIDENT REPOSITORY
 # ==============================================================================
 
+from pymongo import ReturnDocument
+from pymongo.asynchronous.database import AsyncDatabase
+from aiops_its.chat_sessions.documents import (
+    chat_channel_binding_from_document,
+    chat_channel_binding_to_document,
+    chat_message_from_document,
+    chat_message_to_document,
+    chat_run_from_document,
+    chat_run_to_document,
+    chat_session_event_from_document,
+    chat_session_event_to_document,
+    chat_session_from_document,
+    chat_session_to_document,
+)
+from aiops_its.chat_sessions.incident_repository import (
+    IncidentAttachment,
+    IncidentRepository as MongoIncidentRepository,
+)
+from aiops_its.chat_sessions.message_repository import MongoMessageRepository
+from aiops_its.chat_sessions.maintenance_repository import MongoMaintenanceRepository
+
+
+def _normalize_mongo_db(session: Any) -> AsyncDatabase:
+    if isinstance(session, AsyncDatabase):
+        return session
+    if hasattr(session, "db") and isinstance(session.db, AsyncDatabase):
+        return session.db
+    from aiops_its.platform_kernel.database_mongo import get_mongo_database
+    return get_mongo_database()
+
+
 class IncidentRepository:
     """Manages IncidentCase aggregates, correlation uniqueness, and alert attachments."""
 
-    def __init__(self, session: AsyncSession) -> None:
-        self.session = session
+    def __init__(self, session: Any) -> None:
+        self.session = _normalize_mongo_db(session)
+        self._mongo_repo = MongoIncidentRepository(self.session)
 
     async def attach_alert(
         self,
@@ -116,7 +145,13 @@ class IncidentRepository:
         correlation_key: str,
         title: str,
         now: datetime,
+        session: Any = None,
     ) -> IncidentAttachment:
+        if self._mongo_repo is not None:
+            return await self._mongo_repo.attach_alert(
+                alert=alert, correlation_key=correlation_key, title=title, now=now, session=session
+            )
+
         """Attach an alert to an existing open/recovering incident, or create a new incident case and chat session.
 
         Guarantees deterministic correlation and handles concurrent insertion races.
@@ -288,8 +323,13 @@ class IncidentRepository:
             )
 
     async def mark_alert_resolved(
-        self, alert_id: str, now: datetime, grace_seconds: int = 600
+        self, alert_id: str, now: datetime, grace_seconds: int = 600, session: Any = None
     ) -> IncidentCase | None:
+        if self._mongo_repo is not None:
+            return await self._mongo_repo.mark_alert_resolved(
+                alert_id=alert_id, now=now, grace_seconds=grace_seconds, session=session
+            )
+
         """Mark an attached alert as resolved.
 
         If all attached alerts for this incident are resolved and the incident is OPEN,
@@ -337,7 +377,10 @@ class IncidentRepository:
         )
         return incident_model.to_domain()
 
-    async def reopen_for_alert(self, alert_id: str, now: datetime) -> IncidentCase | None:
+    async def reopen_for_alert(self, alert_id: str, now: datetime, session: Any = None) -> IncidentCase | None:
+        if self._mongo_repo is not None:
+            return await self._mongo_repo.reopen_for_alert(alert_id=alert_id, now=now, session=session)
+
         """If the linked incident is in RECOVERY_PENDING, cancel recovery and return to OPEN.
 
         Never reopens a CLOSED incident.
@@ -368,7 +411,10 @@ class IncidentRepository:
         )
         return incident_model.to_domain()
 
-    async def get_current_for_alert(self, alert_id: str) -> IncidentCase | None:
+    async def get_current_for_alert(self, alert_id: str, session: Any = None) -> IncidentCase | None:
+        if self._mongo_repo is not None:
+            return await self._mongo_repo.get_current_for_alert(alert_id=alert_id, session=session)
+
         """Find the currently relevant incident for an alert (active preferred, otherwise latest)."""
         stmt = (
             select(IncidentCaseModel)
@@ -388,16 +434,32 @@ class IncidentRepository:
         incident_model = await self.session.scalar(stmt)
         return incident_model.to_domain() if incident_model else None
 
-    async def get(self, incident_id: str, for_update: bool = False) -> IncidentCase | None:
+    async def get(self, incident_id: str, for_update: bool = False, session: Any = None) -> IncidentCase | None:
+        if self._mongo_repo is not None:
+            return await self._mongo_repo.get(incident_id=incident_id, for_update=for_update, session=session)
+
         stmt = select(IncidentCaseModel).where(IncidentCaseModel.id == incident_id)
         if for_update:
             stmt = stmt.with_for_update()
         incident_model = await self.session.scalar(stmt)
         return incident_model.to_domain() if incident_model else None
 
+    async def save(self, incident: IncidentCase, session: Any = None) -> None:
+        if self._mongo_repo is not None:
+            return await self._mongo_repo.save(incident=incident, session=session)
+        # SQL fallback if ever called
+        model = IncidentCaseModel.from_domain(incident)
+        await self.session.merge(model)
+        await self.session.flush()
+
     async def claim_due_incident_closures(
-        self, worker_id: str, now: datetime, lease_seconds: int = 300, limit: int = 10
+        self, worker_id: str, now: datetime, lease_seconds: int = 300, limit: int = 10, session: Any = None
     ) -> list[IncidentCase]:
+        if self._mongo_repo is not None:
+            return await self._mongo_repo.claim_due_incident_closures(
+                worker_id=worker_id, now=now, lease_seconds=lease_seconds, limit=limit, session=session
+            )
+
         stmt = (
             select(IncidentCaseModel)
             .where(
@@ -432,8 +494,10 @@ class IncidentRepository:
 class SessionRepository:
     """Manages ChatSession, ChatMessage, ChatRun concurrency, events, and channel bindings."""
 
-    def __init__(self, session: AsyncSession) -> None:
-        self.session = session
+    def __init__(self, session: Any) -> None:
+        self.session = _normalize_mongo_db(session)
+        self._msg_repo = MongoMessageRepository(self.session)
+        self._maint_repo = MongoMaintenanceRepository(self.session)
 
     async def create_adhoc(
         self,
@@ -442,6 +506,7 @@ class SessionRepository:
         now: datetime,
         source: ActorSource = ActorSource.WEB,
         display_name: str | None = None,
+        session: Any = None,
     ) -> ChatSession:
         entity = ChatSession.new_adhoc(
             actor_id=actor_id,
@@ -450,19 +515,104 @@ class SessionRepository:
             source=source,
             display_name=display_name,
         )
+        if isinstance(self.session, AsyncDatabase):
+            await self.session.chat_sessions.insert_one(
+                chat_session_to_document(entity),
+                session=session,
+            )
+            return entity
         model = ChatSessionModel.from_domain(entity)
         self.session.add(model)
         await self.session.flush()
         return model.to_domain()
 
-    async def get(self, session_id: str, for_update: bool = False) -> ChatSession | None:
+    async def get(self, session_id: str, for_update: bool = False, session: Any = None) -> ChatSession | None:
+        if isinstance(self.session, AsyncDatabase):
+            doc = await self.session.chat_sessions.find_one({"_id": session_id}, session=session)
+            return chat_session_from_document(doc) if doc else None
         stmt = select(ChatSessionModel).where(ChatSessionModel.id == session_id)
         if for_update:
             stmt = stmt.with_for_update()
         model = await self.session.scalar(stmt)
         return model.to_domain() if model else None
 
-    async def get_by_incident(self, incident_id: str) -> ChatSession | None:
+    async def update_llm_selection(
+        self, session_id: str, actor: ChatActor, selection: dict[str, Any] | None,
+        expected_revision: int, now: datetime,
+    ) -> ChatSession:
+        """Change only this session's model choice with a row lock and CAS revision."""
+        if isinstance(self.session, AsyncDatabase):
+            doc = await self.session.chat_sessions.find_one({"_id": session_id})
+            if doc is None or (doc.get("kind") == SessionKind.ADHOC.value and doc.get("created_by_actor_id") != actor.actor_id):
+                raise SessionNotFoundError(f"Session {session_id} not found")
+            if doc.get("status") == SessionStatus.CLOSED.value:
+                raise SessionClosedError(audit_url=f"/assistant/{session_id}")
+            if int(doc.get("llm_selection_revision", 0)) != expected_revision:
+                raise ValueError("MODEL_SELECTION_CONFLICT")
+            active_run = await self.session.chat_runs.find_one({
+                "session_id": session_id,
+                "state": ChatRunState.RUNNING.value,
+            })
+            if active_run is not None:
+                expires_at = _ensure_utc(active_run.get("lease_expires_at"))
+                if expires_at and expires_at > now:
+                    raise SessionBusyError(active_run["_id"])
+            if selection is not None:
+                conn_doc = await self.session.llm_connections.find_one({"_id": selection["connection_id"]})
+                if conn_doc is None:
+                    raise SessionNotFoundError("AI connection not found")
+                if not conn_doc.get("enabled", True):
+                    raise ValueError("MODEL_CONNECTION_DISABLED")
+            new_rev = int(doc.get("llm_selection_revision", 0)) + 1
+            updated = await self.session.chat_sessions.find_one_and_update(
+                {"_id": session_id, "llm_selection_revision": expected_revision},
+                {
+                    "$set": {
+                        "llm_selection": selection,
+                        "llm_selection_revision": new_rev,
+                        "updated_at": _ensure_utc(now),
+                    }
+                },
+                return_document=ReturnDocument.AFTER,
+            )
+            if updated is None:
+                raise ValueError("MODEL_SELECTION_CONFLICT")
+            return chat_session_from_document(updated)
+
+        model = await self.session.scalar(
+            select(ChatSessionModel).where(ChatSessionModel.id == session_id).with_for_update()
+        )
+        if model is None or (model.kind == SessionKind.ADHOC.value and model.created_by_actor_id != actor.actor_id):
+            raise SessionNotFoundError(f"Session {session_id} not found")
+        if model.status == SessionStatus.CLOSED.value:
+            raise SessionClosedError(audit_url=f"/assistant/{session_id}")
+        if int(model.llm_selection_revision or 0) != expected_revision:
+            raise ValueError("MODEL_SELECTION_CONFLICT")
+        active_run = await self.session.scalar(
+            select(ChatRunModel).where(
+                ChatRunModel.session_id == session_id,
+                ChatRunModel.state == ChatRunState.RUNNING.value,
+            ).with_for_update()
+        )
+        if active_run is not None and _ensure_utc(active_run.lease_expires_at) > now:
+            raise SessionBusyError(active_run.id)
+        if selection is not None:
+            from aiops_its.llm.models import LlmConnectionModel
+            profile = await self.session.get(LlmConnectionModel, selection["connection_id"])
+            if profile is None:
+                raise SessionNotFoundError("AI connection not found")
+            if not profile.enabled:
+                raise ValueError("MODEL_CONNECTION_DISABLED")
+        model.llm_selection = selection
+        model.llm_selection_revision = int(model.llm_selection_revision or 0) + 1
+        model.updated_at = now
+        await self.session.flush()
+        return model.to_domain()
+
+    async def get_by_incident(self, incident_id: str, session: Any = None) -> ChatSession | None:
+        if isinstance(self.session, AsyncDatabase):
+            doc = await self.session.chat_sessions.find_one({"incident_id": incident_id}, session=session)
+            return chat_session_from_document(doc) if doc else None
         stmt = select(ChatSessionModel).where(ChatSessionModel.incident_id == incident_id)
         model = await self.session.scalar(stmt)
         return model.to_domain() if model else None
@@ -482,6 +632,48 @@ class SessionRepository:
 
         Orders by (last_activity_at DESC, id DESC).
         """
+        if isinstance(self.session, AsyncDatabase):
+            resolved_actor_id = actor_id or (actor.actor_id if isinstance(actor, ChatActor) else str(actor or "web-operator"))
+            conds: list[dict[str, Any]] = [
+                {
+                    "$or": [
+                        {"kind": SessionKind.INCIDENT.value},
+                        {"created_by_actor_id": resolved_actor_id},
+                    ]
+                }
+            ]
+            if kind is not None:
+                kind_val = kind.value if hasattr(kind, "value") else str(kind)
+                conds.append({"kind": kind_val})
+            if status is not None:
+                status_val = status.value if hasattr(status, "value") else str(status)
+                conds.append({"status": status_val})
+            elif not include_archived:
+                conds.append({"status": {"$ne": SessionStatus.ARCHIVED.value}})
+            if scope_type is not None:
+                conds.append({"scope_type": scope_type})
+            if cursor:
+                try:
+                    cursor_dt, cursor_id = _decode_cursor(cursor)
+                    conds.append({
+                        "$or": [
+                            {"last_activity_at": {"$lt": _ensure_utc(cursor_dt)}},
+                            {"last_activity_at": _ensure_utc(cursor_dt), "_id": {"$lt": cursor_id}},
+                        ]
+                    })
+                except Exception:
+                    pass
+            query = {"$and": conds} if len(conds) > 1 else conds[0]
+            cursor_objs = self.session.chat_sessions.find(query).sort([("last_activity_at", -1), ("_id", -1)]).limit(limit + 1)
+            docs = [doc async for doc in cursor_objs]
+            has_next = len(docs) > limit
+            items = docs[:limit]
+            next_cursor = None
+            if has_next and items:
+                last_item = items[-1]
+                next_cursor = _encode_cursor(last_item["last_activity_at"], last_item["_id"])
+            return [chat_session_from_document(d) for d in items], next_cursor
+
         resolved_actor_id = actor_id or (actor.actor_id if isinstance(actor, ChatActor) else str(actor or "web-operator"))
         visibility_cond = or_(
             ChatSessionModel.kind == SessionKind.INCIDENT.value,
@@ -534,6 +726,24 @@ class SessionRepository:
     async def update_scope(
         self, session_id: str, scope: SessionScope, now: datetime
     ) -> ChatSession | None:
+        if isinstance(self.session, AsyncDatabase):
+            scope_type_val = scope.type.value if hasattr(scope.type, "value") else str(scope.type)
+            updated = await self.session.chat_sessions.find_one_and_update(
+                {"_id": session_id},
+                {
+                    "$set": {
+                        "scope_type": scope_type_val,
+                        "target_id": scope.target_id,
+                        "suite_id": scope.suite_id,
+                        "scenario_id": scope.scenario_id,
+                        "lab_run_id": scope.lab_run_id,
+                        "updated_at": _ensure_utc(now),
+                    }
+                },
+                return_document=ReturnDocument.AFTER,
+            )
+            return chat_session_from_document(updated) if updated else None
+
         model = await self.session.get(ChatSessionModel, session_id)
         if model is None:
             return None
@@ -547,6 +757,20 @@ class SessionRepository:
         return model.to_domain()
 
     async def archive(self, session_id: str, now: datetime) -> ChatSession | None:
+        if isinstance(self.session, AsyncDatabase):
+            updated = await self.session.chat_sessions.find_one_and_update(
+                {"_id": session_id},
+                {
+                    "$set": {
+                        "status": SessionStatus.ARCHIVED.value,
+                        "archive_after": _ensure_utc(now),
+                        "updated_at": _ensure_utc(now),
+                    }
+                },
+                return_document=ReturnDocument.AFTER,
+            )
+            return chat_session_from_document(updated) if updated else None
+
         model = await self.session.get(ChatSessionModel, session_id)
         if model is None:
             return None
@@ -557,6 +781,20 @@ class SessionRepository:
         return model.to_domain()
 
     async def activate(self, session_id: str, now: datetime) -> ChatSession | None:
+        if isinstance(self.session, AsyncDatabase):
+            updated = await self.session.chat_sessions.find_one_and_update(
+                {"_id": session_id},
+                {
+                    "$set": {
+                        "status": SessionStatus.ACTIVE.value,
+                        "archive_after": None,
+                        "updated_at": _ensure_utc(now),
+                    }
+                },
+                return_document=ReturnDocument.AFTER,
+            )
+            return chat_session_from_document(updated) if updated else None
+
         model = await self.session.get(ChatSessionModel, session_id)
         if model is None:
             return None
@@ -567,6 +805,20 @@ class SessionRepository:
         return model.to_domain()
 
     async def close(self, session_id: str, now: datetime) -> ChatSession | None:
+        if isinstance(self.session, AsyncDatabase):
+            updated = await self.session.chat_sessions.find_one_and_update(
+                {"_id": session_id},
+                {
+                    "$set": {
+                        "status": SessionStatus.CLOSED.value,
+                        "closed_at": _ensure_utc(now),
+                        "updated_at": _ensure_utc(now),
+                    }
+                },
+                return_document=ReturnDocument.AFTER,
+            )
+            return chat_session_from_document(updated) if updated else None
+
         model = await self.session.get(ChatSessionModel, session_id)
         if model is None:
             return None
@@ -581,6 +833,24 @@ class SessionRepository:
 
         Reactivates archived ad-hoc sessions. Raises SessionClosedError or SessionNotFoundError.
         """
+        if isinstance(self.session, AsyncDatabase):
+            doc = await self.session.chat_sessions.find_one({"_id": session_id})
+            if not doc:
+                raise SessionNotFoundError(f"Session {session_id} not found")
+            sess = chat_session_from_document(doc)
+            if sess.status is SessionStatus.CLOSED:
+                raise SessionClosedError(audit_url=f"/assistant/{session_id}")
+            if sess.kind is SessionKind.ADHOC and sess.created_by_actor_id != actor.actor_id:
+                raise SessionNotFoundError(f"Session {session_id} not accessible to actor {actor.actor_id}")
+            if sess.status is SessionStatus.ARCHIVED:
+                sess.status = SessionStatus.ACTIVE
+                sess.updated_at = datetime.now(timezone.utc)
+                await self.session.chat_sessions.update_one(
+                    {"_id": session_id},
+                    {"$set": {"status": SessionStatus.ACTIVE.value, "updated_at": _ensure_utc(sess.updated_at)}},
+                )
+            return sess
+
         model = await self.session.get(ChatSessionModel, session_id)
         if model is None:
             raise SessionNotFoundError(f"Session {session_id} not found")
@@ -599,6 +869,10 @@ class SessionRepository:
         return model.to_domain()
 
     async def append_message(self, message: ChatMessage) -> None:
+        if self._msg_repo is not None:
+            await self._msg_repo.append_message(message)
+            return
+
         model = ChatMessageModel.from_domain(message)
         self.session.add(model)
         session_model = await self.session.get(ChatSessionModel, message.session_id)
@@ -618,6 +892,15 @@ class SessionRepository:
         now: datetime,
     ) -> ChatMessage:
         """Persist a user input message and immediately append its public user_message event."""
+        if self._msg_repo is not None:
+            return await self._msg_repo.add_user_message(
+                session=session,
+                run_id=run_id,
+                actor=actor,
+                content=content,
+                now=now,
+            )
+
         msg_id = str(uuid4())
         msg = ChatMessage(
             id=msg_id,
@@ -666,6 +949,17 @@ class SessionRepository:
         now: datetime,
     ) -> ChatSessionEvent:
         """Lock session, increment sequence monotonically, and persist event."""
+        if self._msg_repo is not None:
+            return await self._msg_repo.append_event(
+                session_id=session_id,
+                run_id=run_id,
+                event_type=event_type,
+                payload=payload,
+                actor_source=actor_source,
+                actor_id=actor_id,
+                now=now,
+            )
+
         session_model = await self.session.scalar(
             select(ChatSessionModel).where(ChatSessionModel.id == session_id).with_for_update()
         )
@@ -698,6 +992,14 @@ class SessionRepository:
         limit: int = 100,
         after_sequence: int | None = None,
     ) -> list[ChatSessionEvent]:
+        if self._msg_repo is not None:
+            return await self._msg_repo.list_events(
+                session_id=session_id,
+                after=after,
+                limit=limit,
+                after_sequence=after_sequence,
+            )
+
         seq_after = after_sequence if after_sequence is not None else after
         stmt = (
             select(ChatSessionEventModel)
@@ -714,6 +1016,13 @@ class SessionRepository:
     async def load_history(
         self, session_id: str, limit: int = 20, before_message_id: str | None = None
     ) -> list[ChatHistoryMessage]:
+        if self._msg_repo is not None:
+            return await self._msg_repo.load_history(
+                session_id=session_id,
+                limit=limit,
+                before_message_id=before_message_id,
+            )
+
         stmt = select(ChatMessageModel).where(ChatMessageModel.session_id == session_id)
         if before_message_id is not None:
             target_msg = await self.session.get(ChatMessageModel, before_message_id)
@@ -747,6 +1056,49 @@ class SessionRepository:
 
         Reclaims crashed runs whose lease has expired. Raises SessionBusyError or SessionClosedError.
         """
+        if isinstance(self.session, AsyncDatabase):
+            sess_doc = await self.session.chat_sessions.find_one({"_id": session_id})
+            if sess_doc is None:
+                raise SessionNotFoundError(f"Session {session_id} not found")
+            if sess_doc.get("status") == SessionStatus.CLOSED.value:
+                raise SessionClosedError(audit_url=f"/assistant/{session_id}")
+
+            active_run = await self.session.chat_runs.find_one({
+                "session_id": session_id,
+                "state": ChatRunState.RUNNING.value,
+            })
+            if active_run is not None:
+                expires_at = _ensure_utc(active_run.get("lease_expires_at"))
+                if expires_at and expires_at > now:
+                    raise SessionBusyError(active_run["_id"])
+                # Reclaim expired run
+                await self.session.chat_runs.update_one(
+                    {"_id": active_run["_id"]},
+                    {
+                        "$set": {
+                            "state": ChatRunState.CANCELLED.value,
+                            "error_code": "LEASE_EXPIRED",
+                            "completed_at": _ensure_utc(now),
+                        }
+                    },
+                )
+
+            run_id = str(uuid4())
+            claim_token = str(uuid4())
+            lease_expires_at = now + timedelta(seconds=lease_seconds)
+            run = ChatRun(
+                id=run_id,
+                session_id=session_id,
+                input_message_id=None,
+                state=ChatRunState.RUNNING,
+                claim_token=claim_token,
+                claimed_by=actor_id,
+                lease_expires_at=lease_expires_at,
+                started_at=now,
+            )
+            await self.session.chat_runs.insert_one(chat_run_to_document(run))
+            return ChatRunClaim(run=run)
+
         session_model = await self.session.scalar(
             select(ChatSessionModel).where(ChatSessionModel.id == session_id).with_for_update()
         )
@@ -801,8 +1153,28 @@ class SessionRepository:
         state: ChatRunState,
         now: datetime,
         error_code: str | None = None,
+        llm_execution: dict[str, Any] | None = None,
     ) -> bool:
         """Finish a run conditionally on matching claim_token (fencing token)."""
+        if isinstance(self.session, AsyncDatabase):
+            state_val = state.value if hasattr(state, "value") else str(state)
+            update_fields: dict[str, Any] = {
+                "state": state_val,
+                "completed_at": _ensure_utc(now),
+                "error_code": error_code,
+            }
+            if llm_execution is not None:
+                update_fields["llm_execution"] = llm_execution
+            result = await self.session.chat_runs.update_one(
+                {
+                    "_id": run_id,
+                    "claim_token": claim_token,
+                    "state": ChatRunState.RUNNING.value,
+                },
+                {"$set": update_fields},
+            )
+            return result.modified_count > 0
+
         run_model = await self.session.scalar(
             select(ChatRunModel).where(ChatRunModel.id == run_id).with_for_update()
         )
@@ -816,11 +1188,29 @@ class SessionRepository:
         run_model.state = state.value if hasattr(state, "value") else str(state)
         run_model.completed_at = now
         run_model.error_code = error_code
+        if llm_execution is not None:
+            run_model.llm_execution = llm_execution
         await self.session.flush()
         return True
 
     async def recover_expired_runs(self, now: datetime) -> int:
         """Mark all expired running runs as CANCELLED."""
+        if isinstance(self.session, AsyncDatabase):
+            result = await self.session.chat_runs.update_many(
+                {
+                    "state": ChatRunState.RUNNING.value,
+                    "lease_expires_at": {"$lte": _ensure_utc(now)},
+                },
+                {
+                    "$set": {
+                        "state": ChatRunState.CANCELLED.value,
+                        "error_code": "LEASE_EXPIRED",
+                        "completed_at": _ensure_utc(now),
+                    }
+                },
+            )
+            return result.modified_count
+
         stmt = (
             select(ChatRunModel)
             .where(
@@ -846,6 +1236,50 @@ class SessionRepository:
         notification_thread_id: str | None,
         now: datetime,
     ) -> ChatChannelBinding:
+        if isinstance(self.session, AsyncDatabase):
+            query = {
+                "channel": "TELEGRAM",
+                "external_chat_id": str(chat_id),
+                "external_message_id": str(message_id),
+            }
+            existing = await self.session.chat_channel_bindings.find_one(query)
+            if existing is not None:
+                await self.session.chat_channel_bindings.update_one(
+                    {"_id": existing["_id"]},
+                    {
+                        "$set": {
+                            "session_id": session_id,
+                            "binding_kind": kind.value if hasattr(kind, "value") else str(kind),
+                            "notification_thread_id": notification_thread_id,
+                            "created_at": now,
+                        }
+                    },
+                )
+                binding_id = existing["_id"]
+            else:
+                binding_id = str(uuid4())
+                doc = {
+                    "_id": binding_id,
+                    "session_id": session_id,
+                    "channel": "TELEGRAM",
+                    "external_chat_id": str(chat_id),
+                    "external_message_id": str(message_id),
+                    "binding_kind": kind.value if hasattr(kind, "value") else str(kind),
+                    "notification_thread_id": notification_thread_id,
+                    "created_at": now,
+                }
+                await self.session.chat_channel_bindings.insert_one(doc)
+            return ChatChannelBinding(
+                id=binding_id,
+                session_id=session_id,
+                channel="TELEGRAM",
+                external_chat_id=str(chat_id),
+                external_message_id=str(message_id),
+                binding_kind=kind,
+                notification_thread_id=notification_thread_id,
+                created_at=now,
+            )
+
         stmt = select(ChatChannelBindingModel).where(
             ChatChannelBindingModel.channel == "TELEGRAM",
             ChatChannelBindingModel.external_chat_id == str(chat_id),
@@ -877,6 +1311,25 @@ class SessionRepository:
     async def resolve_binding(
         self, chat_id: str, message_id: str
     ) -> ChatChannelBinding | None:
+        if isinstance(self.session, AsyncDatabase):
+            doc = await self.session.chat_channel_bindings.find_one({
+                "channel": "TELEGRAM",
+                "external_chat_id": str(chat_id),
+                "external_message_id": str(message_id),
+            })
+            if not doc:
+                return None
+            return ChatChannelBinding(
+                id=doc["_id"],
+                session_id=doc["session_id"],
+                channel=doc["channel"],
+                external_chat_id=doc["external_chat_id"],
+                external_message_id=doc["external_message_id"],
+                binding_kind=BindingKind(doc["binding_kind"]),
+                notification_thread_id=doc.get("notification_thread_id"),
+                created_at=doc["created_at"],
+            )
+
         stmt = select(ChatChannelBindingModel).where(
             ChatChannelBindingModel.channel == "TELEGRAM",
             ChatChannelBindingModel.external_chat_id == str(chat_id),
@@ -886,6 +1339,14 @@ class SessionRepository:
         return model.to_domain() if model else None
 
     async def is_session_bound_to_chat(self, session_id: str, chat_id: str) -> bool:
+        if isinstance(self.session, AsyncDatabase):
+            count = await self.session.chat_channel_bindings.count_documents({
+                "session_id": session_id,
+                "channel": "TELEGRAM",
+                "external_chat_id": str(chat_id),
+            })
+            return count > 0
+
         stmt = select(
             exists().where(
                 ChatChannelBindingModel.session_id == session_id,
@@ -898,6 +1359,10 @@ class SessionRepository:
     async def claim_due_incident_closures(
         self, worker_id: str, now: datetime, lease_seconds: int = 300, limit: int = 10
     ) -> list[IncidentCase]:
+        if self._maint_repo is not None:
+            return await self._maint_repo.claim_due_incident_closures(
+                worker_id=worker_id, now=now, lease_seconds=lease_seconds, limit=limit
+            )
         return await IncidentRepository(self.session).claim_due_incident_closures(
             worker_id=worker_id, now=now, lease_seconds=lease_seconds, limit=limit
         )
@@ -905,6 +1370,13 @@ class SessionRepository:
     async def close_incident_atomic(
         self, incident_id: str, claim_token: str, now: datetime, recovery_proof: Any | None = None
     ) -> bool:
+        if self._maint_repo is not None:
+            return await self._maint_repo.close_incident_atomic(
+                incident_id=incident_id,
+                claim_token=claim_token,
+                now=now,
+                recovery_proof=recovery_proof,
+            )
         """Close a RECOVERY_PENDING incident under its claim lease.
 
         ``recovery_proof`` (``aiops_its.detection.smart.recovery.RecoveryProof``,
@@ -1030,6 +1502,12 @@ class SessionRepository:
     async def defer_incident_closure(
         self, incident_id: str, claim_token: str, defer_until: datetime
     ) -> bool:
+        if self._maint_repo is not None:
+            return await self._maint_repo.defer_incident_closure(
+                incident_id=incident_id,
+                claim_token=claim_token,
+                defer_until=defer_until,
+            )
         """Release a held closure claim and push ``close_after`` out to ``defer_until``.
 
         Used when a smart-detector incident's ``RecoveryProof`` is
@@ -1060,6 +1538,10 @@ class SessionRepository:
     async def claim_due_archives(
         self, worker_id: str, now: datetime, lease_seconds: int = 300, limit: int = 10
     ) -> list[ChatSession]:
+        if self._maint_repo is not None:
+            return await self._maint_repo.claim_due_archives(
+                worker_id=worker_id, now=now, lease_seconds=lease_seconds, limit=limit
+            )
         stmt = (
             select(ChatSessionModel)
             .where(
@@ -1090,6 +1572,10 @@ class SessionRepository:
     async def complete_archive(
         self, session_id: str, claim_token: str, now: datetime
     ) -> bool:
+        if self._maint_repo is not None:
+            return await self._maint_repo.complete_archive(
+                session_id=session_id, claim_token=claim_token, now=now
+            )
         stmt = (
             select(ChatSessionModel)
             .where(
@@ -1113,6 +1599,10 @@ class SessionRepository:
     async def claim_pending_titles(
         self, worker_id: str, now: datetime, lease_seconds: int = 300, limit: int = 10
     ) -> list[ChatSession]:
+        if self._maint_repo is not None:
+            return await self._maint_repo.claim_pending_titles(
+                worker_id=worker_id, now=now, lease_seconds=lease_seconds, limit=limit
+            )
         stmt = (
             select(ChatSessionModel)
             .where(
@@ -1145,8 +1635,18 @@ class SessionRepository:
         return claimed
 
     async def complete_title(
-        self, session_id: str, claim_token: str, title: str, source: TitleSource, now: datetime
+        self, session_id: str, claim_token: str, title: str, source: TitleSource, now: datetime,
+        llm_title_execution: dict[str, Any] | None = None,
     ) -> bool:
+        if self._maint_repo is not None:
+            return await self._maint_repo.complete_title(
+                session_id=session_id,
+                claim_token=claim_token,
+                title=title,
+                source=source,
+                now=now,
+                llm_title_execution=llm_title_execution,
+            )
         stmt = (
             select(ChatSessionModel)
             .where(
@@ -1159,6 +1659,8 @@ class SessionRepository:
         if model is None:
             return False
         model.title = title
+        if llm_title_execution is not None:
+            model.llm_title_execution = llm_title_execution
         model.title_source = source.value if hasattr(source, "value") else str(source)
         model.title_state = TitleState.READY.value
         model.claim_token = None
@@ -1177,7 +1679,19 @@ class SessionRepository:
         max_attempts: int = 3,
         retry_delay_seconds: int = 30,
         fallback_title: str | None = None,
+        llm_title_execution: dict[str, Any] | None = None,
     ) -> bool:
+        if self._maint_repo is not None:
+            return await self._maint_repo.retry_title(
+                session_id=session_id,
+                claim_token=claim_token,
+                now=now,
+                error_code=error_code,
+                max_attempts=max_attempts,
+                retry_delay_seconds=retry_delay_seconds,
+                fallback_title=fallback_title,
+                llm_title_execution=llm_title_execution,
+            )
         stmt = (
             select(ChatSessionModel)
             .where(
@@ -1190,6 +1704,8 @@ class SessionRepository:
         if model is None:
             return False
         model.title_attempt += 1
+        if llm_title_execution is not None:
+            model.llm_title_execution = llm_title_execution
         model.claim_token = None
         model.claimed_by = None
         model.lease_expires_at = None
@@ -1208,6 +1724,8 @@ class SessionRepository:
         return True
 
     async def recover_expired_maintenance_claims(self, now: datetime) -> int:
+        if self._maint_repo is not None:
+            return await self._maint_repo.recover_expired_maintenance_claims(now)
         recovered = 0
         inc_stmt = (
             select(IncidentCaseModel)
@@ -1245,31 +1763,22 @@ class SessionRepository:
         return recovered
 
     async def next_maintenance_due_at(self) -> datetime | None:
-        from sqlalchemy import func
-
-        inc_min = await self.session.scalar(
-            select(func.min(IncidentCaseModel.close_after)).where(
-                IncidentCaseModel.status == IncidentStatus.RECOVERY_PENDING.value
-            )
-        )
-        sess_archive_min = await self.session.scalar(
-            select(func.min(ChatSessionModel.archive_after)).where(
-                ChatSessionModel.kind == SessionKind.ADHOC.value,
-                ChatSessionModel.status == SessionStatus.ACTIVE.value,
-            )
-        )
-        sess_title_min = await self.session.scalar(
-            select(func.min(ChatSessionModel.title_available_at)).where(
-                ChatSessionModel.title_state.in_([
-                    TitleState.PENDING.value,
-                    TitleState.RETRYING.value,
-                ])
-            )
-        )
-        candidates = [t for t in (inc_min, sess_archive_min, sess_title_min) if t is not None]
-        return min(candidates) if candidates else None
+        if self._maint_repo is not None:
+            return await self._maint_repo.next_maintenance_due_at()
+        return None
 
     async def get_first_turn(self, session_id: str) -> tuple[str | None, str | None]:
+        if isinstance(self.session, AsyncDatabase):
+            user_doc = await self.session.chat_messages.find_one(
+                {"session_id": session_id, "role": MessageRole.USER.value},
+                sort=[("created_at", 1), ("_id", 1)],
+            )
+            asst_doc = await self.session.chat_messages.find_one(
+                {"session_id": session_id, "role": MessageRole.ASSISTANT.value},
+                sort=[("created_at", 1), ("_id", 1)],
+            )
+            return (user_doc.get("content") if user_doc else None, asst_doc.get("content") if asst_doc else None)
+
         user_stmt = (
             select(ChatMessageModel.content)
             .where(

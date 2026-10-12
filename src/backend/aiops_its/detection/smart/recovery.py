@@ -21,13 +21,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Any, Optional, Union
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
+select = None
+AsyncSession = Any
 from aiops_its.alerts.persistence import AlertRecordModel
-from aiops_its.chat_sessions.persistence import IncidentAlertModel
+IncidentAlertModel = None
 from aiops_its.detection.smart.models import AlarmPhase
 from aiops_its.detection.smart.repository import MonitorIdentity, SmartMonitorRepository
 
@@ -83,24 +82,56 @@ class RecoveryProof:
         return self.reason != "no_smart_alerts"
 
 
+from pymongo.asynchronous.database import AsyncDatabase
+
+
 class SmartRecoveryGate:
     """Reads smart-monitor state to decide whether an incident may close."""
 
     def __init__(
         self,
-        session: AsyncSession,
+        session_or_db: Union[AsyncSession, AsyncDatabase],
         *,
         required_normal_streak: int = DEFAULT_REQUIRED_NORMAL_STREAK,
         max_state_age_seconds: float = DEFAULT_MAX_STATE_AGE_SECONDS,
     ) -> None:
-        self.session = session
-        self._repo = SmartMonitorRepository(session)
+        if isinstance(session_or_db, AsyncDatabase):
+            self.db: Optional[AsyncDatabase] = session_or_db
+            self.session: Optional[AsyncSession] = None
+        else:
+            self.session = session_or_db
+            self.db = None
+        self._repo = SmartMonitorRepository(session_or_db)
         self.required_normal_streak = required_normal_streak
         self.max_state_age_seconds = max_state_age_seconds
 
     async def smart_identities(self, incident_id: str) -> list[MonitorIdentity]:
         """The deduplicated, canonically-ordered set of smart monitor identities for this incident's alerts."""
+        if self.db is not None:
+            return await self._smart_identities_mongo(incident_id)
+        return await self._smart_identities_sql(incident_id)
 
+    async def _smart_identities_mongo(self, incident_id: str) -> list[MonitorIdentity]:
+        inc = await self.db.incidents.find_one({"_id": incident_id})
+        alert_ids = list(inc.get("alert_ids", [])) if inc else []
+        identities: dict[tuple, MonitorIdentity] = {}
+        if alert_ids:
+            cursor = self.db.alerts.find({"_id": {"$in": alert_ids}})
+            async for row in cursor:
+                labels = row.get("labels") or {}
+                if str(labels.get("detector", "")).strip().lower() != "smart":
+                    continue
+                try:
+                    values = {name: str(labels[name]) for name in _IDENTITY_LABELS}
+                except KeyError:
+                    continue
+                if not all(values.values()):
+                    continue
+                identity = MonitorIdentity(**values)
+                identities[tuple(values[name] for name in _IDENTITY_LABELS)] = identity
+        return [identities[key] for key in sorted(identities)]
+
+    async def _smart_identities_sql(self, incident_id: str) -> list[MonitorIdentity]:
         stmt = (
             select(AlertRecordModel)
             .join(IncidentAlertModel, IncidentAlertModel.alert_id == AlertRecordModel.id)

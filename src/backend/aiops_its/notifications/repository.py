@@ -1,9 +1,23 @@
-from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
-import uuid
-from sqlalchemy import func, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
+"""Transactional repository for notification attempts and progressive threads on MongoDB."""
 
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import Any, Optional, Union
+import uuid
+
+from pymongo import ReturnDocument
+from pymongo.asynchronous.client_session import AsyncClientSession
+from pymongo.asynchronous.database import AsyncDatabase
+from pymongo.errors import DuplicateKeyError
+
+from aiops_its.notifications.documents import (
+    document_to_notification_attempt,
+    document_to_notification_thread,
+    ensure_utc,
+    notification_attempt_to_document,
+    notification_thread_to_document,
+)
 from aiops_its.notifications.domain import (
     NotificationAttempt,
     NotificationChannel,
@@ -11,57 +25,50 @@ from aiops_its.notifications.domain import (
     NotificationState,
     NotificationThread,
 )
-from aiops_its.notifications.persistence import (
-    NotificationAttemptModel,
-    NotificationThreadModel,
+from aiops_its.notifications.schema import (
+    NOTIFICATION_ATTEMPTS_COLLECTION,
+    NOTIFICATION_THREADS_COLLECTION,
 )
 
 DEFAULT_CLAIM_LEASE_SECONDS = 300
 
 
 class NotificationRepository:
-    def __init__(self, session: AsyncSession):
-        self.session = session
+    def __init__(self, session_or_db: Any):
+        self.db: Any = session_or_db
+        self.session: Any = None
+        self._attempts_col = self.db[NOTIFICATION_ATTEMPTS_COLLECTION]
+        self._threads_col = self.db[NOTIFICATION_THREADS_COLLECTION]
 
     async def get_by_id(self, attempt_id: str) -> Optional[NotificationAttempt]:
-        model = await self.session.get(NotificationAttemptModel, attempt_id)
-        return model.to_domain() if model else None
+        doc = await self._attempts_col.find_one({"_id": attempt_id})
+        return document_to_notification_attempt(doc) if doc else None
 
     async def get_by_dedup_key(self, dedup_key: str) -> Optional[NotificationAttempt]:
-        stmt = select(NotificationAttemptModel).where(NotificationAttemptModel.dedup_key == dedup_key)
-        result = await self.session.execute(stmt)
-        model = result.scalar_one_or_none()
-        if model is None:
+        doc = await self._attempts_col.find_one({"dedup_key": dedup_key})
+        if doc is None:
             parts = dedup_key.split(":")
             if len(parts) == 4:
                 channel, alert_id, run_id, version = parts
                 equiv_key = f"{channel}:{alert_id}:{run_id}:INITIAL:1:{version}"
-                stmt = select(NotificationAttemptModel).where(NotificationAttemptModel.dedup_key == equiv_key)
-                result = await self.session.execute(stmt)
-                model = result.scalar_one_or_none()
+                doc = await self._attempts_col.find_one({"dedup_key": equiv_key})
             elif len(parts) == 6:
                 channel, alert_id, run_id, _phase, _rev, version = parts
                 equiv_key = f"{channel}:{alert_id}:{run_id}:{version}"
-                stmt = select(NotificationAttemptModel).where(NotificationAttemptModel.dedup_key == equiv_key)
-                result = await self.session.execute(stmt)
-                model = result.scalar_one_or_none()
-        return model.to_domain() if model else None
+                doc = await self._attempts_col.find_one({"dedup_key": equiv_key})
+        return document_to_notification_attempt(doc) if doc else None
 
     async def get_by_alert_id(self, alert_id: str) -> Optional[NotificationAttempt]:
-        stmt = select(NotificationAttemptModel).where(NotificationAttemptModel.alert_id == alert_id).order_by(NotificationAttemptModel.created_at.desc()).limit(1)
-        result = await self.session.execute(stmt)
-        model = result.scalar_one_or_none()
-        return model.to_domain() if model else None
+        doc = await self._attempts_col.find_one(
+            {"alert_id": alert_id}, sort=[("created_at", -1)]
+        )
+        return document_to_notification_attempt(doc) if doc else None
 
     async def list_by_alert_id(self, alert_id: str) -> list[NotificationAttempt]:
-        """Return every channel receipt for an alert, newest first."""
-        stmt = (
-            select(NotificationAttemptModel)
-            .where(NotificationAttemptModel.alert_id == alert_id)
-            .order_by(NotificationAttemptModel.created_at.desc(), NotificationAttemptModel.id.desc())
+        cursor = self._attempts_col.find({"alert_id": alert_id}).sort(
+            [("created_at", -1), ("_id", -1)]
         )
-        result = await self.session.execute(stmt)
-        return [model.to_domain() for model in result.scalars().all()]
+        return [document_to_notification_attempt(doc) async for doc in cursor]
 
     async def claim_due(
         self,
@@ -69,82 +76,58 @@ class NotificationRepository:
         now: datetime,
         lease_seconds: int,
         limit: int,
+        session: AsyncClientSession | None = None,
     ) -> list[NotificationAttempt]:
-        stmt = (
-            select(NotificationAttemptModel)
-            .where(
-                NotificationAttemptModel.state.in_((
+        now_utc = ensure_utc(now) or datetime.now(timezone.utc)
+        filter_q = {
+            "state": {
+                "$in": [
                     NotificationState.PENDING.value,
                     NotificationState.RETRYING.value,
-                )),
-                NotificationAttemptModel.available_at <= now,
-            )
-            .order_by(
-                NotificationAttemptModel.available_at.asc(),
-                NotificationAttemptModel.created_at.asc(),
-                NotificationAttemptModel.id.asc(),
-            )
-            .limit(limit)
-            .with_for_update(skip_locked=True)
-        )
-        result = await self.session.execute(stmt)
-        models = list(result.scalars().all())
-        if not models:
-            return []
-
+                ]
+            },
+            "available_at": {"$lte": now_utc},
+        }
         claimed_items: list[NotificationAttempt] = []
-        for model in models:
+        for _ in range(limit):
             token = uuid.uuid4().hex
-            lease_expires = now + timedelta(seconds=lease_seconds)
-            next_attempt = model.attempt + 1
-            claimed = await self.session.execute(
-                update(NotificationAttemptModel)
-                .where(
-                    NotificationAttemptModel.id == model.id,
-                    NotificationAttemptModel.state.in_((
-                        NotificationState.PENDING.value,
-                        NotificationState.RETRYING.value,
-                    )),
-                )
-                .values(
-                    state=NotificationState.SENDING.value,
-                    claim_token=token,
-                    claimed_by=worker_id,
-                    claimed_at=now,
-                    lease_expires_at=lease_expires,
-                    attempt=next_attempt,
-                    updated_at=now,
-                )
+            lease_expires = now_utc + timedelta(seconds=lease_seconds)
+            doc = await self._attempts_col.find_one_and_update(
+                filter_q,
+                {
+                    "$set": {
+                        "state": NotificationState.SENDING.value,
+                        "claim_token": token,
+                        "claimed_by": worker_id,
+                        "claimed_at": now_utc,
+                        "lease_expires_at": lease_expires,
+                        "updated_at": now_utc,
+                    },
+                    "$inc": {"attempt": 1},
+                },
+                sort=[("available_at", 1), ("created_at", 1), ("_id", 1)],
+                return_document=ReturnDocument.AFTER,
+                session=session,
             )
-            if claimed.rowcount == 1:
-                self.session.expunge(model)
-                model.state = NotificationState.SENDING.value
-                model.claim_token = token
-                model.claimed_by = worker_id
-                model.claimed_at = now
-                model.lease_expires_at = lease_expires
-                model.attempt = next_attempt
-                model.updated_at = now
-                claimed_items.append(model.to_domain())
-
-        await self.session.commit()
+            if doc is None:
+                break
+            claimed_items.append(document_to_notification_attempt(doc))
         return claimed_items
 
     async def next_due_at(self) -> Optional[datetime]:
-        stmt = (
-            select(func.min(NotificationAttemptModel.available_at))
-            .where(
-                NotificationAttemptModel.state.in_((
-                    NotificationState.PENDING.value,
-                    NotificationState.RETRYING.value,
-                ))
-            )
+        doc = await self._attempts_col.find_one(
+            {
+                "state": {
+                    "$in": [
+                        NotificationState.PENDING.value,
+                        NotificationState.RETRYING.value,
+                    ]
+                }
+            },
+            sort=[("available_at", 1)],
+            projection={"available_at": 1},
         )
-        result = await self.session.execute(stmt)
-        val = result.scalar_one_or_none()
-        if val is not None and val.tzinfo is None:
-            return val.replace(tzinfo=timezone.utc)
-        return val
+        return ensure_utc(doc["available_at"]) if doc else None
 
     async def renew_lease(
         self,
@@ -152,43 +135,47 @@ class NotificationRepository:
         claim_token: str,
         now: datetime,
         lease_seconds: int,
+        session: AsyncClientSession | None = None,
     ) -> bool:
-        stmt = (
-            update(NotificationAttemptModel)
-            .where(
-                NotificationAttemptModel.id == work_id,
-                NotificationAttemptModel.claim_token == claim_token,
-                NotificationAttemptModel.state == NotificationState.SENDING.value,
-            )
-            .values(
-                lease_expires_at=now + timedelta(seconds=lease_seconds),
-                updated_at=now,
-            )
+        now_utc = ensure_utc(now) or datetime.now(timezone.utc)
+        res = await self._attempts_col.update_one(
+            {
+                "_id": work_id,
+                "claim_token": claim_token,
+                "state": NotificationState.SENDING.value,
+            },
+            {
+                "$set": {
+                    "lease_expires_at": now_utc + timedelta(seconds=lease_seconds),
+                    "updated_at": now_utc,
+                }
+            },
+            session=session,
         )
-        result = await self.session.execute(stmt)
-        await self.session.commit()
-        return (result.rowcount or 0) == 1
+        return res.modified_count == 1
 
-    async def recover_expired_leases(self, now: datetime) -> int:
-        stmt = (
-            update(NotificationAttemptModel)
-            .where(
-                NotificationAttemptModel.state == NotificationState.SENDING.value,
-                NotificationAttemptModel.lease_expires_at.is_not(None),
-                NotificationAttemptModel.lease_expires_at <= now,
-            )
-            .values(
-                state=NotificationState.PENDING.value,
-                claim_token=None,
-                claimed_by=None,
-                claimed_at=None,
-                lease_expires_at=None,
-                updated_at=now,
-            )
+    async def recover_expired_leases(
+        self, now: datetime, session: AsyncClientSession | None = None
+    ) -> int:
+        now_utc = ensure_utc(now) or datetime.now(timezone.utc)
+        res = await self._attempts_col.update_many(
+            {
+                "state": NotificationState.SENDING.value,
+                "lease_expires_at": {"$ne": None, "$lte": now_utc},
+            },
+            {
+                "$set": {
+                    "state": NotificationState.PENDING.value,
+                    "claim_token": None,
+                    "claimed_by": None,
+                    "claimed_at": None,
+                    "lease_expires_at": None,
+                    "updated_at": now_utc,
+                }
+            },
+            session=session,
         )
-        result = await self.session.execute(stmt)
-        await self.session.commit()
-        return result.rowcount or 0
+        return res.modified_count
 
     async def complete_attempt_fenced(
         self,
@@ -199,99 +186,47 @@ class NotificationRepository:
         provider_message_id: Optional[str] = None,
         last_error: Optional[str] = None,
         available_at: Optional[datetime] = None,
+        session: AsyncClientSession | None = None,
     ) -> bool:
+        now_utc = ensure_utc(now) or datetime.now(timezone.utc)
         values: dict[str, Any] = {
-            "state": state.value,
+            "state": state.value if isinstance(state, NotificationState) else str(state),
             "claim_token": None,
             "claimed_by": None,
             "claimed_at": None,
             "lease_expires_at": None,
-            "updated_at": now,
+            "updated_at": now_utc,
         }
         if provider_message_id is not None:
             values["provider_message_id"] = provider_message_id
         if last_error is not None:
             values["last_error"] = last_error
         if available_at is not None:
-            values["available_at"] = available_at
+            values["available_at"] = ensure_utc(available_at)
         elif state == NotificationState.RETRYING:
-            values["available_at"] = now
+            values["available_at"] = now_utc
 
-        stmt = (
-            update(NotificationAttemptModel)
-            .where(
-                NotificationAttemptModel.id == attempt_id,
-                NotificationAttemptModel.state == NotificationState.SENDING.value,
-                NotificationAttemptModel.claim_token == claim_token,
-            )
-            .values(**values)
+        res = await self._attempts_col.update_one(
+            {
+                "_id": attempt_id,
+                "state": NotificationState.SENDING.value,
+                "claim_token": claim_token,
+            },
+            {"$set": values},
+            session=session,
         )
-        result = await self.session.execute(stmt)
-        return (result.rowcount or 0) == 1
+        return res.modified_count == 1
 
     async def claim_next_pending(
         self, now: Optional[datetime] = None
     ) -> Optional[NotificationAttempt]:
-        """Claim and commit the oldest pending or retrying notification."""
-        current_time = now or datetime.now(timezone.utc)
-        stmt = (
-            select(NotificationAttemptModel)
-            .where(
-                NotificationAttemptModel.state.in_((
-                    NotificationState.PENDING.value,
-                    NotificationState.RETRYING.value,
-                )),
-                NotificationAttemptModel.available_at <= current_time,
-            )
-            .order_by(
-                NotificationAttemptModel.available_at.asc(),
-                NotificationAttemptModel.created_at.asc(),
-                NotificationAttemptModel.id.asc(),
-            )
-            .limit(1)
-            .with_for_update(skip_locked=True)
+        claimed = await self.claim_due(
+            worker_id="default-worker",
+            now=now or datetime.now(timezone.utc),
+            lease_seconds=DEFAULT_CLAIM_LEASE_SECONDS,
+            limit=1,
         )
-        result = await self.session.execute(stmt)
-        model = result.scalar_one_or_none()
-        if model is None:
-            return None
-
-        claimed_at = datetime.now(timezone.utc)
-        token = uuid.uuid4().hex
-        lease_expires = claimed_at + timedelta(seconds=DEFAULT_CLAIM_LEASE_SECONDS)
-        next_attempt = model.attempt + 1
-        claimed = await self.session.execute(
-            update(NotificationAttemptModel)
-            .where(
-                NotificationAttemptModel.id == model.id,
-                NotificationAttemptModel.state.in_((
-                    NotificationState.PENDING.value,
-                    NotificationState.RETRYING.value,
-                )),
-            )
-            .values(
-                state=NotificationState.SENDING.value,
-                updated_at=claimed_at,
-                claimed_at=claimed_at,
-                claim_token=token,
-                lease_expires_at=lease_expires,
-                attempt=next_attempt,
-            )
-        )
-        if claimed.rowcount != 1:
-            await self.session.rollback()
-            return None
-
-        self.session.expunge(model)
-        model.state = NotificationState.SENDING.value
-        model.updated_at = claimed_at
-        model.claimed_at = claimed_at
-        model.claim_token = token
-        model.lease_expires_at = lease_expires
-        model.attempt = next_attempt
-        attempt = model.to_domain()
-        await self.session.commit()
-        return attempt
+        return claimed[0] if claimed else None
 
     async def claim_oldest_pending(self) -> Optional[NotificationAttempt]:
         return await self.claim_next_pending()
@@ -303,180 +238,150 @@ class NotificationRepository:
         self,
         lease_seconds: int = DEFAULT_CLAIM_LEASE_SECONDS,
     ) -> int:
-        """Return abandoned Telegram sends to the pending queue."""
         cutoff = datetime.now(timezone.utc) - timedelta(seconds=lease_seconds)
-        recovered_at = datetime.now(timezone.utc)
-        result = await self.session.execute(
-            update(NotificationAttemptModel)
-            .where(
-                NotificationAttemptModel.state == NotificationState.SENDING.value,
-                (
-                    NotificationAttemptModel.claimed_at.is_(None)
-                    | (NotificationAttemptModel.claimed_at < cutoff)
-                ),
-            )
-            .values(
-                state=NotificationState.PENDING.value,
-                claimed_at=None,
-                updated_at=recovered_at,
-            )
-        )
-        await self.session.commit()
-        return result.rowcount or 0
+        return await self.recover_expired_leases(cutoff)
 
-    async def claim_by_id(self, attempt_id: str) -> Optional[NotificationAttempt]:
-        """Claim one pending/retrying attempt by id and commit the claim."""
-        stmt = (
-            select(NotificationAttemptModel)
-            .where(
-                NotificationAttemptModel.id == attempt_id,
-                NotificationAttemptModel.state.in_((
-                    NotificationState.PENDING.value,
-                    NotificationState.RETRYING.value,
-                )),
-            )
-            .with_for_update(skip_locked=True)
-        )
-        result = await self.session.execute(stmt)
-        model = result.scalar_one_or_none()
-        if model is None:
-            return None
-
-        claimed_at = datetime.now(timezone.utc)
+    async def claim_by_id(
+        self,
+        attempt_id: str,
+        session: AsyncClientSession | None = None,
+        *,
+        worker_id: str | None = None,
+        now: datetime | None = None,
+        lease_seconds: int = DEFAULT_CLAIM_LEASE_SECONDS,
+    ) -> Optional[NotificationAttempt]:
+        now = ensure_utc(now) or datetime.now(timezone.utc)
         token = uuid.uuid4().hex
-        lease_expires = claimed_at + timedelta(seconds=DEFAULT_CLAIM_LEASE_SECONDS)
-        next_attempt = model.attempt + 1
-        claimed = await self.session.execute(
-            update(NotificationAttemptModel)
-            .where(
-                NotificationAttemptModel.id == attempt_id,
-                NotificationAttemptModel.state.in_((
-                    NotificationState.PENDING.value,
-                    NotificationState.RETRYING.value,
-                )),
-            )
-            .values(
-                state=NotificationState.SENDING.value,
-                updated_at=claimed_at,
-                claimed_at=claimed_at,
-                claim_token=token,
-                lease_expires_at=lease_expires,
-                attempt=next_attempt,
-            )
+        lease_expires = now + timedelta(seconds=lease_seconds)
+
+        doc = await self._attempts_col.find_one_and_update(
+            {
+                "_id": attempt_id,
+                "state": {
+                    "$in": [
+                        NotificationState.PENDING.value,
+                        NotificationState.RETRYING.value,
+                    ]
+                },
+            },
+            {
+                "$set": {
+                    "state": NotificationState.SENDING.value,
+                    "updated_at": now,
+                    "claimed_at": now,
+                    "claim_token": token,
+                    "claimed_by": worker_id,
+                    "lease_expires_at": lease_expires,
+                },
+                "$inc": {"attempt": 1},
+            },
+            return_document=ReturnDocument.AFTER,
+            session=session,
         )
-        if claimed.rowcount != 1:
-            await self.session.rollback()
-            return None
+        return document_to_notification_attempt(doc) if doc else None
 
-        self.session.expunge(model)
-        model.state = NotificationState.SENDING.value
-        model.updated_at = claimed_at
-        model.claimed_at = claimed_at
-        model.claim_token = token
-        model.lease_expires_at = lease_expires
-        model.attempt = next_attempt
-        attempt = model.to_domain()
-        await self.session.commit()
-        return attempt
-
-    async def save(self, entity: NotificationAttempt) -> None:
-        existing = await self.session.get(NotificationAttemptModel, entity.id)
-        if existing:
-            existing.state = entity.state.value
-            existing.attempt = entity.attempt
-            existing.provider_message_id = entity.provider_message_id
-            existing.last_error = entity.last_error
-            existing.updated_at = entity.updated_at
-            existing.claimed_at = entity.claimed_at
-            existing.phase = entity.phase.value
-            existing.source_revision = entity.source_revision
-            existing.available_at = entity.available_at
-            existing.lease_expires_at = entity.lease_expires_at
-            existing.claim_token = entity.claim_token
-            existing.claimed_by = entity.claimed_by
+    async def save(
+        self,
+        entity: NotificationAttempt,
+        session: AsyncClientSession | None = None,
+    ) -> None:
+        doc = notification_attempt_to_document(entity)
+        existing = await self._attempts_col.find_one({"_id": entity.id}, session=session)
+        if existing is not None:
+            await self._attempts_col.replace_one({"_id": entity.id}, doc, session=session)
             return
 
-        # Dedup-key idempotency: a concurrent/retried insert must not create a
-        # second row for the same durable notification identity.
         existing_dedup = await self.get_by_dedup_key(entity.dedup_key)
         if existing_dedup is not None:
             return
 
-        model = NotificationAttemptModel(
-            id=entity.id,
-            channel=entity.channel.value,
-            alert_id=entity.alert_id,
-            run_id=entity.run_id,
-            dedup_key=entity.dedup_key,
-            state=entity.state.value,
-            attempt=entity.attempt,
-            provider_message_id=entity.provider_message_id,
-            last_error=entity.last_error,
-            created_at=entity.created_at,
-            updated_at=entity.updated_at,
-            claimed_at=entity.claimed_at,
-            phase=entity.phase.value,
-            source_revision=entity.source_revision,
-            available_at=entity.available_at,
-            lease_expires_at=entity.lease_expires_at,
-            claim_token=entity.claim_token,
-            claimed_by=entity.claimed_by,
-        )
-        self.session.add(model)
+        try:
+            await self._attempts_col.insert_one(doc, session=session)
+        except DuplicateKeyError:
+            pass
+
     async def get_thread(
         self, run_id: str, channel: NotificationChannel
     ) -> Optional[NotificationThread]:
-        stmt = select(NotificationThreadModel).where(
-            NotificationThreadModel.run_id == run_id,
-            NotificationThreadModel.channel == channel.value,
-        )
-        result = await self.session.execute(stmt)
-        model = result.scalar_one_or_none()
-        return model.to_domain() if model else None
+        chan_val = channel.value if isinstance(channel, NotificationChannel) else str(channel)
+        doc = await self._threads_col.find_one({"run_id": run_id, "channel": chan_val})
+        return document_to_notification_thread(doc) if doc else None
 
     async def get_thread_by_alert(
         self, alert_id: str, channel: NotificationChannel
     ) -> Optional[NotificationThread]:
-        stmt = (
-            select(NotificationThreadModel)
-            .where(
-                NotificationThreadModel.alert_id == alert_id,
-                NotificationThreadModel.channel == channel.value,
-            )
-            .order_by(NotificationThreadModel.created_at.desc())
-            .limit(1)
+        chan_val = channel.value if isinstance(channel, NotificationChannel) else str(channel)
+        doc = await self._threads_col.find_one(
+            {"alert_id": alert_id, "channel": chan_val},
+            sort=[("created_at", -1)],
         )
-        result = await self.session.execute(stmt)
-        model = result.scalar_one_or_none()
-        return model.to_domain() if model else None
+        return document_to_notification_thread(doc) if doc else None
 
-    async def save_thread(self, thread: NotificationThread) -> None:
-        stmt = select(NotificationThreadModel).where(
-            (NotificationThreadModel.id == thread.id)
-            | (
-                (NotificationThreadModel.run_id == thread.run_id)
-                & (NotificationThreadModel.channel == thread.channel.value)
-            )
+    async def save_thread(
+        self,
+        thread: NotificationThread,
+        session: AsyncClientSession | None = None,
+    ) -> None:
+        chan_val = (
+            thread.channel.value
+            if isinstance(thread.channel, NotificationChannel)
+            else str(thread.channel)
         )
-        result = await self.session.execute(stmt)
-        existing = result.scalar_one_or_none()
-        now = datetime.now(timezone.utc)
-        if existing:
-            existing.provider_message_id = thread.provider_message_id
-            existing.current_phase = thread.current_phase.value if thread.current_phase else None
-            existing.content_checksum = thread.content_checksum
-            existing.chat_id = thread.chat_id
-            existing.updated_at = thread.updated_at or now
-        else:
-            model = NotificationThreadModel.from_domain(thread)
-            self.session.add(model)
+        doc = notification_thread_to_document(thread)
+        await self._threads_col.replace_one(
+            {
+                "$or": [
+                    {"_id": thread.id},
+                    {"run_id": thread.run_id, "channel": chan_val},
+                ]
+            },
+            doc,
+            upsert=True,
+            session=session,
+        )
 
     async def supersede_pending_attempts(
         self,
-        run_id: str,
-        channel: NotificationChannel,
-        before_phase: NotificationPhase,
+        run_id: Optional[str] = None,
+        channel: Optional[NotificationChannel] = None,
+        before_phase: Optional[NotificationPhase] = None,
+        *,
+        alert_id: Optional[str] = None,
+        newer_than_revision: Optional[int] = None,
+        session: AsyncClientSession | None = None,
     ) -> int:
+        now = datetime.now(timezone.utc)
+        chan_val = (
+            channel.value
+            if isinstance(channel, NotificationChannel)
+            else (str(channel) if channel else None)
+        )
+
+        if alert_id is not None and newer_than_revision is not None:
+            query: dict[str, Any] = {
+                "alert_id": alert_id,
+                "source_revision": {"$lte": newer_than_revision},
+                "state": {
+                    "$in": [
+                        NotificationState.PENDING.value,
+                        NotificationState.RETRYING.value,
+                    ]
+                },
+            }
+            if chan_val is not None:
+                query["channel"] = chan_val
+            res = await self._attempts_col.update_many(
+                query,
+                {
+                    "$set": {
+                        "state": NotificationState.SUPERSEDED.value,
+                        "updated_at": now,
+                    }
+                },
+                session=session,
+            )
+            return res.modified_count
+
         if before_phase == NotificationPhase.RESOLVED:
             phases_to_supersede = [
                 NotificationPhase.INITIAL.value,
@@ -487,23 +392,24 @@ class NotificationRepository:
         else:
             return 0
 
-        now = datetime.now(timezone.utc)
-        stmt = (
-            update(NotificationAttemptModel)
-            .where(
-                NotificationAttemptModel.run_id == run_id,
-                NotificationAttemptModel.channel == channel.value,
-                NotificationAttemptModel.phase.in_(phases_to_supersede),
-                NotificationAttemptModel.state.in_((
-                    NotificationState.PENDING.value,
-                    NotificationState.RETRYING.value,
-                )),
-            )
-            .values(
-                state=NotificationState.SUPERSEDED.value,
-                updated_at=now,
-            )
+        res = await self._attempts_col.update_many(
+            {
+                "run_id": run_id,
+                "channel": chan_val,
+                "phase": {"$in": phases_to_supersede},
+                "state": {
+                    "$in": [
+                        NotificationState.PENDING.value,
+                        NotificationState.RETRYING.value,
+                    ]
+                },
+            },
+            {
+                "$set": {
+                    "state": NotificationState.SUPERSEDED.value,
+                    "updated_at": now,
+                }
+            },
+            session=session,
         )
-        result = await self.session.execute(stmt)
-        return result.rowcount or 0
-
+        return res.modified_count

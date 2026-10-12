@@ -10,6 +10,7 @@ from __future__ import annotations
 import inspect
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Mapping, Protocol, TYPE_CHECKING
+from aiops_its.platform_kernel.mongo import open_db
 
 from aiops_its.providers.contracts import (
     InvocationContext,
@@ -195,7 +196,7 @@ class DatabaseBindingResolver:
         )
         from aiops_its.integrations.repository import BindingRepository
 
-        async with self.session_factory() as session:
+        async with open_db(self.session_factory) as session:
             binding = await BindingRepository(session).get_active(capability.value)
             if binding is None:
                 return None

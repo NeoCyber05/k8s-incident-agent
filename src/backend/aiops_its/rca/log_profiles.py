@@ -7,7 +7,7 @@ parameter-sanitisation rules used by the evidence collector.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 import json
@@ -40,7 +40,7 @@ _RAW_JSON_SECRET_RE = re.compile(
 )
 _RAW_KEY_VALUE_SECRET_RE = re.compile(
     r"(?i)((?:password|secret|token|access[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key|authorization|apikey|api[_-]?key)\s*[:=]\s*)"
-    r"(?:\"[^\"]*\"|'[^']*'|[^,;}]+)"
+    r"(?:\"[^\"]*\"|'[^']*'|[^\s,;}\"']+)"
 )
 _RAW_BEARER_RE = re.compile(r"(?i)\bbearer\s+[^\s,\"'}]+")
 _STATIC_LOG_TYPE_SELECTOR_RE = re.compile(
@@ -321,6 +321,48 @@ def _normalise_templates(raw_templates: Any, log_type: str) -> Dict[str, str]:
     return templates
 
 
+MAX_MULTILINE_LINES = 500
+MAX_MULTILINE_PATTERN_CHARS = 2048
+
+
+@dataclass(frozen=True)
+class MultilineSpec:
+    """How a shipper groups physical lines into one record before Loki stores it."""
+
+    first_line_pattern: str
+    max_lines: int = 200
+
+    def __post_init__(self) -> None:
+        pattern = self.first_line_pattern
+        if not isinstance(pattern, str) or not pattern or len(pattern) > MAX_MULTILINE_PATTERN_CHARS:
+            raise _configuration_error(
+                "multiline.first_line_pattern must be a non-empty string of at most "
+                f"{MAX_MULTILINE_PATTERN_CHARS} characters"
+            )
+        _validate_re2_expression(pattern, "multiline")
+        try:
+            re.compile(pattern)
+        except re.error as exc:
+            raise _configuration_error(f"multiline.first_line_pattern is invalid: {exc}") from exc
+        max_lines = self.max_lines
+        if isinstance(max_lines, bool) or not isinstance(max_lines, int) or not 1 <= max_lines <= MAX_MULTILINE_LINES:
+            raise _configuration_error(
+                f"multiline.max_lines must be an integer between 1 and {MAX_MULTILINE_LINES}"
+            )
+
+    @classmethod
+    def from_mapping(cls, raw: Any) -> "MultilineSpec":
+        if not isinstance(raw, Mapping):
+            raise _configuration_error("multiline must be a mapping")
+        unknown = set(raw) - {"first_line_pattern", "max_lines"}
+        if unknown:
+            raise _configuration_error(f"multiline has unrecognized fields: {sorted(unknown)}")
+        return cls(first_line_pattern=raw.get("first_line_pattern"), max_lines=raw.get("max_lines", 200))
+
+    def as_dict(self) -> Dict[str, Any]:
+        return {"first_line_pattern": self.first_line_pattern, "max_lines": self.max_lines}
+
+
 @dataclass(frozen=True)
 class LogProfile:
     """One validated log parser and its profile-owned Loki queries."""
@@ -332,6 +374,7 @@ class LogProfile:
     parser_expression: Optional[str] = None
     severity_mapping: Dict[str, str] = field(default_factory=dict)
     metadata: Dict[str, Any] = field(default_factory=dict, compare=False)
+    multiline: Optional[MultilineSpec] = None
     _compiled_expression: Optional[Pattern[str]] = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -416,7 +459,26 @@ class LogProfile:
                     f"the {self.parser!r} parser pipeline"
                 )
         object.__setattr__(self, "query_templates", templates)
+        if self.multiline is not None and not isinstance(self.multiline, MultilineSpec):
+            object.__setattr__(self, "multiline", MultilineSpec.from_mapping(self.multiline))
         object.__setattr__(self, "metadata", dict(self.metadata or {}))
+
+    def extract(self, raw_line: str) -> Optional[Dict[str, Any]]:
+        """Parser output for one line, or None when the line does not match this parser."""
+        raw_text = raw_line if isinstance(raw_line, str) else str(raw_line)
+        if self.parser == "json":
+            try:
+                decoded = json.loads(raw_text)
+            except (TypeError, json.JSONDecodeError):
+                return None
+            return dict(decoded) if isinstance(decoded, Mapping) else None
+        if self.parser == "logfmt":
+            return _parse_logfmt(raw_text) or None
+        if self.parser in {"regexp", "pattern"}:
+            expression = self._compiled_expression
+            match = expression.search(raw_text) if expression else None
+            return match.groupdict() if match else None
+        return {}
 
     def parse(
         self,
@@ -427,21 +489,7 @@ class LogProfile:
         """Parse one Loki line into the stable semantic log shape."""
         raw_text = raw_line if isinstance(raw_line, str) else str(raw_line)
         stream_labels = dict(labels or {})
-        parsed: Dict[str, Any] = {}
-
-        if self.parser == "json":
-            try:
-                decoded = json.loads(raw_text)
-                if isinstance(decoded, Mapping):
-                    parsed = dict(decoded)
-            except (TypeError, json.JSONDecodeError):
-                parsed = {}
-        elif self.parser == "logfmt":
-            parsed = _parse_logfmt(raw_text)
-        elif self.parser in {"regexp", "pattern"}:
-            expression = self._compiled_expression
-            match = expression.search(raw_text) if expression else None
-            parsed = match.groupdict() if match else {}
+        parsed: Dict[str, Any] = self.extract(raw_text) or {}
 
         def semantic_value(name: str) -> Any:
             source_name = self.field_mapping.get(name)
@@ -595,6 +643,31 @@ class LogProfileRegistry:
     def from_yaml(cls, path: str | Path) -> "LogProfileRegistry":
         return load_log_profiles(path)
 
+    @classmethod
+    def merged(
+        cls,
+        builtin: "LogProfileRegistry",
+        custom: Iterable[LogProfile],
+        service_bindings: Mapping[str, str],
+    ) -> "LogProfileRegistry":
+        """Built-in profiles plus operator profiles; built-ins and their service defaults win."""
+        profiles = dict(builtin.profiles)
+        for profile in custom:
+            if profile.log_type in builtin.profiles:
+                raise _configuration_error(
+                    f"custom profile {profile.log_type!r} collides with a built-in profile"
+                )
+            if profile.log_type in profiles:
+                raise _configuration_error(f"duplicate custom profile {profile.log_type!r}")
+            profiles[profile.log_type] = profile
+        service_defaults = dict(service_bindings)
+        service_defaults.update(builtin.service_defaults)
+        return cls(
+            profiles=profiles,
+            service_defaults=service_defaults,
+            default_log_type=builtin.default_log_type,
+        )
+
     def get(self, log_type: str) -> Optional[LogProfile]:
         return self.profiles.get(log_type)
 
@@ -667,6 +740,7 @@ def _profile_from_mapping(raw_profile: Any) -> LogProfile:
         "field_mapping",
         "severity_mapping",
         "query_templates",
+        "multiline",
     }
     unknown_keys = set(raw_profile) - allowed_keys
     if unknown_keys:
@@ -687,6 +761,7 @@ def _profile_from_mapping(raw_profile: Any) -> LogProfile:
         query_templates=templates,
         parser_expression=raw_profile.get("parser_expression"),
         severity_mapping=raw_profile.get("severity_mapping", {}),
+        multiline=raw_profile.get("multiline"),
     )
 
 
@@ -761,3 +836,30 @@ def default_log_profiles_path() -> Path:
     if cwd_candidate.exists():
         return cwd_candidate
     return repo_candidate
+
+
+def configured_log_profiles_path() -> Path:
+    """LOG_PROFILES_PATH when set, else the repository default."""
+    from aiops_its.platform_kernel.config import settings
+
+    configured = getattr(settings, "LOG_PROFILES_PATH", None)
+    if isinstance(configured, str) and configured.strip():
+        return Path(configured)
+    return default_log_profiles_path()
+
+
+def profile_from_mapping(raw_profile: Any) -> LogProfile:
+    """Validate one profile mapping (a YAML entry or the profile fields of a stored document)."""
+    return _profile_from_mapping(raw_profile)
+
+
+def redact_raw_text(raw_line: str) -> str:
+    return _redact_raw_text(raw_line)
+
+
+def parse_logfmt(raw_line: str) -> Dict[str, Any]:
+    return _parse_logfmt(raw_line)
+
+
+def sanitize_label_value(value: Any, name: str) -> str:
+    return _sanitize_label_value(value, name)
