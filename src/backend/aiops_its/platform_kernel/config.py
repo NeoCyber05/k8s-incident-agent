@@ -24,9 +24,10 @@ class Settings(BaseSettings):
     GALA_RWR_TOLERANCE: float = Field(default=1e-8, gt=0, allow_inf_nan=False)
     GALA_RWR_MAX_ITERATIONS: int = Field(default=100, ge=1)
     GALA_RWR_MASS_TOLERANCE: float = Field(default=1e-12, gt=0, allow_inf_nan=False)
-    GALA_RRF_EPSILON: float = Field(default=60, gt=0, allow_inf_nan=False)
+    GALA_INVESTIGATION_MODE: Literal["direct_synthesis", "graph_investigator"] = "direct_synthesis"
+    GALA_MAX_NULL_RATIO: float = 0.2
     GALA_MODALITY_WEIGHTS: dict[str, float] = Field(
-        default_factory=lambda: {"baro": 1 / 3, "fcadl": 1 / 3, "strix": 1 / 3}
+        default_factory=lambda: {"fcadl": 0.5, "strix": 0.5}
     )
     GALA_GRAPH_DEPTH: int = Field(default=2, ge=0, le=5)
     GALA_GRAPH_DEPTH_MAX: int = Field(default=5, ge=1, le=5)
@@ -50,9 +51,23 @@ class Settings(BaseSettings):
     GALA_WHOLE_RUN_TIMEOUT_SECONDS: float = Field(default=240, gt=0, le=300, allow_inf_nan=False)
     GALA_MAX_TOTAL_TOKENS: int = Field(default=80_000, ge=1)
     GALA_PRODUCTION_TEMPERATURE: float = Field(default=0.0, ge=0, le=2, allow_inf_nan=False)
+    GALA_AGENT_MAX_STEPS_PER_SERVICE: int = Field(default=4, ge=1, le=10)
+    GALA_AGENT_TOOL_TIMEOUT_SECONDS: float = Field(default=20, gt=0, allow_inf_nan=False)
+    GALA_AGENT_RECURSION_LIMIT: int = Field(default=200, ge=10)
 
     DATABASE_URL: str = "postgresql+asyncpg://aiops_its:aiops_its_secret@localhost:5432/aiops_its"
     DATABASE_SYNC_URL: str = "postgresql://aiops_its:aiops_its_secret@localhost:5432/aiops_its"
+
+    # MongoDB operational data platform
+    # (docs/superpowers/specs/2026-10-08-mongodb-operational-data-platform-design.md).
+    MONGODB_URI: str = (
+        "mongodb://aiops_its:aiops_its_secret@localhost:27017/?directConnection=true&authSource=admin"
+    )
+    MONGODB_DATABASE: str = "aiops_its"
+    MONGODB_SERVER_SELECTION_TIMEOUT_MS: int = Field(default=5000, ge=100, le=60000)
+    # ITS telemetry history (time series collection its_telemetry).
+    ITS_TELEMETRY_TTL_SECONDS: int = Field(default=7 * 24 * 3600, ge=3600)
+    ITS_TELEMETRY_INGEST_TOKEN: str = ""
 
     # PostgreSQL LISTEN/NOTIFY wake hints for durable work queues (not a broker).
     WORK_WAKE_CHANNEL: str = "aiops_work_available"
@@ -82,10 +97,19 @@ class Settings(BaseSettings):
     CHAT_SESSION_WORKER_BATCH_SIZE: int = Field(default=20, ge=1, le=100)
 
     PROMETHEUS_URL: str = "http://localhost:9090"
+    # Global Alertmanager used by IoT lab readiness checks. Cloud scenarios read
+    # a per-telemetry-source alertmanager_url from config/lab/telemetry_sources.yaml
+    # instead; IoT has no telemetry-source catalog, so it needs this global default.
+    LAB_ALERTMANAGER_URL: str = "http://alertmanager:9093"
     LOKI_URL: str = "http://localhost:3100"
     TEMPO_URL: str = "http://localhost:3200"
     TRACE_EVIDENCE_ENABLED: bool = False
     LOG_PROFILES_PATH: str | None = None
+    # Reload operator log profiles from MongoDB (change stream, polling fallback).
+    LOG_PROFILE_WATCH_ENABLED: bool = True
+    # Addresses shown in log-format connection snippets; they must be reachable by the log source.
+    LOG_INGEST_LOKI_PUSH_URL: str = "http://localhost:3100/loki/api/v1/push"
+    LOG_INGEST_OTLP_HTTP_URL: str = "http://localhost:4318"
     LOG_PATTERNS_PATH: str | None = None
     LAB_SUITES_PATH: str | None = None
     LAB_APPLICATIONS_PATH: str | None = None
@@ -190,9 +214,9 @@ class Settings(BaseSettings):
     @field_validator("GALA_MODALITY_WEIGHTS")
     @classmethod
     def validate_gala_modality_weights(cls, value: dict[str, float]) -> dict[str, float]:
-        expected = {"baro", "fcadl", "strix"}
-        if set(value) != expected:
-            raise ValueError("GALA_MODALITY_WEIGHTS must contain baro, fcadl, and strix")
+        allowed = {"fcadl", "strix", "baro"}
+        if "fcadl" not in value or not set(value).issubset(allowed):
+            raise ValueError("GALA_MODALITY_WEIGHTS must contain fcadl and optionally strix")
         if any(not math.isfinite(weight) or weight <= 0 for weight in value.values()):
             raise ValueError("GALA_MODALITY_WEIGHTS values must be finite and positive")
         return value
@@ -237,7 +261,7 @@ class Settings(BaseSettings):
     # Field gateway for sites with telemetry_source: real (same API as the simulator).
     ITS_FIELD_GATEWAY_URL: str = "http://its-field-gateway:9108"
     # "yaml": topology comes from ITS_TOPOLOGY_PATH only (tests, offline tools).
-    # "db": topology comes from the its_inventory table, editable via the API.
+    # "db": topology comes from the MongoDB its_inventory collection, editable via the API.
     ITS_INVENTORY_BACKEND: Literal["yaml", "db"] = "yaml"
     # Bearer token for inventory writes; empty disables all writes.
     ITS_INVENTORY_ADMIN_TOKEN: str = ""
