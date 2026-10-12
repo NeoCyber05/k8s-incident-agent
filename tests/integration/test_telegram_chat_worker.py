@@ -4,11 +4,11 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from tests.mongo_seed import fetch, flush
+from aiops_its.platform_kernel.mongo import commit_unit
 
 from aiops_its.agent.chat.schemas import ChatEventEnvelope
 from aiops_its.notifications.telegram import TelegramDeliveryReceipt
-from aiops_its.platform_kernel.database import Base
 from aiops_its.telegram_chat.persistence import TelegramChatUpdateModel
 from aiops_its.telegram_chat.repository import TelegramChatRepository
 from aiops_its.telegram_chat.schemas import TelegramInboundMessage, TelegramUpdateState
@@ -78,13 +78,9 @@ class FakeTelegramClient:
 
 
 @pytest.fixture
-async def session_factory():
-    engine = create_async_engine("sqlite+aiosqlite://")
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+async def session_factory(mongo_session_factory):
+    factory = mongo_session_factory
     yield factory
-    await engine.dispose()
 
 
 async def enqueue(factory, update_id: int, text: str):
@@ -237,7 +233,7 @@ async def test_reset_clears_only_callers_history_and_preserves_target(session_fa
         repository = TelegramChatRepository(session)
         await repository.set_target(2001, 3001, "hotel-reservation")
         await repository.add_history_message(chat_id=2001, user_id=3001, role="user", content="old")
-        await session.commit()
+        await flush(session)
     await enqueue(session_factory, 620, "/reset")
     telegram = FakeTelegramClient()
     worker = TelegramChatWorker(session_factory, chat_service=FakeChatService(), telegram_client=telegram)
@@ -271,6 +267,6 @@ async def test_worker_classifies_delivery_failures(
 
     assert processed.state == expected_state
     async with session_factory() as session:
-        stored = await session.get(TelegramChatUpdateModel, 630)
+        stored = await fetch(session, TelegramChatUpdateModel, 630)
     assert stored.state == expected_state
     assert stored.last_error_code == "TELEGRAM_DELIVERY_FAILED"

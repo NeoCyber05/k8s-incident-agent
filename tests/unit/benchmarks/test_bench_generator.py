@@ -9,7 +9,7 @@ from aiops_its.its.topology import default_topology_path, load_topology
 
 @pytest.fixture(scope="module")
 def topology():
-    return load_topology(default_topology_path())
+    return load_topology(default_topology_path(), profile='small')
 
 
 @pytest.fixture(scope="module")
@@ -68,7 +68,7 @@ def test_case_ids_are_unique_and_targets_exist(suite, topology):
 def test_stratified_sampling_covers_every_device_type(suite, topology):
     targets = {case.roots[0].node for case in by_template(suite, "device_poe_hang")}
     types = {topology.node(node).device_type for node in targets}
-    assert types == {node.device_type for node in topology.devices()}
+    assert types == {node.device_type for node in topology.devices() if node.type_spec.poe_watts > 0 and 'reset_poe_port' in node.type_spec.allowed_actions}
 
 
 def test_poe_hang_and_hardware_fault_remediation(suite, topology):
@@ -121,7 +121,7 @@ def test_select_suites(config, topology):
     smoke = select_cases(config, topology, "smoke")
     assert [case.case_id for case in smoke.cases] == list(config.smoke) and smoke.repeats == 1
     named = select_cases(config, topology, "named")
-    assert len(named.cases) == 14 and named.repeats == config.repeats
+    assert len(named.cases) == 16 and named.repeats == config.repeats
     full = select_cases(config, topology, "full")
     sources = {case.source for case in full.cases}
     assert sources == {"named", "generated", "twin"}

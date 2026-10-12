@@ -6,9 +6,10 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock
 from uuid import uuid4
 import pytest
+from tests.mongo_seed import flush
+from aiops_its.platform_kernel.mongo import commit_unit
 from sqlalchemy import func, select
 from sqlalchemy.pool import StaticPool
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from aiops_its.actions.models import ActionRequestModel
 from aiops_its.agent.chat.provider import FakeChatModelProvider
@@ -29,7 +30,6 @@ from aiops_its.chat_sessions.domain import (
 from aiops_its.chat_sessions.persistence import ChatSessionEventModel
 from aiops_its.chat_sessions.repository import SessionRepository
 from aiops_its.chat_sessions.service import SessionChatService
-from aiops_its.platform_kernel.database import Base
 from aiops_its.targets.models import OperationalTargetContext
 
 NOW = datetime(2026, 9, 14, 10, 0, tzinfo=timezone.utc)
@@ -67,7 +67,7 @@ class RepositoriesFixture:
                     created_at=created_at or NOW,
                 )
                 await repo.append_message(msg)
-                await db.commit()
+                await flush(db)
 
     class _Events:
         def __init__(self, session_factory):
@@ -92,15 +92,11 @@ class ActionRepositoryFixture:
 
 
 @pytest.fixture
-async def session_factory(tmp_path):
+async def session_factory(mongo_session_factory, tmp_path):
     assert chat_session_persistence.ChatSessionModel.__tablename__ == "chat_session"
     db_file = tmp_path / "test_chat.db"
-    engine = create_async_engine(f"sqlite+aiosqlite:///{db_file.as_posix()}")
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+    factory = mongo_session_factory
     yield factory
-    await engine.dispose()
 
 
 @pytest.fixture
@@ -147,7 +143,7 @@ async def test_events_use_server_history_and_persist_public_timeline(session_fac
     async with session_factory() as db:
         repo = SessionRepository(db)
         session = await repo.create_adhoc("web-operator", SessionScope(type=ScopeType.SYSTEM), NOW)
-        await db.commit()
+        await flush(db)
     session_id = session.id
 
     await repositories.messages.add(
@@ -221,7 +217,7 @@ async def test_disconnect_marks_run_cancelled_without_cancelling_action(
     async with session_factory() as db:
         repo = SessionRepository(db)
         session = await repo.create_adhoc("web-operator", SessionScope(type=ScopeType.SYSTEM), NOW)
-        await db.commit()
+        await flush(db)
     session_id = session.id
 
     prepared = await service.prepare(session_id, WEB_ACTOR, "restart after approval")

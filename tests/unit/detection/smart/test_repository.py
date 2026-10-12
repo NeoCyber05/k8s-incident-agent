@@ -11,7 +11,6 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from aiops_its.detection.smart.lifecycle import advance_alarm, new_alarm
 from aiops_its.detection.smart.models import AlarmPhase
@@ -38,14 +37,10 @@ def identity(**overrides: object) -> MonitorIdentity:
 
 
 @pytest.fixture
-async def session():
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+async def session(mongo_session_factory):
+    factory = mongo_session_factory
     async with factory() as session:
         yield session
-    await engine.dispose()
 
 
 # --- claim --------------------------------------------------------------

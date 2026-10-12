@@ -1,0 +1,15 @@
+# Relations express code/config evidence, never Compose startup ordering.
+scopes:
+  aiops-its-local:
+    environments:
+      development:
+        development: {source_id: vietops-local, runtime: local, calls_provider: tempo_metrics}
+relations:
+  aiops-its-local:
+    - {source: api-gateway, target: aiops-its-api, relation: calls, evidence_ref: infra/local/nginx/nginx.conf, propagates_failure: false}
+    - {source: aiops-its-api, target: sample-service, relation: calls, evidence_ref: src/backend/aiops_its/apps/demo_api.py, propagates_failure: false}
+    - {source: aiops-its-api, target: postgres, relation: depends_on, evidence_ref: src/backend/aiops_its/platform_kernel/db.py, propagates_failure: true}
+    - {source: aiops-its-api, target: mongo, relation: depends_on, evidence_ref: src/backend/aiops_its/its/telemetry/store.py, propagates_failure: true}
+    - {source: alloy, target: tempo, relation: calls, evidence_ref: infra/local/alloy/config.alloy, propagates_failure: false}
+    - {source: alloy, target: loki, relation: calls, evidence_ref: infra/local/alloy/config.alloy, propagates_failure: false}
+field_links: []

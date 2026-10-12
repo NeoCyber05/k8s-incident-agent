@@ -10,9 +10,11 @@ import pytest
 from aiops_its.agent.gala.config import GalaConfig
 from aiops_its.agent.gala.models import ServiceKey
 from aiops_its.agent.gala.runner import run_gala_graph
+from aiops_its.agent.tools.base import ToolRegistry
 from aiops_its.alerts.domain import AlertRecord
 from aiops_its.rca.evidence import EvidenceBundle, EvidenceCollector, EvidenceItem
 from aiops_its.rca.providers import FakeStructuredProvider
+from aiops_its.rca.trace import TraceRecorder
 
 
 def load_fixture(fixture_name: str) -> tuple[AlertRecord, EvidenceBundle, dict[str, Any]]:
@@ -175,3 +177,106 @@ async def test_hard_budget_max_investigated_nodes_cap() -> None:
     )
     assert res["status"] == "completed"
     assert len(res["analysis_result"].root_causes) <= 2
+
+
+@pytest.mark.asyncio
+async def test_direct_synthesis_vs_graph_investigator_benchmark() -> None:
+    """Benchmark comparative test between direct_synthesis (1-shot) and graph_investigator modes."""
+    alert1, bundle1, expected = load_fixture("downstream_dependency_fault.json")
+    alert2, bundle2, _ = load_fixture("downstream_dependency_fault.json")
+
+    class TrackingLlmProvider(FakeStructuredProvider):
+        def __init__(self) -> None:
+            super().__init__()
+            self.call_count = 0
+
+        async def complete_structured(self, **kwargs: Any) -> Any:
+            self.call_count += 1
+            return await super().complete_structured(**kwargs)
+
+    provider_direct = TrackingLlmProvider()
+    provider_graph = TrackingLlmProvider()
+    collector = EvidenceCollector(None, None, None)
+
+    cfg_direct = GalaConfig(investigation_mode="direct_synthesis")
+    cfg_graph = GalaConfig(investigation_mode="graph_investigator")
+
+    res_direct = await run_gala_graph(
+        alert=alert1,
+        evidence_collector=collector,
+        llm_provider=provider_direct,
+        bundle=bundle1,
+        config=cfg_direct,
+    )
+    res_graph = await run_gala_graph(
+        alert=alert2,
+        evidence_collector=collector,
+        llm_provider=provider_graph,
+        bundle=bundle2,
+        config=cfg_graph,
+    )
+
+    assert res_direct["status"] == "completed"
+    assert res_graph["status"] == "completed"
+
+    # Both must identify the expected root cause
+    assert any(expected["root_cause_service"] in rc.title for rc in res_direct["analysis_result"].root_causes)
+    assert any(expected["root_cause_service"] in rc.title for rc in res_graph["analysis_result"].root_causes)
+
+    # 1-Shot Direct Synthesis uses exactly 1 LLM call
+    assert provider_direct.call_count == 1
+    # Graph investigator explores nodes and synthesizes (>= 2 LLM calls)
+    assert provider_graph.call_count >= 2
+    assert provider_direct.call_count < provider_graph.call_count
+
+
+
+async def test_graph_investigator_runs_agent_team() -> None:
+    alert, bundle, expected = load_fixture("downstream_dependency_fault.json")
+    provider = FakeStructuredProvider(confidence=0.9)
+
+    result = await run_gala_graph(
+        alert=alert,
+        evidence_collector=EvidenceCollector(None, None, None),
+        llm_provider=provider,
+        bundle=bundle,
+        config=GalaConfig(investigation_mode="graph_investigator"),
+        trace_recorder=TraceRecorder(),
+        tool_registry=ToolRegistry(),
+    )
+
+    assert result["status"] == "completed"
+    assert any(event.phase == "gala_agent" for event in result["trace_events"])
+    assert result["analysis_result"].root_causes
+
+
+async def test_graph_investigator_counts_agent_failure_flags() -> None:
+    from aiops_its.agent.gala.agentic.schemas import InvestigatorDecision
+    from aiops_its.platform_kernel.metrics import AIOPS_REGISTRY
+
+    class DecisionsDownProvider(FakeStructuredProvider):
+        async def complete_structured(self, *, messages, response_model, temperature, timeout_seconds):
+            if response_model is InvestigatorDecision:
+                raise RuntimeError("decisions unavailable")
+            return await super().complete_structured(
+                messages=messages,
+                response_model=response_model,
+                temperature=temperature,
+                timeout_seconds=timeout_seconds,
+            )
+
+    def count() -> float:
+        return AIOPS_REGISTRY.get_sample_value("aiops_gala_stop_reason_total", {"reason": "agent_llm_error"}) or 0.0
+
+    alert, bundle, _ = load_fixture("downstream_dependency_fault.json")
+    before = count()
+    result = await run_gala_graph(
+        alert=alert,
+        evidence_collector=EvidenceCollector(None, None, None),
+        llm_provider=DecisionsDownProvider(confidence=0.9),
+        bundle=bundle,
+        config=GalaConfig(investigation_mode="graph_investigator"),
+        tool_registry=ToolRegistry(),
+    )
+    assert result["status"] == "completed"
+    assert count() == before + 1

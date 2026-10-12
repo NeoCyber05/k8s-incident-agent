@@ -90,7 +90,7 @@ def extract_jaeger_edges(traces: tuple[TraceSpan, ...]) -> tuple[EdgeObservation
     if not traces:
         return ()
 
-    span_map = {span.span_id: span for span in traces}
+    span_map = {(span.trace_id, span.span_id): span for span in traces}
     pair_calls: dict[tuple[ServiceKey, ServiceKey], int] = {}
     pair_errors: dict[tuple[ServiceKey, ServiceKey], int] = {}
     pair_latencies: dict[tuple[ServiceKey, ServiceKey], list[float]] = {}
@@ -100,7 +100,7 @@ def extract_jaeger_edges(traces: tuple[TraceSpan, ...]) -> tuple[EdgeObservation
     for span in traces:
         if not span.parent_span_id:
             continue
-        parent = span_map.get(span.parent_span_id)
+        parent = span_map.get((span.trace_id, span.parent_span_id))
         if parent is None or parent.service == span.service:
             continue
 

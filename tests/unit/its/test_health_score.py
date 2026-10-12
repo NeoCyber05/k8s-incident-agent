@@ -28,7 +28,7 @@ HEALTHY = {
         "its_camera_bitrate_baseline_kbps": 4096,
         "its_camera_frame_drop_ratio": 0.002,
     },
-    "IOT-01": {"its_device_up": 1},
+    "IOT-01": {"its_device_up": 1, "its_device_metric:vehicles_per_min": 20, "its_device_metric:occupancy_pct": 30},
     "CB-01": {
         "its_cabinet_power_supply_ok": 1,
         "its_cabinet_ups_battery_ratio": 1.0,
@@ -158,7 +158,7 @@ async def test_query_trends_maps_series_to_nodes():
             result = [{"metric": {"device_id": "CAM-01"}, "value": [0, "0.75"]}]
         else:
             result = []
-        return httpx.Response(200, json={"status": "success", "data": {"result": result}})
+        return httpx.Response(200, json={"status": "success", "data": {"resultType": "vector", "result": result}})
 
     trends = await query_trends("http://prom:9090", transport=httpx.MockTransport(handler))
     assert trends.value("CB-01", "temperature_slope") == pytest.approx(0.12)

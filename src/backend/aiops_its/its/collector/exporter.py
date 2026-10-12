@@ -22,7 +22,7 @@ _CAMERA_LABELS = ["device_id", "site", "cabinet_id"]
 _CABINET_LABELS = ["cabinet_id", "site"]
 _CUSTOM_LABELS = ["device_id", "device_type", "site", "cabinet_id", "metric"]
 # label_vi/unit ride along so alert summaries are readable; they change only when the catalog does.
-_THRESHOLD_LABELS = ["device_id", "device_type", "site", "metric", "label_vi", "unit", "level", "direction"]
+_THRESHOLD_LABELS = ["device_id", "device_type", "site", "metric", "label_vi", "unit", "level", "direction", "meaning"]
 
 
 class FieldMetricsCollector:
@@ -83,7 +83,7 @@ class FieldMetricsCollector:
                 for level, value in (("warning", metric.warning), ("critical", metric.critical)):
                     thresholds.add_metric(
                         [node.id, node.device_type or "unknown", node.site_id, metric.key,
-                         metric.label_vi, metric.unit, level, metric.direction],
+                         metric.label_vi, metric.unit, level, metric.direction, metric.meaning],
                         value,
                     )
         yield thresholds

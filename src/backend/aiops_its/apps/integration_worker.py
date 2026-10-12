@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+from typing import Any
+
+from pymongo.asynchronous.database import AsyncDatabase
 
 from aiops_its.integrations.repository import ProviderOperationRepository
 from aiops_its.integrations.worker import ProviderOperationWorker
-from aiops_its.platform_kernel.database import get_session_factory
+from aiops_its.platform_kernel.mongo import get_mongo_database, open_db
 from aiops_its.platform_kernel.observability import get_logger
 from aiops_its.providers.contracts import ProviderError, ProviderErrorCode
 
@@ -14,22 +17,34 @@ logger = get_logger("aiops_its.integration_worker")
 
 
 class IntegrationWorker:
-    def __init__(self, session_factory=None) -> None:
-        self.session_factory = session_factory or get_session_factory()
+    def __init__(self, db: AsyncDatabase | None = None, session_factory: Any = None) -> None:
+        if db is None and isinstance(session_factory, AsyncDatabase):
+            db = session_factory
+        if db is None and session_factory is None:
+            db = get_mongo_database()
+        self.db = db
+        self.session_factory = session_factory
+
+    async def _run_with_repo(self, repository: ProviderOperationRepository) -> bool:
+        async def execute(operation):
+            raise ProviderError(
+                provider_id=operation.provider_id or "provider-runner",
+                code=ProviderErrorCode.UNAVAILABLE,
+                message="provider runner executor is not configured",
+                retryable=True,
+            )
+
+        return await ProviderOperationWorker(repository, execute).run_once()
 
     async def run_once(self) -> bool:
-        async with self.session_factory() as session:
-            repository = ProviderOperationRepository(session)
-
-            async def execute(operation):
-                raise ProviderError(
-                    provider_id=operation.provider_id or "provider-runner",
-                    code=ProviderErrorCode.UNAVAILABLE,
-                    message="provider runner executor is not configured",
-                    retryable=True,
-                )
-
-            return await ProviderOperationWorker(repository, execute).run_once()
+        if self.db is not None:
+            repository = ProviderOperationRepository(self.db)
+            return await self._run_with_repo(repository)
+        if self.session_factory is not None:
+            async with open_db(self.session_factory) as session:
+                repository = ProviderOperationRepository(session)
+                return await self._run_with_repo(repository)
+        raise RuntimeError("IntegrationWorker requires db or session_factory")
 
     async def run_loop(self, poll_interval_seconds: float = 1.0) -> None:
         while True:
@@ -43,8 +58,8 @@ class IntegrationWorker:
                 await asyncio.sleep(poll_interval_seconds)
 
 
-async def main() -> None:
-    await IntegrationWorker().run_loop()
+async def main(db: AsyncDatabase | None = None) -> None:
+    await IntegrationWorker(db=db).run_loop()
 
 
 if __name__ == "__main__":

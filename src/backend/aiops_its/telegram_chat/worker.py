@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+import html
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
 
 from aiops_its.agent.chat.graph import is_its_request
 from aiops_its.agent.chat.schemas import ChatRequest
@@ -27,16 +28,24 @@ from aiops_its.chat_sessions.repository import (
     SessionRepository,
 )
 from aiops_its.chat_sessions.service import SessionChatService
-from aiops_its.notifications.telegram import TelegramClient, TelegramDeliveryReceipt
+from aiops_its.notifications.telegram import (
+    INCIDENT_ADVISE,
+    INCIDENT_FIX,
+    INCIDENT_RCA,
+    TelegramClient,
+    TelegramDeliveryReceipt,
+)
 from aiops_its.platform_kernel.config import settings
 from aiops_its.platform_kernel.observability import get_logger
 from aiops_its.telegram_chat.api import _normalize_inbound_update, callback_is_acceptable
 from aiops_its.telegram_chat.delivery import TelegramDeliveryError, TelegramTimelineDelivery
+from aiops_its.telegram_chat.incidents import incident_is_its
 from aiops_its.telegram_chat.its_field import its_enabled
 from aiops_its.telegram_chat.its_presenter import ITS_ASK_CALLBACK_PREFIX, its_question_for
 from aiops_its.telegram_chat.persistence import TelegramChatUpdateModel
 from aiops_its.telegram_chat.repository import TelegramChatRepository
-from aiops_its.telegram_chat.schemas import TelegramUpdateState
+from aiops_its.telegram_chat.schemas import TelegramUpdateState, parse_incident_quick
+from aiops_its.platform_kernel.mongo import commit_unit, open_db
 
 logger = get_logger("aiops_its.telegram_chat.worker")
 
@@ -63,6 +72,29 @@ _NO_TARGET_MESSAGE = (
     "Câu hỏi về tình trạng ITS (camera, tủ, switch…) không cần target: dùng /its hoặc hỏi thẳng."
 )
 
+_QUICK_ACK_KEY = "incident-quick-ack"
+
+_INCIDENT_QUICK_REQUESTS: dict[str, tuple[str, str]] = {
+    INCIDENT_FIX: (
+        "🛠 AI đề xuất xử lý",
+        "Dựa trên kết quả RCA của sự cố này, hãy chọn hành động khắc phục phù hợp nhất trên hệ thống "
+        "(Kubernetes) và tạo yêu cầu hành động để tôi phê duyệt. Giải thích ngắn gọn lý do, rủi ro "
+        "và cách kiểm chứng sau khi thực hiện.",
+    ),
+    INCIDENT_ADVISE: (
+        "💡 Khuyến nghị xử lý",
+        "Đây là sự cố thiết bị ITS ngoài hiện trường. Hãy đưa ra khuyến nghị xử lý từng bước cho đội "
+        "kỹ thuật hiện trường: kiểm tra gì trước, thay thế hoặc khôi phục gì, cách xác nhận đã ổn. "
+        "Chỉ tư vấn, KHÔNG tạo yêu cầu hành động thay đổi hệ thống.",
+    ),
+    INCIDENT_RCA: (
+        "🔎 Phân tích sâu",
+        "Phân tích sâu hơn nguyên nhân gốc của sự cố này: kiểm tra thêm metrics và logs liên quan, "
+        "nêu các bằng chứng chính và những giả thuyết còn lại cần loại trừ.",
+    ),
+}
+
+
 SUPPORTED_COMMANDS = frozenset({
     "/start",
     "/help",
@@ -76,27 +108,58 @@ SUPPORTED_COMMANDS = frozenset({
 })
 
 
+from pymongo.asynchronous.database import AsyncDatabase
+
+
+class _MongoSessionAdapter:
+    def __init__(self, db: AsyncDatabase):
+        self.db = db
+
+    def __call__(self):
+        return self
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb):
+        pass
+
+    async def commit(self):
+        pass
+
+    async def rollback(self):
+        pass
+
+    def __getattr__(self, name):
+        return getattr(self.db, name)
+
+    def __getitem__(self, name):
+        return self.db[name]
+
+
 class _ToolMessageStore:
-    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+    def __init__(self, session_factory: Any) -> None:
+        if isinstance(session_factory, AsyncDatabase):
+            session_factory = _MongoSessionAdapter(session_factory)
         self.session_factory = session_factory
 
     async def save_tool_message(
         self, update_id: int, tool_call_id: str, telegram_message_id: str
     ) -> None:
-        async with self.session_factory() as session:
+        async with open_db(self.session_factory) as session:
             await TelegramChatRepository(session).save_tool_message(
                 update_id, tool_call_id, telegram_message_id
             )
 
     async def get_tool_message(self, update_id: int, tool_call_id: str) -> str | None:
-        async with self.session_factory() as session:
+        async with open_db(self.session_factory) as session:
             return await TelegramChatRepository(session).get_tool_message(update_id, tool_call_id)
 
 
 class TelegramChatWorker:
     def __init__(
         self,
-        session_factory: async_sessionmaker[AsyncSession],
+        session_factory: Any,
         *,
         chat_service: ChatRunService | Any | None = None,
         session_chat_service: SessionChatService | Any | None = None,
@@ -107,6 +170,8 @@ class TelegramChatWorker:
         command_service: Any | None = None,
         action_decision_service: Any | None = None,
     ) -> None:
+        if isinstance(session_factory, AsyncDatabase):
+            session_factory = _MongoSessionAdapter(session_factory)
         self.session_factory = session_factory
         from aiops_its.targets.resolver import OperationalTargetResolver
 
@@ -160,7 +225,7 @@ class TelegramChatWorker:
             )
 
     async def recover_stale_claims(self, lease_seconds: int = 300) -> int:
-        async with self.session_factory() as session:
+        async with open_db(self.session_factory) as session:
             recovered = await TelegramChatRepository(session).recover_stale_claims(lease_seconds)
         self._claims_recovered = True
         return recovered
@@ -168,12 +233,19 @@ class TelegramChatWorker:
     async def process_next(self) -> TelegramChatUpdateModel | None:
         if not self._claims_recovered:
             await self.recover_stale_claims()
-        async with self.session_factory() as session:
+        async with open_db(self.session_factory) as session:
             update = await TelegramChatRepository(session).claim_next()
         if update is None:
             return None
 
         try:
+            # 0. One-tap incident buttons under an alert notification
+            quick = parse_incident_quick(update.callback_data or "")
+            if quick is not None:
+                await self._handle_incident_quick(update, *quick)
+                update.state = TelegramUpdateState.COMPLETED.value
+                return update
+
             # 1. Callback query handling
             if update.callback_data and update.callback_data.startswith(ITS_ASK_CALLBACK_PREFIX):
                 # "Ask AI" on an ITS node: run the chat graph as if the operator typed the question.
@@ -184,11 +256,11 @@ class TelegramChatWorker:
                 if update.callback_data.startswith("ac:"):
                     if hasattr(self, "action_decision_service") and self.action_decision_service:
                         res = await self.action_decision_service.handle(update)
-                        async with self.session_factory() as session:
+                        async with open_db(self.session_factory) as session:
                             await TelegramChatRepository(session).mark_completed(update.update_id)
                         update.state = TelegramUpdateState.COMPLETED.value
                         return res if isinstance(res, TelegramChatUpdateModel) else update
-                    async with self.session_factory() as session:
+                    async with open_db(self.session_factory) as session:
                         await TelegramChatRepository(session).mark_completed(update.update_id)
                     update.state = TelegramUpdateState.COMPLETED.value
                     return update
@@ -212,7 +284,7 @@ class TelegramChatWorker:
             # 2.5 Reason reply handling
             if hasattr(self, "action_decision_service") and self.action_decision_service:
                 if await self.action_decision_service.handle_reason_reply(update):
-                    async with self.session_factory() as session:
+                    async with open_db(self.session_factory) as session:
                         await TelegramChatRepository(session).mark_completed(update.update_id)
                     update.state = TelegramUpdateState.COMPLETED.value
                     return update
@@ -233,7 +305,7 @@ class TelegramChatWorker:
                         reply_to_message_id=str(update.message_id) if update.message_id else None,
                     )
                 )
-                async with self.session_factory() as session:
+                async with open_db(self.session_factory) as session:
                     await TelegramChatRepository(session).mark_completed(update.update_id)
                 update.state = TelegramUpdateState.COMPLETED.value
                 return update
@@ -242,7 +314,7 @@ class TelegramChatWorker:
                 self._require_receipt(
                     await self.telegram_client.send_message(str(update.chat_id), _NO_TARGET_MESSAGE)
                 )
-                async with self.session_factory() as session:
+                async with open_db(self.session_factory) as session:
                     await TelegramChatRepository(session).mark_completed(update.update_id)
                 update.state = TelegramUpdateState.COMPLETED.value
                 return update
@@ -295,7 +367,7 @@ class TelegramChatWorker:
 
         raw_data = update.callback_data or ""
         if not raw_data.startswith("discuss:"):
-            async with self.session_factory() as session:
+            async with open_db(self.session_factory) as session:
                 await TelegramChatRepository(session).mark_completed(update.update_id)
             return
 
@@ -304,11 +376,11 @@ class TelegramChatWorker:
             UUID(session_id)
         except ValueError:
             logger.warning("Invalid UUID in callback data: %s", raw_data)
-            async with self.session_factory() as session:
+            async with open_db(self.session_factory) as session:
                 await TelegramChatRepository(session).mark_completed(update.update_id)
             return
 
-        async with self.session_factory() as session:
+        async with open_db(self.session_factory) as session:
             cs_repo = SessionRepository(session)
             sess_repo = SessionRepository(session)
 
@@ -337,13 +409,14 @@ class TelegramChatWorker:
 
             title_display = target_session.title or session_id[:8]
             prompt_text = (
-                f"Đang kết nối vào phiên thảo luận sự cố [{title_display}].\n"
-                "Hãy trả lời tin nhắn này (Reply) để trao đổi hoặc chỉ đạo khắc phục sự cố."
+                f"💬 <b>Phiên thảo luận sự cố</b>\n<code>{html.escape(title_display)}</code>\n\n"
+                "↩️ <i>Trả lời (Reply) tin nhắn này để hỏi AI hoặc chỉ đạo khắc phục sự cố.</i>"
             )
             receipt = await self.telegram_client.send_message(
                 str(update.chat_id),
                 prompt_text,
-                reply_markup={"force_reply": True},
+                reply_markup={"force_reply": True, "input_field_placeholder": "Hỏi AI về sự cố này…"},
+                parse_mode="HTML",
             )
             prompt_msg_id = self._require_receipt(receipt)
 
@@ -357,7 +430,7 @@ class TelegramChatWorker:
                 now=now,
             )
             await TelegramChatRepository(session).mark_completed(update.update_id)
-            await session.commit()
+            await commit_unit(session)
 
     async def _resolve_session(
         self, update: TelegramChatUpdateModel
@@ -369,7 +442,7 @@ class TelegramChatWorker:
         """
         # 1. Reply to message resolution
         if update.reply_to_message_id:
-            async with self.session_factory() as session:
+            async with open_db(self.session_factory) as session:
                 cs_repo = SessionRepository(session)
                 binding = await cs_repo.resolve_binding(
                     chat_id=str(update.chat_id),
@@ -383,7 +456,7 @@ class TelegramChatWorker:
                     return bound_session.id, False
 
         # 2. Unthreaded message -> look up active adhoc session
-        async with self.session_factory() as session:
+        async with open_db(self.session_factory) as session:
             tg_repo = TelegramChatRepository(session)
             sess_repo = SessionRepository(session)
             adhoc_id = await tg_repo.get_adhoc_session(update.chat_id, update.user_id)
@@ -392,7 +465,7 @@ class TelegramChatWorker:
                 if adhoc_sess and adhoc_sess.status != SessionStatus.CLOSED:
                     if adhoc_sess.status == SessionStatus.ARCHIVED:
                         await sess_repo.activate(adhoc_sess.id, now=datetime.now(timezone.utc))
-                        await session.commit()
+                        await commit_unit(session)
                     return adhoc_sess.id, False
 
             # If no active ad-hoc session exists:
@@ -416,15 +489,77 @@ class TelegramChatWorker:
                 display_name=update.username or f"telegram:{update.user_id}",
             )
             await tg_repo.set_adhoc_session(update.chat_id, update.user_id, new_sess.id)
-            await session.commit()
+            await commit_unit(session)
             return new_sess.id, False
 
-    async def _answer_callback(self, update: TelegramChatUpdateModel) -> None:
+    async def _answer_callback(self, update: TelegramChatUpdateModel, text: str | None = None) -> None:
         if update.callback_query_id and hasattr(self.telegram_client, "answer_callback_query"):
             try:
-                await self.telegram_client.answer_callback_query(str(update.callback_query_id))
+                if text:
+                    await self.telegram_client.answer_callback_query(str(update.callback_query_id), text)
+                else:
+                    await self.telegram_client.answer_callback_query(str(update.callback_query_id))
             except Exception as ex:
                 logger.warning("Failed to answer callback query %s: %s", update.callback_query_id, ex)
+
+    async def _handle_incident_quick(
+        self, update: TelegramChatUpdateModel, verb: str, session_id: str
+    ) -> None:
+        """Run the incident session's agent with a preset request instead of a typed reply.
+
+        ITS incidents are downgraded to advice: the field crew acts, the system never does.
+        """
+        async with open_db(self.session_factory) as session:
+            sess_repo = SessionRepository(session)
+            bound = await sess_repo.is_session_bound_to_chat(session_id, str(update.chat_id))
+            target_session = await sess_repo.get(session_id) if bound else None
+            its_incident = bool(
+                target_session
+                and target_session.incident_id
+                and await incident_is_its(session, target_session.incident_id)
+            )
+
+        if target_session is None:
+            await self._answer_callback(update, "Phiên sự cố không tồn tại hoặc không thuộc nhóm chat này.")
+            async with open_db(self.session_factory) as session:
+                await TelegramChatRepository(session).mark_completed(update.update_id)
+            return
+
+        if target_session.status == SessionStatus.CLOSED:
+            await self._answer_callback(update, "Sự cố đã đóng.")
+            self._require_receipt(
+                await self.telegram_client.send_message(
+                    str(update.chat_id),
+                    "Phiên xử lý sự cố này đã kết thúc (CLOSED).\n"
+                    f"Xem lại biên bản tại Web Console: /assistant/{session_id}",
+                )
+            )
+            async with open_db(self.session_factory) as session:
+                await TelegramChatRepository(session).mark_completed(update.update_id)
+            return
+
+        if verb == INCIDENT_FIX and its_incident:
+            verb = INCIDENT_ADVISE
+        label, question = _INCIDENT_QUICK_REQUESTS[verb]
+        await self._answer_callback(update, f"{label}…")
+
+        # Retries of the same update must not repeat the acknowledgement.
+        ack_store = _ToolMessageStore(self.session_factory)
+        if await ack_store.get_tool_message(update.update_id, _QUICK_ACK_KEY) is None:
+            operator = f"@{update.username}" if update.username else f"User {update.user_id}"
+            ack_id = self._require_receipt(
+                await self.telegram_client.send_message(
+                    str(update.chat_id),
+                    f"{html.escape(label)} · yêu cầu bởi <b>{html.escape(operator)}</b>\n"
+                    "<i>AI đang xử lý, kết quả sẽ hiển thị bên dưới…</i>",
+                    reply_to_message_id=str(update.message_id) if update.message_id else None,
+                    parse_mode="HTML",
+                )
+            )
+            await ack_store.save_tool_message(update.update_id, _QUICK_ACK_KEY, ack_id)
+        update.text = question
+        update.reply_to_message_id = None
+        await self._run_graph(update, session_id=session_id)
 
     async def _handle_discussion_callback(self, update: TelegramChatUpdateModel) -> None:
         await self._handle_callback_query(update)
@@ -460,7 +595,7 @@ class TelegramChatWorker:
                 await delivery.consume(event)
                 failed = failed or event.type == "error"
         else:
-            async with self.session_factory() as session:
+            async with open_db(self.session_factory) as session:
                 repository = TelegramChatRepository(session)
                 target_id = await repository.get_target(update.chat_id, update.user_id) or "system"
                 history = await repository.get_history(
@@ -476,7 +611,7 @@ class TelegramChatWorker:
                     content=update.text or "",
                     source_update_id=update.update_id,
                 )
-                await session.commit()
+                await commit_unit(session)
 
             async for event in self.chat_service.events(
                 ChatRequest(target_id=target_id, message=update.text or "", history=history)
@@ -490,7 +625,7 @@ class TelegramChatWorker:
             raise RuntimeError("chat graph emitted an error event")
 
         now = datetime.now(timezone.utc)
-        async with self.session_factory() as session:
+        async with open_db(self.session_factory) as session:
             if delivery.answer_message_id and session_id:
                 cs_repo = SessionRepository(session)
                 await cs_repo.add_binding(
@@ -512,7 +647,7 @@ class TelegramChatWorker:
                     source_update_id=update.update_id,
                     run_id=run_id,
                 )
-            await session.commit()
+            await commit_unit(session)
             await repository.mark_completed(update.update_id, run_id=run_id)
 
     @staticmethod
@@ -533,7 +668,7 @@ class TelegramChatWorker:
         retriable: bool,
         retry_after: float | None,
     ) -> None:
-        async with self.session_factory() as session:
+        async with open_db(self.session_factory) as session:
             repository = TelegramChatRepository(session)
             if retriable and update.attempts < self.max_attempts:
                 delay = retry_after if retry_after is not None else min(2 ** max(update.attempts - 1, 0), 60)
@@ -549,7 +684,7 @@ class TelegramChatWorker:
         if settings.TELEGRAM_WEBHOOK_URL:
             return
         if self._last_update_id is None:
-            async with self.session_factory() as session:
+            async with open_db(self.session_factory) as session:
                 self._last_update_id = await TelegramChatRepository(session).get_max_update_id()
 
         offset = (self._last_update_id + 1) if self._last_update_id is not None else None
@@ -581,7 +716,7 @@ class TelegramChatWorker:
             if allowed_users and message.user_id not in allowed_users:
                 logger.warning(f"Rejected message from unauthorized user_id={message.user_id}")
                 continue
-            async with self.session_factory() as session:
+            async with open_db(self.session_factory) as session:
                 if not await callback_is_acceptable(session, message):
                     continue
                 await TelegramChatRepository(session).enqueue(message)

@@ -5,7 +5,8 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from tests.mongo_seed import flush
+from aiops_its.platform_kernel.mongo import commit_unit
 
 from aiops_its.actions.domain import (
     ActionProposalSource,
@@ -16,7 +17,6 @@ from aiops_its.actions.domain import (
 )
 from aiops_its.actions.repository import ActionRepository
 from aiops_its.notifications.telegram import TelegramDeliveryReceipt
-from aiops_its.platform_kernel.database import Base
 from aiops_its.telegram_chat.action_models import (
     CallbackIntent,
     TelegramActionCardModel,
@@ -41,7 +41,7 @@ import aiops_its.chat_sessions.persistence  # noqa: F401
 import aiops_its.telegram_chat.action_models  # noqa: F401
 import aiops_its.telegram_chat.persistence  # noqa: F401
 
-UTC_NOW = datetime(2026, 9, 22, 8, 30, 0, tzinfo=timezone.utc)
+UTC_NOW = datetime.now(timezone.utc)
 TARGET = TargetRef(
     cluster="primary",
     namespace="payments",
@@ -88,13 +88,9 @@ class FakeTelegramClient:
 
 
 @pytest.fixture
-async def session_factory():
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+async def session_factory(mongo_session_factory):
+    factory = mongo_session_factory
     yield factory
-    await engine.dispose()
 
 
 @pytest.fixture
@@ -173,7 +169,7 @@ async def setup_action_and_card(session_factory):
             card_message_id_snapshot=card.message_id,
             now=UTC_NOW,
         )
-        await session.commit()
+        await flush(session)
 
         return {
             "request_id": request.id,
@@ -361,7 +357,7 @@ async def test_expired_action_or_callback_is_rejected(
     async with session_factory() as session:
         cb = await TelegramActionCardRepository(session).resolve_callback(data["approve_begin_token"])
         cb.expires_at = UTC_NOW - timedelta(seconds=10)
-        await session.commit()
+        await flush(session)
 
     update = make_callback_update(data["approve_begin_token"], user_id=APPROVER_USER_ID)
     await service.handle(update)
@@ -380,7 +376,7 @@ async def test_fingerprint_mismatch_is_rejected(
     async with session_factory() as session:
         cb = await TelegramActionCardRepository(session).resolve_callback(data["approve_begin_token"])
         cb.action_fingerprint_snapshot = "tampered_fingerprint_hash"
-        await session.commit()
+        await flush(session)
 
     update = make_callback_update(data["approve_begin_token"], user_id=APPROVER_USER_ID)
     await service.handle(update)

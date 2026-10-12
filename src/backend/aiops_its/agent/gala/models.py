@@ -32,6 +32,10 @@ def _sorted_unique(values: tuple[str, ...] | list[str]) -> tuple[str, ...]:
     return tuple(sorted(set(values)))
 
 
+def _ordered_unique(values: tuple[str, ...] | list[str]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(values))
+
+
 def _time_key(value: datetime) -> str:
     return value.isoformat()
 
@@ -306,6 +310,12 @@ class DependencyGraph:
         result.sort(key=lambda item: (item[0], item[1]))
         return tuple(item[1] for item in result)
 
+    def caller_neighbors(self, service: ServiceKey) -> tuple[ServiceKey, ...]:
+        """Direct callers (predecessors) of a service, regardless of failure propagation."""
+        edges_to_use = self.traversable_edges if self.traversable_edges else self.edges
+        in_adj = _adjacency(self.nodes, edges_to_use, reverse=True)
+        return tuple(sorted({edge.caller for edge in in_adj.get(service, ()) if edge.caller != service}))
+
     def blast_radius(self, service: ServiceKey, depth: int = 1) -> tuple[ServiceKey, ...]:
         """Traverse downstream blast radius (callers impacted by failure propagation)."""
         if depth < 1 or depth > 5:
@@ -496,9 +506,10 @@ class InvestigationFinding:
             "supporting_evidence_ids",
             "counter_evidence_ids",
             "missing_information",
-            "next_neighbor_ids",
         ):
             object.__setattr__(self, name, _sorted_unique(getattr(self, name)))
+        # Investigator ranks neighbors by priority; keep that order.
+        object.__setattr__(self, "next_neighbor_ids", _ordered_unique(self.next_neighbor_ids))
 
 
 @dataclass(frozen=True)

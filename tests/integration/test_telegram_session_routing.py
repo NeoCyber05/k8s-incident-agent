@@ -5,7 +5,8 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from tests.mongo_seed import seed, flush
+from aiops_its.platform_kernel.mongo import commit_unit
 
 from aiops_its.agent.chat.schemas import ChatEventEnvelope
 from aiops_its.chat_sessions.domain import (
@@ -21,7 +22,6 @@ from aiops_its.chat_sessions.domain import (
 )
 from aiops_its.chat_sessions.repository import IncidentRepository, SessionRepository
 from aiops_its.notifications.telegram import TelegramDeliveryReceipt
-from aiops_its.platform_kernel.database import Base
 from aiops_its.telegram_chat.repository import TelegramChatRepository
 from aiops_its.telegram_chat.schemas import TelegramInboundUpdate, TelegramUpdateState
 from aiops_its.telegram_chat.worker import TelegramChatWorker
@@ -69,7 +69,7 @@ class FakeSessionChatService:
             user_msg = await repo.add_user_message(
                 session, claim.run.id, actor, message, datetime.now(timezone.utc)
             )
-            await db.commit()
+            await flush(db)
 
         from aiops_its.chat_sessions.service import PreparedChatRun
         prepared = PreparedChatRun(
@@ -110,17 +110,13 @@ class FakeSessionChatService:
                 state=ChatRunState.COMPLETED,
                 now=datetime.now(timezone.utc),
             )
-            await db.commit()
+            await flush(db)
 
 
 @pytest.fixture
-async def session_factory():
-    engine = create_async_engine("sqlite+aiosqlite://")
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+async def session_factory(mongo_session_factory):
+    factory = mongo_session_factory
     yield factory
-    await engine.dispose()
 
 
 async def create_incident_with_session(factory, *, title: str, status: IncidentStatus = IncidentStatus.OPEN) -> tuple[IncidentCase, str]:
@@ -140,7 +136,7 @@ async def create_incident_with_session(factory, *, title: str, status: IncidentS
         )
         if status == IncidentStatus.CLOSED:
             inc_model.closed_at = now
-        session.add(inc_model)
+        await seed(session, inc_model)
 
         sess_status = SessionStatus.CLOSED if status == IncidentStatus.CLOSED else SessionStatus.ACTIVE
         sess_id = str(uuid4())
@@ -161,8 +157,8 @@ async def create_incident_with_session(factory, *, title: str, status: IncidentS
         )
         if sess_status == SessionStatus.CLOSED:
             sess_model.closed_at = now
-        session.add(sess_model)
-        await session.commit()
+        await seed(session, sess_model)
+        await flush(session)
         return inc_model.to_domain(), sess_id
 
 
@@ -195,7 +191,7 @@ async def test_routing_two_parallel_incidents_in_same_chat(session_factory):
             notification_thread_id=None,
             now=now,
         )
-        await session.commit()
+        await flush(session)
 
     telegram = FakeTelegramClient()
     chat_service = FakeSessionChatService(session_factory)
@@ -273,7 +269,7 @@ async def test_callback_query_flow_and_followup_reply(session_factory):
             notification_thread_id=None,
             now=now,
         )
-        await session.commit()
+        await flush(session)
 
     telegram = FakeTelegramClient()
     chat_service = FakeSessionChatService(session_factory)
@@ -305,7 +301,7 @@ async def test_callback_query_flow_and_followup_reply(session_factory):
     assert len(telegram.sent) == 1
     prompt_msg = telegram.sent[0]
     assert "Sự cố Disk Full" in prompt_msg["text"]
-    assert prompt_msg["kwargs"].get("reply_markup") == {"force_reply": True}
+    assert prompt_msg["kwargs"].get("reply_markup", {}).get("force_reply") is True
     prompt_msg_id = prompt_msg["id"]
 
     # Verify DISCUSSION_PROMPT binding is stored
@@ -356,7 +352,7 @@ async def test_reply_to_closed_incident_rejects_with_audit_link(session_factory)
             notification_thread_id=None,
             now=now,
         )
-        await session.commit()
+        await flush(session)
 
     telegram = FakeTelegramClient()
     chat_service = FakeSessionChatService(session_factory)
@@ -524,8 +520,8 @@ async def test_nav_incident_callback_routes_to_discussion(session_factory):
     assert p_nav.state == TelegramUpdateState.COMPLETED.value
     assert len(telegram.sent) == 1
     prompt_sent = telegram.sent[0]
-    assert "Đang kết nối vào phiên thảo luận sự cố" in prompt_sent["text"]
-    assert prompt_sent["kwargs"].get("reply_markup") == {"force_reply": True}
+    assert "Sự cố Out Of Memory" in prompt_sent["text"]
+    assert f"inc:fix:{session_id}" in str(prompt_sent["kwargs"].get("reply_markup"))
     prompt_msg_id = int(prompt_sent["id"])
 
     # 2. Reply to that prompt -> should route to incident session
@@ -547,3 +543,135 @@ async def test_nav_incident_callback_routes_to_discussion(session_factory):
     assert len(chat_service.prepared_runs) == 1
     assert chat_service.prepared_runs[0].session.id == session_id
     assert chat_service.prepared_runs[0].message == "Hãy kiểm tra heap memory của service"
+
+
+async def _bind_alert(factory, incident_id: str, session_id: str, chat_id: int, *, labels: dict[str, str]) -> None:
+    from aiops_its.alerts.domain import AlertRecord
+    from aiops_its.alerts.repository import AlertRepository
+    from aiops_its.chat_sessions.persistence import IncidentAlertModel
+
+    now = datetime.now(timezone.utc)
+    alert = AlertRecord.raise_alert(
+        fingerprint=f"fp-{uuid4().hex[:8]}",
+        alert_name="QuickAlert",
+        service="svc",
+        environment="production",
+        severity="critical",
+        starts_at=now,
+        labels=labels,
+    )
+    async with factory() as session:
+        await AlertRepository(session).save(alert)
+        await seed(session, 
+            IncidentAlertModel(
+                incident_id=incident_id,
+                alert_id=alert.id,
+                fingerprint=alert.fingerprint,
+                attached_at=now,
+                last_seen_at=now,
+            )
+        )
+        await SessionRepository(session).add_binding(
+            session_id=session_id,
+            chat_id=str(chat_id),
+            message_id="1200",
+            kind=BindingKind.ALERT_NOTIFICATION,
+            notification_thread_id=None,
+            now=now,
+        )
+        await flush(session)
+
+
+async def _click(factory, worker, chat_id: int, data: str, update_id: int):
+    async with factory() as session:
+        await TelegramChatRepository(session).enqueue(
+            TelegramInboundUpdate(
+                update_id=update_id,
+                message_id=1200,
+                chat_id=chat_id,
+                user_id=3001,
+                callback_query_id=f"cq-{update_id}",
+                callback_data=data,
+            )
+        )
+    return await worker.process_next()
+
+
+@pytest.mark.asyncio
+async def test_fix_button_runs_remediation_request_in_incident_session(session_factory):
+    incident, session_id = await create_incident_with_session(session_factory, title="Sự cố Auth")
+    await _bind_alert(session_factory, incident.id, session_id, 2001, labels={})
+    telegram = FakeTelegramClient()
+    chat_service = FakeSessionChatService(session_factory)
+    worker = TelegramChatWorker(session_factory, session_chat_service=chat_service, telegram_client=telegram)
+
+    processed = await _click(session_factory, worker, 2001, f"inc:fix:{session_id}", 60)
+
+    assert processed.state == TelegramUpdateState.COMPLETED.value
+    assert chat_service.prepared_runs[0].session.id == session_id
+    assert "tạo yêu cầu hành động" in chat_service.prepared_runs[0].message
+    assert "AI đề xuất xử lý" in telegram.sent[0]["text"]
+
+
+@pytest.mark.asyncio
+async def test_fix_button_on_its_incident_only_gives_advice(session_factory):
+    incident, session_id = await create_incident_with_session(session_factory, title="Sự cố camera")
+    await _bind_alert(session_factory, incident.id, session_id, 2001, labels={"domain": "its"})
+    telegram = FakeTelegramClient()
+    chat_service = FakeSessionChatService(session_factory)
+    worker = TelegramChatWorker(session_factory, session_chat_service=chat_service, telegram_client=telegram)
+
+    await _click(session_factory, worker, 2001, f"inc:fix:{session_id}", 61)
+
+    message = chat_service.prepared_runs[0].message
+    assert "KHÔNG tạo yêu cầu hành động" in message
+    assert "Khuyến nghị xử lý" in telegram.sent[0]["text"]
+
+
+@pytest.mark.asyncio
+async def test_quick_button_from_unbound_chat_is_ignored(session_factory):
+    _, session_id = await create_incident_with_session(session_factory, title="Sự cố khác")
+    telegram = FakeTelegramClient()
+    chat_service = FakeSessionChatService(session_factory)
+    worker = TelegramChatWorker(session_factory, session_chat_service=chat_service, telegram_client=telegram)
+
+    processed = await _click(session_factory, worker, 9999, f"inc:rca:{session_id}", 62)
+
+    assert processed.state == TelegramUpdateState.COMPLETED.value
+    assert chat_service.prepared_runs == []
+    assert telegram.sent == []
+
+
+@pytest.mark.asyncio
+async def test_quick_button_retry_does_not_repeat_acknowledgement(session_factory):
+    incident, session_id = await create_incident_with_session(session_factory, title="Sự cố retry")
+    await _bind_alert(session_factory, incident.id, session_id, 2001, labels={})
+    telegram = FakeTelegramClient()
+
+    class FailingOnce(FakeSessionChatService):
+        failed = False
+
+        async def prepare(self, session_id, actor, message):
+            if not FailingOnce.failed:
+                FailingOnce.failed = True
+                raise RuntimeError("LLM connection error")
+            return await super().prepare(session_id, actor, message)
+
+    chat_service = FailingOnce(session_factory)
+    worker = TelegramChatWorker(session_factory, session_chat_service=chat_service, telegram_client=telegram)
+    update = TelegramInboundUpdate(
+        update_id=63, message_id=1200, chat_id=2001, user_id=3001,
+        callback_query_id="cq-63", callback_data=f"inc:fix:{session_id}",
+    )
+    async with session_factory() as session:
+        await TelegramChatRepository(session).enqueue(update)
+    async with session_factory() as session:
+        claimed = await TelegramChatRepository(session).claim_next()
+
+    with pytest.raises(RuntimeError):
+        await worker._handle_incident_quick(claimed, "fix", session_id)
+    await worker._handle_incident_quick(claimed, "fix", session_id)
+
+    acks = [m for m in telegram.sent if "AI đề xuất xử lý" in m["text"]]
+    assert len(acks) == 1
+    assert len(chat_service.prepared_runs) == 1

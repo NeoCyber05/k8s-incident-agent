@@ -44,6 +44,7 @@ services:
       - "--storage.tsdb.path=/prometheus"
       - "--storage.tsdb.retention.time=28d"
       - "--web.enable-lifecycle"
+      - "--web.enable-remote-write-receiver"
 
   alertmanager:
     image: prom/alertmanager:v0.27.0
@@ -111,6 +112,11 @@ services:
     environment:
       - ITS_SIMULATOR_TOKEN=${ITS_SIMULATOR_TOKEN:-}
       - ITS_INVENTORY_URL=${ITS_INVENTORY_URL:-http://aiops-its-api:8000}
+      - ITS_TELEMETRY_INGEST_URL=${ITS_TELEMETRY_INGEST_DOCKER_URL:-http://aiops-its-api:8000}
+      - ITS_TELEMETRY_INGEST_TOKEN=${ITS_TELEMETRY_INGEST_TOKEN:-aiops-its-telemetry-ingest-local}
+      - ITS_TELEMETRY_INTERVAL_SECONDS=${ITS_TELEMETRY_INTERVAL_SECONDS:-15}
+      # Durable simulator session-ownership ledger (lab run control plane).
+      - ITS_SIMULATOR_CONTROL_PATH=${ITS_SIMULATOR_CONTROL_PATH:-/data/simulator-control.sqlite3}
     labels:
       aiops_its_service: its-collector
       aiops_its_environment: development
@@ -118,6 +124,7 @@ services:
     volumes:
       - ../../src/backend:/app/src/backend
       - ../../config:/app/config:ro
+      - its-simulator-control:/data
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:9106/healthz')\""]
       interval: 5s
@@ -161,6 +168,9 @@ services:
     environment:
       - ITS_FIELD_GATEWAY_TOKEN=${ITS_FIELD_GATEWAY_TOKEN:-}
       - ITS_INVENTORY_URL=${ITS_INVENTORY_URL:-http://aiops-its-api:8000}
+      - ITS_TELEMETRY_INGEST_URL=${ITS_TELEMETRY_INGEST_DOCKER_URL:-http://aiops-its-api:8000}
+      - ITS_TELEMETRY_INGEST_TOKEN=${ITS_TELEMETRY_INGEST_TOKEN:-aiops-its-telemetry-ingest-local}
+      - ITS_TELEMETRY_INTERVAL_SECONDS=${ITS_TELEMETRY_INTERVAL_SECONDS:-15}
       - MQTT_HOST=mosquitto
       - ITS_FIELD_WORK_ORDERS_PATH=/data/work_orders.json
     labels:
@@ -196,8 +206,9 @@ services:
     command: ["python", "-m", "aiops_its.apps.smart_alert_worker"]
     restart: unless-stopped
     environment:
-      - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
-      - SMART_ALERT_MONITORS_PATH=/app/config/its_smart_monitors.yaml
+      - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-aiops_its}:${MONGODB_ROOT_PASSWORD:-aiops_its_secret}@mongodb:27017/?directConnection=true&authSource=admin
+      - MONGODB_DATABASE=${MONGODB_DATABASE:-aiops_its}
+      - SMART_ALERT_MONITORS_PATH=${SMART_ALERT_MONITORS_PATH:-/app/config/its_smart_monitors.yaml}
       - SMART_ALERT_TICK_INTERVAL_SECONDS=${SMART_ALERT_TICK_INTERVAL_SECONDS:-60.0}
       - SMART_ALERT_LEASE_SECONDS=${SMART_ALERT_LEASE_SECONDS:-120}
       - SMART_ALERT_METRICS_PORT=${SMART_ALERT_METRICS_PORT:-9107}
@@ -214,36 +225,45 @@ services:
       # single-file mount would not be enough.
       - ../../config:/app/config:ro
     depends_on:
-      postgres:
+      mongodb:
         condition: service_healthy
 
-  postgres:
-    image: postgres:16-alpine
-    container_name: aiops-its-postgres
+  # Operational data platform (docs/superpowers/specs/2026-10-08-mongodb-operational-data-platform-design.md).
+  # Atlas Local = single-node replica set (transactions, change streams) + mongot (Atlas Search, Vector Search).
+  mongodb:
+    image: mongodb/mongodb-atlas-local:8.0
+    container_name: aiops-its-mongodb
+    hostname: mongodb
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-aiops_its}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aiops_its_secret}
-      POSTGRES_DB: ${POSTGRES_DB:-aiops_its}
+      MONGODB_INITDB_ROOT_USERNAME: ${MONGODB_ROOT_USERNAME:-aiops_its}
+      MONGODB_INITDB_ROOT_PASSWORD: ${MONGODB_ROOT_PASSWORD:-aiops_its_secret}
     ports:
-      - "5432:5432"
+      - "27017:27017"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - mongodb_data:/data/db
+      - mongodb_config:/data/configdb
+      - mongodb_mongot:/data/mongot
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U aiops_its -d aiops_its"]
+      test: ["CMD-SHELL", "mongosh --quiet -u \"$${MONGODB_INITDB_ROOT_USERNAME}\" -p \"$${MONGODB_INITDB_ROOT_PASSWORD}\" --authenticationDatabase admin --eval 'db.runCommand({ping: 1}).ok' | grep -q 1"]
       interval: 5s
-      timeout: 3s
-      retries: 5
+      timeout: 5s
+      retries: 30
+      start_period: 20s
 
   aiops-its-api:
     build:
       context: ../..
       dockerfile: infra/local/Dockerfile.backend
     container_name: aiops-its-api
-    command: ["sh", "-c", "cd /app/src/backend && alembic upgrade head && cd /app && uvicorn aiops_its.apps.api:app --host 0.0.0.0 --port 8000"]
+    command: ["sh", "-c", "cd /app/src/backend && python -m aiops_its.mongo_bootstrap --seed-demo && cd /app && uvicorn aiops_its.apps.api:app --host 0.0.0.0 --port 8000"]
     ports:
       - "8000:8000"
     environment:
-      - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://alloy:4318
+      - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-aiops_its}:${MONGODB_ROOT_PASSWORD:-aiops_its_secret}@mongodb:27017/?directConnection=true&authSource=admin
+      - MONGODB_DATABASE=${MONGODB_DATABASE:-aiops_its}
+      - ITS_TELEMETRY_TTL_SECONDS=${ITS_TELEMETRY_TTL_SECONDS:-604800}
+      - ITS_TELEMETRY_INGEST_TOKEN=${ITS_TELEMETRY_INGEST_TOKEN:-aiops-its-telemetry-ingest-local}
       - PROMETHEUS_URL=http://prometheus:9090
       - LOKI_URL=http://loki:3100
       - LOG_PROFILES_PATH=/app/config/log_profiles.yaml
@@ -277,11 +297,12 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
+      start_period: 60s
     volumes:
       - ../../src/backend:/app/src/backend
       - ../../config:/app/config
     depends_on:
-      postgres:
+      mongodb:
         condition: service_healthy
 
   aiops-its-action-runner:
@@ -296,6 +317,8 @@ services:
       - KUBECONFIG=/kube/config
       - ITS_MODULE_ENABLED=${ITS_MODULE_ENABLED:-false}
       - ITS_INVENTORY_BACKEND=${ITS_INVENTORY_BACKEND:-db}
+      - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-aiops_its}:${MONGODB_ROOT_PASSWORD:-aiops_its_secret}@mongodb:27017/?directConnection=true&authSource=admin
+      - MONGODB_DATABASE=${MONGODB_DATABASE:-aiops_its}
       - ITS_SIMULATOR_URL=${ITS_SIMULATOR_URL:-http://its-simulator:9106}
       - ITS_SIMULATOR_TOKEN=${ITS_SIMULATOR_TOKEN:-}
       - ITS_FIELD_GATEWAY_URL=${ITS_FIELD_GATEWAY_URL:-http://its-field-gateway:9108}
@@ -311,6 +334,9 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
+    depends_on:
+      mongodb:
+        condition: service_healthy
 
   aiops-its-action-worker:
     build:
@@ -320,13 +346,14 @@ services:
     command: python -m aiops_its.apps.action_worker
     restart: unless-stopped
     environment:
-      - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
       - ACTION_RUNNER_URL=${ACTION_RUNNER_URL:-http://aiops-its-action-runner:8020}
       - ACTION_RUNNER_TOKEN=${ACTION_RUNNER_TOKEN:-aiops-its-action-runner-local}
       - ACTION_TARGETS_PATH=/app/config/actions/targets.yaml
       - PROMETHEUS_URL=http://prometheus:9090
       - ITS_MODULE_ENABLED=${ITS_MODULE_ENABLED:-false}
       - ITS_INVENTORY_BACKEND=${ITS_INVENTORY_BACKEND:-db}
+      - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-aiops_its}:${MONGODB_ROOT_PASSWORD:-aiops_its_secret}@mongodb:27017/?directConnection=true&authSource=admin
+      - MONGODB_DATABASE=${MONGODB_DATABASE:-aiops_its}
       - ITS_SIMULATOR_URL=${ITS_SIMULATOR_URL:-http://its-simulator:9106}
       - ITS_SIMULATOR_TOKEN=${ITS_SIMULATOR_TOKEN:-}
       - ITS_FIELD_GATEWAY_URL=${ITS_FIELD_GATEWAY_URL:-http://its-field-gateway:9108}
@@ -335,11 +362,11 @@ services:
       - ../../src/backend:/app/src/backend
       - ../../config:/app/config:ro
     depends_on:
-      postgres:
-        condition: service_healthy
       aiops-its-api:
         condition: service_healthy
       aiops-its-action-runner:
+        condition: service_healthy
+      mongodb:
         condition: service_healthy
 
   aiops-its-provider-runner:
@@ -371,13 +398,14 @@ services:
     command: python -m aiops_its.apps.integration_worker
     restart: unless-stopped
     environment:
-      - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
+      - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-aiops_its}:${MONGODB_ROOT_PASSWORD:-aiops_its_secret}@mongodb:27017/?directConnection=true&authSource=admin
+      - MONGODB_DATABASE=${MONGODB_DATABASE:-aiops_its}
       - PROVIDER_GATEWAY_ENABLED=${PROVIDER_GATEWAY_ENABLED:-false}
       - PROVIDER_RUNNER_TOKEN=${PROVIDER_RUNNER_TOKEN:-local-provider-runner-token}
     volumes:
       - ../../src/backend:/app/src/backend
     depends_on:
-      postgres:
+      mongodb:
         condition: service_healthy
       aiops-its-api:
         condition: service_healthy
@@ -394,7 +422,6 @@ services:
     ports:
       - "9101:9101"
     environment:
-      - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
       - PROMETHEUS_URL=http://prometheus:9090
       - LOKI_URL=http://loki:3100
       - LOG_PROFILES_PATH=/app/config/log_profiles.yaml
@@ -418,15 +445,17 @@ services:
       - RCA_METRICS_PORT=${RCA_METRICS_PORT:-9101}
       - ITS_MODULE_ENABLED=${ITS_MODULE_ENABLED:-false}
       - ITS_INVENTORY_BACKEND=${ITS_INVENTORY_BACKEND:-db}
+      - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-aiops_its}:${MONGODB_ROOT_PASSWORD:-aiops_its_secret}@mongodb:27017/?directConnection=true&authSource=admin
+      - MONGODB_DATABASE=${MONGODB_DATABASE:-aiops_its}
       - TEMPO_URL=http://tempo:3200
       - TRACE_EVIDENCE_ENABLED=${TRACE_EVIDENCE_ENABLED:-true}
     volumes:
       - ../../src/backend:/app/src/backend
       - ../../config:/app/config
     depends_on:
-      postgres:
-        condition: service_healthy
       aiops-its-api:
+        condition: service_healthy
+      mongodb:
         condition: service_healthy
 
   aiopslab-runtime:
@@ -459,7 +488,8 @@ services:
     command: python -m aiops_its.lab.worker
     restart: unless-stopped
     environment:
-      - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
+      - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-aiops_its}:${MONGODB_ROOT_PASSWORD:-aiops_its_secret}@mongodb:27017/?directConnection=true&authSource=admin
+      - MONGODB_DATABASE=${MONGODB_DATABASE:-aiops_its}
       - AIOPSLAB_RUNTIME_URL=${AIOPSLAB_RUNTIME_URL:-http://aiopslab-runtime:1818}
       - LAB_SUITES_PATH=/app/config/lab/suites
       - LAB_APPLICATIONS_PATH=/app/config/lab/applications
@@ -468,7 +498,7 @@ services:
       - ../../src/backend:/app/src/backend
       - ../../config:/app/config
     depends_on:
-      postgres:
+      mongodb:
         condition: service_healthy
       aiops-its-api:
         condition: service_healthy
@@ -486,7 +516,6 @@ services:
     ports:
       - "9102:9102"
     environment:
-      - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
       - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-fake-bot-token}
       - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-fake-chat-id}
       - ONCALL_ENABLED=${ONCALL_ENABLED:-false}
@@ -499,13 +528,15 @@ services:
       - NOTIFICATION_METRICS_PORT=${NOTIFICATION_METRICS_PORT:-9102}
       - ITS_MODULE_ENABLED=${ITS_MODULE_ENABLED:-false}
       - ITS_INVENTORY_BACKEND=${ITS_INVENTORY_BACKEND:-db}
+      - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-aiops_its}:${MONGODB_ROOT_PASSWORD:-aiops_its_secret}@mongodb:27017/?directConnection=true&authSource=admin
+      - MONGODB_DATABASE=${MONGODB_DATABASE:-aiops_its}
     volumes:
       - ../../src/backend:/app/src/backend
       - ../../config:/app/config:ro
     depends_on:
-      postgres:
-        condition: service_healthy
       aiops-its-api:
+        condition: service_healthy
+      mongodb:
         condition: service_healthy
 
   aiops-its-telegram-chat-worker:
@@ -520,7 +551,8 @@ services:
     environment:
       - ITS_MODULE_ENABLED=${ITS_MODULE_ENABLED:-false}
       - ITS_INVENTORY_BACKEND=${ITS_INVENTORY_BACKEND:-db}
-      - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
+      - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-aiops_its}:${MONGODB_ROOT_PASSWORD:-aiops_its_secret}@mongodb:27017/?directConnection=true&authSource=admin
+      - MONGODB_DATABASE=${MONGODB_DATABASE:-aiops_its}
       - PROMETHEUS_URL=http://prometheus:9090
       - LOKI_URL=http://loki:3100
       - LOG_PROFILES_PATH=/app/config/log_profiles.yaml
@@ -549,9 +581,9 @@ services:
       - ../../src/backend:/app/src/backend
       - ../../config:/app/config
     depends_on:
-      postgres:
-        condition: service_healthy
       aiops-its-api:
+        condition: service_healthy
+      mongodb:
         condition: service_healthy
 
   aiops-its-chat-session-worker:
@@ -564,7 +596,8 @@ services:
     environment:
       - ITS_MODULE_ENABLED=${ITS_MODULE_ENABLED:-false}
       - ITS_INVENTORY_BACKEND=${ITS_INVENTORY_BACKEND:-db}
-      - DATABASE_URL=postgresql+asyncpg://aiops_its:aiops_its_secret@postgres:5432/aiops_its
+      - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-aiops_its}:${MONGODB_ROOT_PASSWORD:-aiops_its_secret}@mongodb:27017/?directConnection=true&authSource=admin
+      - MONGODB_DATABASE=${MONGODB_DATABASE:-aiops_its}
       - LLM_API_KEY=${LLM_API_KEY:-fake-key}
       - LLM_MODEL=${LLM_MODEL:-gemini/gemini-2.0-flash}
       - LLM_SECRET_KEY=${LLM_SECRET_KEY:-}
@@ -579,9 +612,25 @@ services:
       - ../../src/backend:/app/src/backend
       - ../../config:/app/config
     depends_on:
-      postgres:
-        condition: service_healthy
       aiops-its-api:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+
+  aiops-its-outbox-relay:
+    build:
+      context: ../..
+      dockerfile: infra/local/Dockerfile.backend
+    container_name: aiops-its-outbox-relay
+    command: python -m aiops_its.apps.outbox_relay
+    restart: unless-stopped
+    environment:
+      - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-aiops_its}:${MONGODB_ROOT_PASSWORD:-aiops_its_secret}@mongodb:27017/?directConnection=true&authSource=admin
+      - MONGODB_DATABASE=${MONGODB_DATABASE:-aiops_its}
+    volumes:
+      - ../../src/backend:/app/src/backend
+    depends_on:
+      mongodb:
         condition: service_healthy
 
   aiops-its-web:
@@ -638,8 +687,11 @@ services:
         condition: service_started
 
 volumes:
-  postgres_data:
+  mongodb_data:
+  mongodb_config:
+  mongodb_mongot:
   provider_plugins:
   mosquitto_data:
   field_gateway_data:
   prometheus_data:
+  its-simulator-control:

@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Protocol
 
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from pymongo.asynchronous.database import AsyncDatabase
 
 from aiops_its.actions.domain import (
     ActionExecution,
@@ -20,7 +20,7 @@ from aiops_its.actions.executors.base import ExecutorRejected, ExecutorRequest, 
 from aiops_its.actions.policy import ActionPolicy
 from aiops_its.actions.registry import ActionRegistry, build_default_action_registry
 from aiops_its.actions.repository import ActionRepository
-from aiops_its.platform_kernel.database import get_session_factory
+from aiops_its.platform_kernel.mongo import open_db
 
 
 @dataclass
@@ -67,16 +67,23 @@ class RoutingVerifier:
 class ActionWorker:
     def __init__(
         self,
-        session_factory: async_sessionmaker[AsyncSession] | None = None,
+        session_factory: Any = None,
         *,
-        runner: Any,
+        runner: Any = None,
         registry: ActionRegistry | None = None,
         policy: ActionPolicy | None = None,
         verifier: ActionVerifier | None = None,
         worker_id: str = "action-worker",
         transition_recorder: ActionTransitionRecorder | None = None,
+        db: AsyncDatabase | None = None,
     ) -> None:
-        self.session_factory = session_factory or get_session_factory()
+        if db is None and isinstance(session_factory, AsyncDatabase):
+            db = session_factory
+        if db is None and session_factory is None:
+            from aiops_its.platform_kernel.mongo import get_mongo_database
+            db = get_mongo_database()
+        self.db = db
+        self.session_factory = session_factory if db is None else None
         self.runner = runner
         self.registry = registry or build_default_action_registry()
         self.policy = policy or ActionPolicy()
@@ -89,7 +96,16 @@ class ActionWorker:
         return self._last_request
 
     async def run_once(self) -> bool:
-        async with self.session_factory() as session:
+        if self.db is not None:
+            repo = ActionRepository(self.db, transition_recorder=self.transition_recorder)
+            request = await repo.claim_next()
+            if request is None:
+                return False
+            updated = await self._process(repo, request)
+            self._last_request = updated
+            return True
+
+        async with open_db(self.session_factory) as session:
             repo = ActionRepository(session, transition_recorder=self.transition_recorder)
             request = await repo.claim_next()
             if request is None:

@@ -87,7 +87,7 @@ export const DeviceTypeForm: React.FC<{
             <table className="inventory-metrics">
               <thead>
                 <tr>
-                  <th>Mã</th><th>Nhãn</th><th>Đơn vị</th><th>Chiều xấu</th><th>Cảnh báo</th><th>Nghiêm trọng</th>
+                  <th>Mã</th><th>Nhãn</th><th>Đơn vị</th><th>Ý nghĩa</th><th>Chiều xấu</th><th>Cảnh báo</th><th>Nghiêm trọng</th>
                   <th>Mô phỏng bình thường</th><th>Mô phỏng lỗi</th><th />
                 </tr>
               </thead>
@@ -97,6 +97,12 @@ export const DeviceTypeForm: React.FC<{
                     <td>{cell(index, 'key', 'Mã')}</td>
                     <td>{cell(index, 'label_vi', 'Nhãn')}</td>
                     <td>{cell(index, 'unit', 'Đơn vị')}</td>
+                    <td>
+                      <select aria-label={`Ý nghĩa metric ${index + 1}`} value={row.meaning ?? 'device_health'} onChange={(e) => updateMetric(index, { meaning: e.target.value as 'device_health' | 'environment' })}>
+                        <option value="device_health">Sức khỏe thiết bị</option>
+                        <option value="environment">Điều kiện môi trường</option>
+                      </select>
+                    </td>
                     <td>
                       <select
                         aria-label={`Chiều metric ${index + 1}`}

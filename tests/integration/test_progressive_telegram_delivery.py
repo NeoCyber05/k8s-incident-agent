@@ -1,7 +1,8 @@
 from datetime import datetime, timezone
 from typing import Optional
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from tests.mongo_seed import flush
+from aiops_its.platform_kernel.mongo import commit_unit
 
 from aiops_its.alerts.domain import AlertRecord
 from aiops_its.alerts.repository import AlertRepository
@@ -16,7 +17,6 @@ from aiops_its.notifications.domain import (
 from aiops_its.notifications.repository import NotificationRepository
 from aiops_its.notifications.service import NotificationService
 from aiops_its.notifications.telegram import TelegramDeliveryReceipt
-from aiops_its.platform_kernel.database import Base
 from aiops_its.rca.domain import RcaReport, RcaRun, RcaState
 from aiops_its.rca.repository import RcaRepository
 
@@ -46,17 +46,10 @@ class NotModifiedTelegramClient(FakeTelegramClient):
 
 
 @pytest.fixture
-async def test_session_factory():
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+async def test_session_factory(mongo_session_factory):
+    factory = mongo_session_factory
     yield factory
 
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
-    await engine.dispose()
 
 
 async def _seed_alert_and_run(
@@ -111,7 +104,7 @@ async def _seed_alert_and_run(
             )
             await RcaRepository(session).save_report(report)
         await RcaRepository(session).save_run(run)
-        await session.commit()
+        await flush(session)
     return alert_id, run_id
 
 
@@ -130,7 +123,7 @@ async def test_initial_delivery_sends_message_and_creates_thread(test_session_fa
             phase=NotificationPhase.INITIAL,
         )
         await notif_repo.save(attempt)
-        await session.commit()
+        await flush(session)
         attempt_id = attempt.id
 
     result = await service.deliver_attempt(attempt_id)
@@ -139,7 +132,7 @@ async def test_initial_delivery_sends_message_and_creates_thread(test_session_fa
     assert result.provider_message_id == "tg-msg-1"
 
     assert len(tg_client.sent_messages) == 1
-    assert "RCA in progress" in tg_client.sent_messages[0]["text"]
+    assert "AI đang phân tích nguyên nhân gốc" in tg_client.sent_messages[0]["text"]
     assert len(tg_client.edited_messages) == 0
 
     # Kiểm tra NotificationThread được lưu chính xác trong database
@@ -180,7 +173,7 @@ async def test_enrichment_delivery_edits_existing_message_and_updates_thread(tes
             phase=NotificationPhase.ENRICHMENT,
         )
         await notif_repo.save(attempt)
-        await session.commit()
+        await flush(session)
         attempt_id = attempt.id
 
     result = await service.deliver_attempt(attempt_id)
@@ -192,7 +185,7 @@ async def test_enrichment_delivery_edits_existing_message_and_updates_thread(tes
     assert len(tg_client.sent_messages) == 0
     assert len(tg_client.edited_messages) == 1
     assert tg_client.edited_messages[0]["message_id"] == "tg-msg-initial"
-    assert "Gateway timeout (90%)" in tg_client.edited_messages[0]["text"]
+    assert "Gateway timeout <b>(90%)</b>" in tg_client.edited_messages[0]["text"]
 
     # Thread được cập nhật phase ENRICHMENT
     async with test_session_factory() as session:
@@ -231,7 +224,7 @@ async def test_resolved_delivery_edits_existing_message_and_updates_thread(test_
             phase=NotificationPhase.RESOLVED,
         )
         await notif_repo.save(attempt)
-        await session.commit()
+        await flush(session)
         attempt_id = attempt.id
 
     result = await service.deliver_attempt(attempt_id)
@@ -241,8 +234,8 @@ async def test_resolved_delivery_edits_existing_message_and_updates_thread(test_
     assert len(tg_client.sent_messages) == 0
     assert len(tg_client.edited_messages) == 1
     assert tg_client.edited_messages[0]["message_id"] == "tg-msg-enrich"
-    assert "RESOLVED — HighLatency" in tg_client.edited_messages[0]["text"]
-    assert "Incident resolved" in tg_client.edited_messages[0]["text"]
+    assert "RESOLVED · HighLatency" in tg_client.edited_messages[0]["text"]
+    assert "Sự cố đã được khắc phục" in tg_client.edited_messages[0]["text"]
 
     async with test_session_factory() as session:
         notif_repo = NotificationRepository(session)
@@ -297,7 +290,7 @@ async def test_supersede_pending_attempts_does_not_affect_sending(test_session_f
         att3.claim_token = "claim-token-active"
         await repo.save(att3)
 
-        await session.commit()
+        await flush(session)
 
         # Thực hiện supersession trước phase RESOLVED
         count = await repo.supersede_pending_attempts(
@@ -305,7 +298,7 @@ async def test_supersede_pending_attempts_does_not_affect_sending(test_session_f
             channel=NotificationChannel.TELEGRAM,
             before_phase=NotificationPhase.RESOLVED,
         )
-        await session.commit()
+        await flush(session)
         assert count == 2
 
         # Kiểm tra lại state
@@ -334,7 +327,7 @@ async def test_enrichment_fallback_without_thread_sends_new_message(test_session
             phase=NotificationPhase.ENRICHMENT,
         )
         await notif_repo.save(attempt)
-        await session.commit()
+        await flush(session)
         attempt_id = attempt.id
 
     result = await service.deliver_attempt(attempt_id)
@@ -345,7 +338,7 @@ async def test_enrichment_fallback_without_thread_sends_new_message(test_session
     # Fallback gửi mới vì không có thread
     assert len(tg_client.sent_messages) == 1
     assert len(tg_client.edited_messages) == 0
-    assert "Gateway timeout (90%)" in tg_client.sent_messages[0]["text"]
+    assert "Gateway timeout <b>(90%)</b>" in tg_client.sent_messages[0]["text"]
 
     # Thread mới được tạo
     async with test_session_factory() as session:

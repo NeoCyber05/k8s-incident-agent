@@ -5,9 +5,20 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import uuid
 
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from typing import Any
+from aiops_its.platform_kernel.mongo import commit_unit
 
+func = select = None
+AsyncSession = Any
+from pymongo.asynchronous.database import AsyncDatabase
+
+from aiops_its.integrations.documents import (
+    ProviderAuditEventDTO,
+    ProviderBindingDTO,
+    ProviderConnectionDTO,
+    ProviderInstallationDTO,
+    ProviderOperationDTO,
+)
 from aiops_its.integrations.models import (
     ProviderAuditEventModel,
     ProviderBindingModel,
@@ -49,7 +60,7 @@ _PENDING_INSTALLATION_STATUS = {
 
 
 class IntegrationService:
-    def __init__(self, session: AsyncSession, *, actor: str = "integration-admin") -> None:
+    def __init__(self, session: AsyncSession | AsyncDatabase, *, actor: str = "integration-admin") -> None:
         self.session = session
         self.actor = actor
         self.catalog = CatalogRepository(session)
@@ -58,6 +69,19 @@ class IntegrationService:
         self.bindings = BindingRepository(session)
         self.operations = ProviderOperationRepository(session)
         self.audit = AuditRepository(session)
+        self._pending_audits: list[ProviderAuditEventDTO] = []
+
+    @property
+    def is_mongo(self) -> bool:
+        return isinstance(self.session, AsyncDatabase)
+
+    async def _commit(self) -> None:
+        if self.is_mongo:
+            for audit_dto in self._pending_audits:
+                await self.audit.record(audit_dto)
+            self._pending_audits.clear()
+        else:
+            await commit_unit(self.session)
 
     async def list_catalog(self) -> list[CatalogEntryResponse]:
         return [self._catalog_response(model) for model in await self.catalog.list()]
@@ -87,17 +111,29 @@ class IntegrationService:
         if operation_type is OperationType.INSTALL:
             if installation is None:
                 now = datetime.now(timezone.utc)
-                installation = ProviderInstallationModel(
-                    provider_id=provider_id,
-                    installed_version=None,
-                    desired_version=version,
-                    previous_version=None,
-                    status=_PENDING_INSTALLATION_STATUS[operation_type],
-                    enabled=False,
-                    created_at=now,
-                    updated_at=now,
-                )
-                self.session.add(installation)
+                if self.is_mongo:
+                    installation = ProviderInstallationDTO(
+                        provider_id=provider_id,
+                        installed_version=None,
+                        desired_version=version,
+                        previous_version=None,
+                        status=_PENDING_INSTALLATION_STATUS[operation_type],
+                        enabled=False,
+                        created_at=now,
+                        updated_at=now,
+                    )
+                else:
+                    installation = ProviderInstallationModel(
+                        provider_id=provider_id,
+                        installed_version=None,
+                        desired_version=version,
+                        previous_version=None,
+                        status=_PENDING_INSTALLATION_STATUS[operation_type],
+                        enabled=False,
+                        created_at=now,
+                        updated_at=now,
+                    )
+                await self.installations.save(installation)
             elif installation.status == "INSTALLED" and installation.installed_version == version:
                 raise ConflictError("provider version is already installed")
         elif installation is None or installation.installed_version is None:
@@ -109,22 +145,40 @@ class IntegrationService:
         installation.desired_version = version if version is not None else installation.installed_version
         installation.status = _PENDING_INSTALLATION_STATUS[operation_type]
         installation.updated_at = now
+        await self.installations.save(installation)
 
-        operation = ProviderOperationModel(
-            id=str(uuid.uuid4()),
-            operation_type=operation_type.value,
-            resource_key=resource_key,
-            provider_id=provider_id,
-            connection_id=None,
-            target_version=version,
-            idempotency_key=idempotency_key,
-            status=OperationStatus.QUEUED.value,
-            request_payload={"target_version": version} if version is not None else {},
-            result_metadata={},
-            created_at=now,
-            updated_at=now,
-        )
-        self.session.add(operation)
+        op_id = str(uuid.uuid4())
+        if self.is_mongo:
+            operation = ProviderOperationDTO(
+                id=op_id,
+                operation_type=operation_type.value,
+                resource_key=resource_key,
+                provider_id=provider_id,
+                connection_id=None,
+                target_version=version,
+                idempotency_key=idempotency_key,
+                status=OperationStatus.QUEUED.value,
+                request_payload={"target_version": version} if version is not None else {},
+                result_metadata={},
+                created_at=now,
+                updated_at=now,
+            )
+        else:
+            operation = ProviderOperationModel(
+                id=op_id,
+                operation_type=operation_type.value,
+                resource_key=resource_key,
+                provider_id=provider_id,
+                connection_id=None,
+                target_version=version,
+                idempotency_key=idempotency_key,
+                status=OperationStatus.QUEUED.value,
+                request_payload={"target_version": version} if version is not None else {},
+                result_metadata={},
+                created_at=now,
+                updated_at=now,
+            )
+        await self.operations.save(operation)
         self._record_audit(
             action=f"provider.{operation_type.value.lower()}.queued",
             resource_type="provider",
@@ -133,7 +187,7 @@ class IntegrationService:
             outcome="QUEUED",
             details={"target_version": version} if version is not None else {},
         )
-        await self.session.commit()
+        await self._commit()
         return self._accepted_response(operation)
 
     async def list_connections(self) -> list[ConnectionResponse]:
@@ -154,22 +208,37 @@ class IntegrationService:
             name: payload.model_dump(mode="json")
             for name, payload in body.encrypted_secrets.items()
         }
-        model = ProviderConnectionModel(
-            id=body.connection_id,
-            provider_id=body.provider_id,
-            display_name=body.display_name,
-            enabled=body.enabled,
-            status="UNKNOWN" if body.enabled else "DISABLED",
-            parameters=body.parameters,
-            encrypted_secrets=encrypted_secrets,
-            secret_metadata={
-                name: payload.redacted_metadata()
-                for name, payload in body.encrypted_secrets.items()
-            },
-            created_at=now,
-            updated_at=now,
-        )
-        self.session.add(model)
+        secret_metadata = {
+            name: payload.redacted_metadata()
+            for name, payload in body.encrypted_secrets.items()
+        }
+        if self.is_mongo:
+            model = ProviderConnectionDTO(
+                id=body.connection_id,
+                provider_id=body.provider_id,
+                display_name=body.display_name,
+                enabled=body.enabled,
+                status="UNKNOWN" if body.enabled else "DISABLED",
+                parameters=body.parameters,
+                encrypted_secrets=encrypted_secrets,
+                secret_metadata=secret_metadata,
+                created_at=now,
+                updated_at=now,
+            )
+        else:
+            model = ProviderConnectionModel(
+                id=body.connection_id,
+                provider_id=body.provider_id,
+                display_name=body.display_name,
+                enabled=body.enabled,
+                status="UNKNOWN" if body.enabled else "DISABLED",
+                parameters=body.parameters,
+                encrypted_secrets=encrypted_secrets,
+                secret_metadata=secret_metadata,
+                created_at=now,
+                updated_at=now,
+            )
+        await self.connections.save(model)
         self._record_audit(
             action="connection.created",
             resource_type="connection",
@@ -177,7 +246,7 @@ class IntegrationService:
             outcome="SUCCEEDED",
             details={"provider_id": model.provider_id},
         )
-        await self.session.commit()
+        await self._commit()
         return self._connection_response(model)
 
     async def update_connection(
@@ -205,6 +274,7 @@ class IntegrationService:
                 name: payload.redacted_metadata() for name, payload in secrets.items()
             }
         model.updated_at = datetime.now(timezone.utc)
+        await self.connections.save(model)
         self._record_audit(
             action="connection.updated",
             resource_type="connection",
@@ -212,19 +282,24 @@ class IntegrationService:
             outcome="SUCCEEDED",
             details={"fields": sorted(changed)},
         )
-        await self.session.commit()
+        await self._commit()
         return self._connection_response(model)
 
     async def delete_connection(self, connection_id: str) -> None:
         model = await self.connections.get(connection_id, for_update=True)
         if model is None:
             raise NotFoundError("provider connection not found")
-        active_binding = await self.session.scalar(
-            select(ProviderBindingModel.id).where(
-                ProviderBindingModel.connection_id == connection_id,
-                ProviderBindingModel.active.is_(True),
-            ).limit(1)
-        )
+        if self.is_mongo:
+            active_binding = await self.session["provider_bindings"].find_one(
+                {"connection_id": connection_id, "active": True}
+            )
+        else:
+            active_binding = await self.session.scalar(
+                select(ProviderBindingModel.id).where(
+                    ProviderBindingModel.connection_id == connection_id,
+                    ProviderBindingModel.active.is_(True),
+                ).limit(1)
+            )
         if active_binding is not None:
             raise ConflictError("cannot delete a connection used by an active default binding")
         self._record_audit(
@@ -234,8 +309,8 @@ class IntegrationService:
             outcome="SUCCEEDED",
             details={"provider_id": model.provider_id},
         )
-        await self.session.delete(model)
-        await self.session.commit()
+        await self.connections.delete(model)
+        await self._commit()
 
     async def enqueue_connection_test(
         self,
@@ -254,21 +329,38 @@ class IntegrationService:
         if replay is not None:
             return self._accepted_response(replay)
         now = datetime.now(timezone.utc)
-        operation = ProviderOperationModel(
-            id=str(uuid.uuid4()),
-            operation_type=OperationType.TEST_CONNECTION.value,
-            resource_key=resource_key,
-            provider_id=connection.provider_id,
-            connection_id=connection.id,
-            target_version=None,
-            idempotency_key=idempotency_key,
-            status=OperationStatus.QUEUED.value,
-            request_payload={},
-            result_metadata={},
-            created_at=now,
-            updated_at=now,
-        )
-        self.session.add(operation)
+        op_id = str(uuid.uuid4())
+        if self.is_mongo:
+            operation = ProviderOperationDTO(
+                id=op_id,
+                operation_type=OperationType.TEST_CONNECTION.value,
+                resource_key=resource_key,
+                provider_id=connection.provider_id,
+                connection_id=connection.id,
+                target_version=None,
+                idempotency_key=idempotency_key,
+                status=OperationStatus.QUEUED.value,
+                request_payload={},
+                result_metadata={},
+                created_at=now,
+                updated_at=now,
+            )
+        else:
+            operation = ProviderOperationModel(
+                id=op_id,
+                operation_type=OperationType.TEST_CONNECTION.value,
+                resource_key=resource_key,
+                provider_id=connection.provider_id,
+                connection_id=connection.id,
+                target_version=None,
+                idempotency_key=idempotency_key,
+                status=OperationStatus.QUEUED.value,
+                request_payload={},
+                result_metadata={},
+                created_at=now,
+                updated_at=now,
+            )
+        await self.operations.save(operation)
         self._record_audit(
             action="connection.test.queued",
             resource_type="connection",
@@ -277,7 +369,7 @@ class IntegrationService:
             outcome="QUEUED",
             details={},
         )
-        await self.session.commit()
+        await self._commit()
         return self._accepted_response(operation)
 
     async def get_binding(self, capability: ProviderCapability) -> BindingResponse:
@@ -307,20 +399,34 @@ class IntegrationService:
         if current is not None and current.connection_id == connection_id:
             current.updated_at = now
             binding = current
+            await self.bindings.save(binding)
         else:
             if current is not None:
                 current.active = False
                 current.updated_at = now
-            binding = ProviderBindingModel(
-                id=str(uuid.uuid4()),
-                capability=capability.value,
-                provider_id=connection.provider_id,
-                connection_id=connection.id,
-                active=True,
-                created_at=now,
-                updated_at=now,
-            )
-            self.session.add(binding)
+                await self.bindings.save(current)
+            bind_id = str(uuid.uuid4())
+            if self.is_mongo:
+                binding = ProviderBindingDTO(
+                    id=bind_id,
+                    capability=capability.value,
+                    provider_id=connection.provider_id,
+                    connection_id=connection.id,
+                    active=True,
+                    created_at=now,
+                    updated_at=now,
+                )
+            else:
+                binding = ProviderBindingModel(
+                    id=bind_id,
+                    capability=capability.value,
+                    provider_id=connection.provider_id,
+                    connection_id=connection.id,
+                    active=True,
+                    created_at=now,
+                    updated_at=now,
+                )
+            await self.bindings.save(binding)
         self._record_audit(
             action="binding.default.updated",
             resource_type="capability",
@@ -328,7 +434,7 @@ class IntegrationService:
             outcome="SUCCEEDED",
             details={"provider_id": connection.provider_id, "connection_id": connection.id},
         )
-        await self.session.commit()
+        await self._commit()
         return self._binding_response(binding)
 
     async def get_operation(self, operation_id: str) -> OperationResponse:
@@ -342,6 +448,22 @@ class IntegrationService:
         return [self._audit_response(model) for model in models], total
 
     async def health(self) -> HealthResponse:
+        if self.is_mongo:
+            queued = await self.session["provider_operations"].count_documents(
+                {"status": OperationStatus.QUEUED.value}
+            )
+            installed = await self.session["provider_installations"].count_documents(
+                {"status": "INSTALLED", "enabled": True}
+            )
+            connections = await self.session["provider_connections"].count_documents(
+                {"enabled": True}
+            )
+            return HealthResponse(
+                status="ok",
+                queued_operations=queued,
+                installed_providers=installed,
+                enabled_connections=connections,
+            )
         queued = await self.session.scalar(
             select(func.count(ProviderOperationModel.id)).where(
                 ProviderOperationModel.status == OperationStatus.QUEUED.value
@@ -365,7 +487,7 @@ class IntegrationService:
             enabled_connections=connections,
         )
 
-    async def _require_usable_installation(self, provider_id: str) -> ProviderInstallationModel:
+    async def _require_usable_installation(self, provider_id: str) -> ProviderInstallationModel | ProviderInstallationDTO:
         installation = await self.installations.get(provider_id)
         if (
             installation is None
@@ -386,19 +508,35 @@ class IntegrationService:
         details: dict,
         operation_id: str | None = None,
     ) -> None:
-        self.session.add(
-            ProviderAuditEventModel(
-                id=str(uuid.uuid4()),
-                actor=self.actor,
-                action=action,
-                resource_type=resource_type,
-                resource_id=resource_id,
-                operation_id=operation_id,
-                outcome=outcome,
-                details=redact_provider_metadata(details),
-                created_at=datetime.now(timezone.utc),
+        now = datetime.now(timezone.utc)
+        if self.is_mongo:
+            self._pending_audits.append(
+                ProviderAuditEventDTO(
+                    id=str(uuid.uuid4()),
+                    actor=self.actor,
+                    action=action,
+                    resource_type=resource_type,
+                    resource_id=resource_id,
+                    operation_id=operation_id,
+                    outcome=outcome,
+                    details=redact_provider_metadata(details),
+                    created_at=now,
+                )
             )
-        )
+        else:
+            self.session.add(
+                ProviderAuditEventModel(
+                    id=str(uuid.uuid4()),
+                    actor=self.actor,
+                    action=action,
+                    resource_type=resource_type,
+                    resource_id=resource_id,
+                    operation_id=operation_id,
+                    outcome=outcome,
+                    details=redact_provider_metadata(details),
+                    created_at=now,
+                )
+            )
 
     @staticmethod
     def _catalog_response(model) -> CatalogEntryResponse:

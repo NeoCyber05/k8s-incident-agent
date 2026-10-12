@@ -233,7 +233,7 @@ def twin_cases(config: BenchmarkConfig, lab_topology: Topology) -> list[Benchmar
     ]
 
 
-SUITES: tuple[str, ...] = ("smoke", "named", "full", "hardware")
+SUITES: tuple[str, ...] = ("smoke", "named", "full", "iot", "hardware")
 
 
 @dataclass(frozen=True)
@@ -266,7 +266,11 @@ def select_cases(
     if suite not in SUITES:
         raise BenchmarkConfigError(f"unknown suite {suite!r}; choose one of {SUITES}")
     dropped: list[tuple[str, str]] = []
-    if suite == "hardware":
+    if suite == "iot":
+        from aiops_its.benchmarks.its.iot import generate_iot_cases
+
+        cases = generate_iot_cases(topology, config.seed if seed is None else seed)
+    elif suite == "hardware":
         cases = hardware_cases(config, lab_twin_topology(config), hardware_names)
     else:
         named = named_cases(config, topology)
@@ -287,5 +291,5 @@ def select_cases(
         cases = [case for case in cases if case.category in set(categories)]
     if not cases:
         raise BenchmarkConfigError(f"no cases left in suite {suite!r} after filters")
-    default_repeats = 1 if suite in ("smoke", "hardware") else config.repeats
+    default_repeats = 5 if suite == "iot" else (1 if suite in ("smoke", "hardware") else config.repeats)
     return Selection(cases=cases, dropped=dropped, repeats=repeats or default_repeats)

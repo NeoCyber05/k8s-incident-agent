@@ -9,11 +9,12 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Literal
 import httpx
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 
 from aiops_its.platform_kernel.config import settings
 from aiops_its.platform_kernel.observability import get_logger
+from aiops_its.platform_kernel.tracing import traced_get
 
 logger = get_logger("aiops_its.apps.demo_api")
 demo_router = APIRouter(prefix="/api/v1/demo", tags=["demo"])
@@ -130,7 +131,7 @@ async def set_service_failure_mode(payload: FailureModePayload):
 
 
 @demo_router.post("/service/workload")
-async def generate_service_workload(payload: WorkloadPayload):
+async def generate_service_workload(request: Request, payload: WorkloadPayload):
     """Generate continuous HTTP traffic to sample-service/work to produce real Prometheus metrics."""
     sample_urls = _resolve_sample_service_urls()
     target_base = None
@@ -158,7 +159,9 @@ async def generate_service_workload(payload: WorkloadPayload):
         async with sem:
             async with httpx.AsyncClient(timeout=5.0) as client:
                 try:
-                    res = await client.get(f"{target_base}/work")
+                    res = await traced_get(client, f"{target_base}/work",
+                                           tracer=request.app.state.cloud_tracing.tracer,
+                                           service_name="sample-service")
                     results.append(res.status_code)
                 except httpx.RequestError as exc:
                     logger.warning(f"Workload request failed: {exc}")
@@ -183,12 +186,13 @@ async def generate_service_workload(payload: WorkloadPayload):
 
 @demo_router.post("/service/trigger-incident")
 async def trigger_service_incident(
+    request: Request,
     mode: Literal["high_error", "high_latency"] = "high_error",
     requests: int = Query(default=15, ge=1, le=50),
 ):
     """One-click trigger: set failure mode and generate traffic to fire real Prometheus alerts."""
     await set_service_failure_mode(FailureModePayload(mode=mode, enabled=True))
-    workload_res = await generate_service_workload(WorkloadPayload(requests=requests, concurrency=3))
+    workload_res = await generate_service_workload(request, WorkloadPayload(requests=requests, concurrency=3))
     return {
         "status": "incident_triggered",
         "mode": mode,

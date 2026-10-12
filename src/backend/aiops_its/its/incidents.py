@@ -20,12 +20,12 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from prometheus_client import Counter
-from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import AsyncSession
+select = update = None
+AsyncSession = Any
+from aiops_its.alerts.persistence import AlertRecordModel
+IncidentAlertModel = IncidentCaseModel = NotificationAttemptModel = RcaRunModel = None
 
 from aiops_its.alerts.domain import AlertStatus
-from aiops_its.alerts.persistence import AlertRecordModel
-from aiops_its.chat_sessions.persistence import IncidentAlertModel, IncidentCaseModel
 from aiops_its.its.inhibition import (
     InhibitionDecision,
     ScopedAlert,
@@ -34,11 +34,9 @@ from aiops_its.its.inhibition import (
 )
 from aiops_its.its.topology import Topology, load_configured_topology
 from aiops_its.notifications.domain import NotificationPhase, NotificationState
-from aiops_its.notifications.persistence import NotificationAttemptModel
 from aiops_its.platform_kernel.config import settings
 from aiops_its.platform_kernel.observability import get_logger
 from aiops_its.rca.domain import RcaState
-from aiops_its.rca.persistence import RcaRunModel
 
 logger = get_logger("aiops_its.its.incidents")
 
@@ -108,10 +106,16 @@ def _utc(value: datetime | None) -> datetime | None:
     return value.astimezone(timezone.utc)
 
 
+from pymongo.asynchronous.client_session import AsyncClientSession
+from pymongo.asynchronous.database import AsyncDatabase
+from aiops_its.alerts.documents import alert_from_document
+from aiops_its.chat_sessions.documents import incident_from_document
+
+
 class ItsIncidentCoordinator:
     def __init__(
         self,
-        session: AsyncSession,
+        session: AsyncSession | AsyncDatabase,
         *,
         topology: Topology | None = None,
         policy: TopologyInhibitionPolicy | None = None,
@@ -129,7 +133,11 @@ class ItsIncidentCoordinator:
     def context_for(self, labels: Mapping[str, Any]) -> ItsAlertContext | None:
         return resolve_its_context(labels, self.topology)
 
-    async def reconcile(self, incident_id: str, now: datetime) -> ReconcileResult:
+    async def reconcile(
+        self, incident_id: str, now: datetime, mongo_session: AsyncClientSession | None = None
+    ) -> ReconcileResult:
+        if isinstance(self.session, AsyncDatabase):
+            return await self._reconcile_mongo(incident_id, now, mongo_session)
         incident = await self.session.get(IncidentCaseModel, incident_id)
         if incident is None:
             return ReconcileResult()
@@ -223,6 +231,105 @@ class ItsIncidentCoordinator:
         await self.session.flush()
         return result
 
+    async def _reconcile_mongo(
+        self, incident_id: str, now: datetime, mongo_session: AsyncClientSession | None
+    ) -> ReconcileResult:
+        inc_doc = await self.session.incidents.find_one({"_id": incident_id}, session=mongo_session)
+        if inc_doc is None:
+            return ReconcileResult()
+        incident = incident_from_document(inc_doc)
+
+        link_cursor = self.session.incident_alerts.find({"incident_id": incident_id}, session=mongo_session)
+        alert_ids = [d["alert_id"] async for d in link_cursor]
+        if not alert_ids:
+            return ReconcileResult()
+
+        alerts_cursor = self.session.alerts.find({"_id": {"$in": alert_ids}}, session=mongo_session)
+        rows = [alert_from_document(d) async for d in alerts_cursor]
+
+        now = _utc(now) or datetime.now(timezone.utc)
+        cause_names = self.policy.cause_alert_names
+        scoped: list[ScopedAlert] = []
+        nodes: dict[str, str | None] = {}
+        names: dict[str, str] = {}
+        for row in rows:
+            node = self.topology.node_for_labels(row.labels or {})
+            nodes[row.id] = node.id if node else None
+            names[row.id] = row.alert_name
+            active = row.status == AlertStatus.FIRING
+            if not active:
+                ended = _utc(row.ends_at)
+                if row.alert_name not in cause_names or ended is None or now - ended > self.grace:
+                    continue
+            scoped.append(
+                ScopedAlert(
+                    alert_id=row.id,
+                    alert_name=row.alert_name,
+                    node_id=nodes[row.id],
+                    starts_at=_utc(row.starts_at) or now,
+                    active=active,
+                )
+            )
+
+        roles = self.policy.assign_roles(scoped)
+        snapshot = dict(incident.context_snapshot or {})
+        state = dict(snapshot.get(SNAPSHOT_KEY) or {})
+        previous: dict[str, Any] = dict(state.get("roles") or {})
+
+        result = ReconcileResult(roles=roles)
+        for alert_id, decision in sorted(roles.items()):
+            before = (previous.get(alert_id) or {}).get("role")
+            if decision.role == "symptom" and before != "symptom":
+                ITS_ALERTS_INHIBITED.labels(rule=decision.rule or "unknown").inc()
+                if before == "root":
+                    result.demoted.append(alert_id)
+                    await self._supersede_pending_work(alert_id, now, mongo_session)
+                logger.info(
+                    "ITS alert classified as symptom",
+                    extra={"alert_id": alert_id, "cause_alert_id": decision.cause_alert_id, "rule": decision.rule},
+                )
+            elif decision.role == "root" and before == "symptom":
+                ITS_SYMPTOMS_PROMOTED.inc()
+                result.promoted.append(alert_id)
+
+        merged_roles = dict(previous)
+        for alert_id, decision in roles.items():
+            merged_roles[alert_id] = {
+                "role": decision.role,
+                "alert_name": names.get(alert_id),
+                "cause_alert_id": decision.cause_alert_id,
+                "rule": decision.rule,
+                "reason": decision.reason,
+                "node_id": nodes.get(alert_id),
+                "updated_at": now.isoformat(),
+            }
+
+        root_nodes = sorted(
+            {
+                nodes[alert_id]
+                for alert_id, decision in roles.items()
+                if decision.role == "root" and nodes.get(alert_id)
+            }
+        )
+        new_title = incident.title
+        if root_nodes:
+            state["blast_radius"] = self.topology.blast_radius(root_nodes).as_dict()
+            state["root_nodes"] = root_nodes
+            new_title = self._title_for(roles, nodes, names) or incident.title
+        sites = sorted({self.topology.site_of(node) for node in nodes.values() if node})
+        if sites:
+            state["sites"] = sites
+        state["roles"] = merged_roles
+        state["updated_at"] = now.isoformat()
+        snapshot[SNAPSHOT_KEY] = state
+
+        await self.session.incidents.update_one(
+            {"_id": incident_id},
+            {"$set": {"context_snapshot": snapshot, "title": new_title, "updated_at": now}},
+            session=mongo_session,
+        )
+        return result
+
     def _title_for(
         self,
         roles: Mapping[str, InhibitionDecision],
@@ -242,7 +349,35 @@ class ItsIncidentCoordinator:
         extra = f" (+{len(roots) - 1})" if len(roots) > 1 else ""
         return f"{site.display_name or site.id} · {node_id} · {alert_name}{extra}"[:256]
 
-    async def _supersede_pending_work(self, alert_id: str, now: datetime) -> None:
+    async def _supersede_pending_work(
+        self, alert_id: str, now: datetime, mongo_session: AsyncClientSession | None = None
+    ) -> None:
+        if isinstance(self.session, AsyncDatabase):
+            res = await self.session.rca_runs.update_many(
+                {"alert_id": alert_id, "state": "QUEUED"},
+                {
+                    "$set": {
+                        "state": "FAILED",
+                        "error_code": SUPERSEDED_ERROR_CODE,
+                        "completed_at": now,
+                        "updated_at": now,
+                    }
+                },
+                session=mongo_session,
+            )
+            if res.modified_count > 0:
+                ITS_RUNS_SUPERSEDED.inc(res.modified_count)
+            await self.session.notification_attempts.update_many(
+                {
+                    "alert_id": alert_id,
+                    "phase": {"$in": ["INITIAL", "ENRICHMENT"]},
+                    "state": {"$in": ["QUEUED", "PENDING", "RETRYING"]},
+                },
+                {"$set": {"state": "SUPERSEDED", "updated_at": now}},
+                session=mongo_session,
+            )
+            return
+
         run_ids = (
             await self.session.scalars(
                 select(RcaRunModel.id).where(
@@ -278,8 +413,23 @@ class ItsIncidentCoordinator:
         )
 
 
-async def notifications_suppressed(session: AsyncSession, alert_id: str) -> bool:
+async def notifications_suppressed(session: AsyncSession | Any, alert_id: str) -> bool:
     """True when the alert is currently a symptom in any active ITS incident."""
+    from pymongo.asynchronous.database import AsyncDatabase
+    if isinstance(session, AsyncDatabase):
+        incident_ids = [
+            link["incident_id"]
+            async for link in session.incident_alerts.find({"alert_id": alert_id}, {"incident_id": 1})
+        ]
+        if not incident_ids:
+            return False
+        cursor = session.incidents.find({"_id": {"$in": incident_ids}}, {"context_snapshot": 1})
+        async for incident in cursor:
+            roles = ((incident.get("context_snapshot") or {}).get(SNAPSHOT_KEY) or {}).get("roles") or {}
+            if (roles.get(alert_id) or {}).get("role") == "symptom":
+                return True
+        return False
+
     incidents = (
         await session.scalars(
             select(IncidentCaseModel)

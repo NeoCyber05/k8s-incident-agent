@@ -5,6 +5,7 @@ import { LlmSettingsPage } from './LlmSettingsPage';
 import {
   fetchLlmCatalog,
   fetchLlmSettings,
+  listLlmModels,
   saveLlmSettings,
   testLlmSettings,
   type LlmSettings,
@@ -56,7 +57,53 @@ describe('LlmSettingsPage', () => {
         { id: 'glm-5-2', name: 'GLM-5.2', vendor: 'Z.ai', kind: 'chat' },
         { id: 'bge-m3', name: 'BGE-M3', vendor: 'BAAI', kind: 'embedding' },
       ],
+      gemini_models: [
+        { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', vendor: 'Google', kind: 'chat' },
+      ],
     });
+  });
+
+  it('switches to Gemini, lists the key\'s models and saves without a base URL', async () => {
+    localStorage.setItem('integrations_admin_token', 'admin');
+    vi.mocked(listLlmModels).mockResolvedValue({
+      items: [
+        { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', vendor: 'Google', kind: 'chat' },
+        { id: 'text-embedding-004', name: 'Text Embedding 004', vendor: 'Google', kind: 'embedding' },
+      ],
+      total: 2,
+    });
+    vi.mocked(saveLlmSettings).mockResolvedValue({
+      ...environmentSettings,
+      source: 'database',
+      provider: 'gemini',
+      model: 'gemini-2.5-pro',
+      api_key_configured: true,
+      api_key_hint: 'AIza…wxyz',
+      revision: 1,
+    });
+    renderPage();
+
+    fireEvent.change(await screen.findByLabelText('Kiểu kết nối'), { target: { value: 'gemini' } });
+    expect(screen.queryByLabelText('Base URL')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Model')).toHaveValue('gemini-2.5-flash');
+
+    fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'AIza-secret-wxyz' } });
+    fireEvent.click(screen.getByRole('button', { name: /Lấy danh sách model/ }));
+    await waitFor(() => expect(listLlmModels).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: 'gemini', base_url: null, api_key: 'AIza-secret-wxyz' }),
+    ));
+    expect(await screen.findByRole('option', { name: /Gemini 2.5 Pro/ })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /Text Embedding/ })).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'gemini-2.5-pro' } });
+    fireEvent.click(screen.getByRole('button', { name: /Lưu cấu hình/ }));
+    await waitFor(() => expect(saveLlmSettings).toHaveBeenCalledWith({
+      provider: 'gemini',
+      base_url: null,
+      model: 'gemini-2.5-pro',
+      timeout_seconds: 60,
+      api_key: 'AIza-secret-wxyz',
+    }));
   });
 
   it('asks for the admin token before loading settings', () => {

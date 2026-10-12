@@ -11,7 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+AsyncSession = Any
+async_sessionmaker = Any
 
 from aiops_its.agent.tools.base import AgentTool
 from aiops_its.agent.tools.its.field_state import InspectItsFieldStateTool, LocateItsUpstreamFailureTool

@@ -161,48 +161,37 @@ if ($ChatId -ne 0 -or $ActionId -ne "") {
 
     $dbInspectionScript = @"
 import asyncio
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import create_async_engine
+from pymongo import MongoClient
 from aiops_its.platform_kernel.config import settings
 
 async def inspect():
     target_chat = $ChatId
     target_action = "$ActionId"
     try:
-        engine = create_async_engine(settings.DATABASE_URL)
-        async with engine.connect() as conn:
-            if target_chat != 0:
-                print(f"[DB:ChatId] Inspecting cards for chat_id={target_chat} (Read-Only)...")
-                res = await conn.execute(
-                    text("SELECT id, action_request_id, desired_action_lock_version, rendered_action_lock_version, delivery_state, created_at FROM telegram_action_card WHERE chat_id = :cid ORDER BY created_at DESC LIMIT 5"),
-                    {"cid": target_chat}
-                )
-                rows = res.fetchall()
-                print(f"  Found {len(rows)} recent action card(s):")
-                for r in rows:
-                    print(f"    - Card {r[0]}: action={r[1]} desired_v={r[2]} rendered_v={r[3]} delivery={r[4]} created={r[5]}")
+        client = MongoClient(settings.MONGODB_URI, serverSelectionTimeoutMS=2000)
+        db = client[settings.MONGODB_DATABASE]
+        if target_chat != 0:
+            print(f"[DB:ChatId] Inspecting cards for chat_id={target_chat} (Read-Only)...")
+            cards = list(db.telegram_action_cards.find({"chat_id": target_chat}).sort("created_at", -1).limit(5))
+            print(f"  Found {len(cards)} recent action card(s):")
+            for r in cards:
+                print(f"    - Card {r.get('_id')}: action={r.get('action_request_id')} desired_v={r.get('desired_action_lock_version')} rendered_v={r.get('rendered_action_lock_version')} delivery={r.get('delivery_state')} created={r.get('created_at')}")
 
-            if target_action:
-                print(f"[DB:ActionId] Inspecting action_request for id={target_action} (Read-Only)...")
-                res = await conn.execute(
-                    text("SELECT id, state, lock_version, fingerprint, target_summary, created_at FROM action_request WHERE id = :aid"),
-                    {"aid": target_action}
-                )
-                row = res.fetchone()
-                if row:
-                    print(f"  Action {row[0]}: state={row[1]} lock_version={row[2]} target={row[4]} created={row[5]}")
-                else:
-                    print(f"  Action {target_action} not found in database.")
+        if target_action:
+            print(f"[DB:ActionId] Inspecting action_request for id={target_action} (Read-Only)...")
+            action = db.action_requests.find_one({"_id": target_action})
+            if action:
+                print(f"  Action {action.get('_id')}: state={action.get('state')} lock_version={action.get('lock_version')} target={action.get('target_summary')} created={action.get('created_at')}")
+            else:
+                print(f"  Action {target_action} not found in database.")
 
-                res_cards = await conn.execute(
-                    text("SELECT id, chat_id, delivery_state, desired_action_lock_version, rendered_action_lock_version FROM telegram_action_card WHERE action_request_id = :aid"),
-                    {"aid": target_action}
-                )
-                cards = res_cards.fetchall()
-                print(f"  Linked Telegram Card(s): {len(cards)}")
-                for c in cards:
-                    print(f"    - Card {c[0]}: chat={c[1]} state={c[2]} desired_v={c[3]} rendered_v={c[4]}")
+            linked_cards = list(db.telegram_action_cards.find({"action_request_id": target_action}))
+            print(f"  Linked Telegram Card(s): {len(linked_cards)}")
+            for c in linked_cards:
+                print(f"    - Card {c.get('_id')}: chat={c.get('chat_id')} state={c.get('delivery_state')} desired_v={c.get('desired_action_lock_version')} rendered_v={c.get('rendered_action_lock_version')}")
+        client.close()
     except Exception as exc:
+        print(f"  Database Inspection error: {exc}")
         print(f"  [WARN] Database query failed: {exc}")
 
 asyncio.run(inspect())

@@ -53,47 +53,62 @@ class SSEBroadcaster:
             self._subscribers.discard(q)
 
 
-class LiveEventRelay:
-    """LISTENs on the live-event channel and forwards each event to SSE subscribers."""
+from pymongo.asynchronous.database import AsyncDatabase
+from pymongo.errors import PyMongoError
 
-    def __init__(
-        self,
-        broadcaster: SSEBroadcaster,
-        *,
-        dsn: str | None = None,
-        channel: str | None = None,
-        connect: Callable[[str], Awaitable[Any]] | None = None,
-    ) -> None:
-        from aiops_its.platform_kernel.config import settings
-        from aiops_its.platform_kernel.work_wake import database_url_to_asyncpg_dsn
 
+class MongoLiveEventRelay:
+    """Watches MongoDB outbox_events change stream for live.* events and relays to SSE."""
+
+    def __init__(self, broadcaster: SSEBroadcaster, *, db: AsyncDatabase):
         self._broadcaster = broadcaster
-        self._dsn = dsn or database_url_to_asyncpg_dsn(settings.DATABASE_URL)
-        self._channel = channel or settings.LIVE_EVENT_CHANNEL
-        self._connect = connect
-        self._connection: Any | None = None
-
-    def _on_notify(self, _connection: Any, _pid: int, _channel: str, raw: str) -> None:
-        from aiops_its.platform_kernel.live_events import decode_envelope
-
-        decoded = decode_envelope(raw)
-        if decoded is not None:
-            self._broadcaster.publish_nowait(*decoded)
+        self._db = db
+        self._running = False
+        self._task: Optional[asyncio.Task] = None
 
     async def start(self) -> None:
-        connect = self._connect
-        if connect is None:
-            import asyncpg
+        self._running = True
+        self._task = asyncio.create_task(self._watch_loop())
+        logger.info("mongo_live_event_relay_started")
 
-            connect = asyncpg.connect
-        self._connection = await connect(self._dsn)
-        await self._connection.add_listener(self._channel, self._on_notify)
-        logger.info("live_event_relay_started")
+    async def _watch_loop(self) -> None:
+        pipeline = [
+            {"$match": {"operationType": "insert", "fullDocument.topic": {"$regex": r"^live\."}}}
+        ]
+        coll = self._db.outbox_events
+        while self._running:
+            try:
+                async with await coll.watch(pipeline) as stream:
+                    async for change in stream:
+                        if not self._running:
+                            break
+                        doc = change.get("fullDocument") or {}
+                        topic = doc.get("topic", "")
+                        event_name = topic.removeprefix("live.")
+                        payload = doc.get("payload") or {}
+                        self._broadcaster.publish_nowait(event_name, payload)
+            except (asyncio.CancelledError, GeneratorExit):
+                break
+            except PyMongoError as exc:
+                if not self._running:
+                    break
+                logger.warning(f"MongoLiveEventRelay stream error: {exc}, reconnecting...")
+                await asyncio.sleep(1.0)
+            except Exception as exc:
+                if not self._running:
+                    break
+                logger.error(f"MongoLiveEventRelay unexpected error: {exc}")
+                await asyncio.sleep(2.0)
 
     async def stop(self) -> None:
-        if self._connection is not None:
-            await self._connection.close()
-            self._connection = None
+        self._running = False
+        if self._task is not None:
+            self._task.cancel()
+            try:
+                await self._task
+            except asyncio.CancelledError:
+                pass
+            self._task = None
 
 
 sse_broadcaster = SSEBroadcaster()

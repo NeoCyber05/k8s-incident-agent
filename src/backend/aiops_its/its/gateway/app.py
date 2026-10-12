@@ -23,6 +23,7 @@ from fastapi import FastAPI, Header, HTTPException
 
 from aiops_its.its.collector.events import EventEmitter
 from aiops_its.its.collector.exporter import FieldMetricsCollector
+from aiops_its.its.collector.telemetry_sink import TelemetrySink
 from aiops_its.its.gateway.mqtt_bridge import BridgeNotConnected, CommandTimeout, MqttBridge
 from aiops_its.its.gateway.source import RealDeviceSource
 from aiops_its.its.inventory.sync import InventorySync
@@ -74,6 +75,7 @@ class GatewayRuntime:
         inventory_interval_seconds: float = 10.0,
         command_timeout_seconds: float = 10.0,
         run_bridge: bool = True,
+        telemetry_sink: TelemetrySink | None = None,
     ) -> None:
         self.source = source
         self.bridge = bridge
@@ -85,6 +87,7 @@ class GatewayRuntime:
         self.inventory_interval_seconds = inventory_interval_seconds
         self.command_timeout_seconds = command_timeout_seconds
         self.run_bridge = run_bridge
+        self.telemetry_sink = telemetry_sink
         self.snapshot: FieldSnapshot | None = None
         self._since_inventory_check = 0.0
 
@@ -104,6 +107,8 @@ class GatewayRuntime:
         self.snapshot = snapshot
         self.metrics.update(snapshot)
         self.emitter.observe(snapshot)
+        if self.telemetry_sink is not None:
+            await self.telemetry_sink.offer(snapshot)
 
     async def _sync_inventory(self) -> None:
         if self.inventory is None:
@@ -187,6 +192,9 @@ def create_gateway_app(runtime: GatewayRuntime, *, token: str | None = None, run
             for task in tasks:
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
+            drain = getattr(runtime.telemetry_sink, "drain", None)
+            if drain is not None:
+                await drain()
 
     app = FastAPI(title="aiops-its ITS Field Gateway", version="0.1.0", lifespan=lifespan)
 

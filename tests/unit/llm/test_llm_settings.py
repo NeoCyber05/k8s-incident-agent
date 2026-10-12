@@ -6,16 +6,15 @@ from types import SimpleNamespace
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
+import httpx
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from aiops_its.llm import api as llm_api
 from aiops_its.llm import runtime, service
-from aiops_its.llm.models import LLM_SETTINGS_ROW_ID, LlmSettingsModel
+from aiops_its.llm.models import LLM_SETTINGS_ROW_ID
 from aiops_its.llm.runtime import LlmConnection, resolve_llm_for
 from aiops_its.llm.secrets import decrypt_api_key
 from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.database import Base, get_db_session
 from aiops_its.platform_kernel.errors import DomainError
 
 TOKEN = "llm-admin-token"
@@ -25,26 +24,14 @@ KEY = "sk-test0123456789abcd"
 
 
 @pytest.fixture
-def db(tmp_path, monkeypatch):
+def db(sync_mongo_db, monkeypatch):
     monkeypatch.setattr(settings, "INTEGRATIONS_ADMIN_TOKEN", TOKEN)
     monkeypatch.setattr(settings, "LLM_SECRET_KEY", "")
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'llm.db'}")
-
-    async def create() -> None:
-        async with engine.begin() as connection:
-            await connection.run_sync(Base.metadata.create_all)
-
-    asyncio.run(create())
-    yield async_sessionmaker(engine, expire_on_commit=False)
-    asyncio.run(engine.dispose())
+    return sync_mongo_db
 
 
 @pytest.fixture
 def client(db):
-    async def session():
-        async with db() as s:
-            yield s
-
     app = FastAPI()
 
     @app.exception_handler(DomainError)
@@ -52,8 +39,9 @@ def client(db):
         return JSONResponse({"detail": exc.message}, status_code=exc.status_code)
 
     app.include_router(llm_api.llm_router)
-    app.dependency_overrides[get_db_session] = session
-    return TestClient(app)
+    # One portal (event loop) for the whole test: the async Mongo client binds to it.
+    with TestClient(app) as test_client:
+        yield test_client
 
 
 def _save(client, **overrides):
@@ -62,17 +50,13 @@ def _save(client, **overrides):
     return client.put("/api/v1/llm/settings", json=body, headers=AUTH)
 
 
-def _row(db) -> LlmSettingsModel:
-    async def load():
-        async with db() as s:
-            return await s.get(LlmSettingsModel, LLM_SETTINGS_ROW_ID)
-
-    return asyncio.run(load())
+def _row(db) -> SimpleNamespace:
+    document = db.llm_settings.find_one({"_id": LLM_SETTINGS_ROW_ID})
+    return SimpleNamespace(**document) if document else None
 
 
-def test_requires_admin_token(client):
-    assert client.get("/api/v1/llm/settings").status_code == 401
-    assert client.get("/api/v1/llm/settings", headers={"Authorization": "Bearer nope"}).status_code == 401
+def test_settings_do_not_require_integrations_admin_token(client):
+    assert client.get("/api/v1/llm/settings").status_code == 200
 
 
 def test_defaults_to_environment_settings(client):
@@ -151,6 +135,92 @@ def test_litellm_model_mapping():
     assert gateway.litellm_model == "openai/minimax-m3"
     env = LlmConnection("litellm", "gemini/gemini-2.0-flash", "k", None, 30.0, "environment")
     assert env.litellm_model == "gemini/gemini-2.0-flash"
+
+
+def test_gemini_model_mapping():
+    for model in ("gemini-2.5-flash", "models/gemini-2.5-flash", "gemini/gemini-2.5-flash"):
+        connection = LlmConnection("gemini", model, "k", None, 30.0, "database")
+        assert connection.litellm_model == "gemini/gemini-2.5-flash"
+
+
+def test_gemini_save_drops_base_url_and_probe_uses_gemini_route(client, db, monkeypatch):
+    response = _save(client, provider="gemini", model="gemini-2.5-flash", api_key="AIza-gemini-key-wxyz")
+    assert response.status_code == 200
+    assert response.json()["base_url"] is None
+    assert _row(db).provider == "gemini"
+    seen = {}
+
+    async def fake_completion(**kwargs):
+        seen.update(kwargs)
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="pong"))])
+
+    monkeypatch.setattr(service.litellm, "acompletion", fake_completion)
+    assert client.post("/api/v1/llm/test", headers=AUTH).json()["ok"] is True
+    assert (seen["model"], seen["base_url"], seen["api_key"]) == (
+        "gemini/gemini-2.5-flash",
+        None,
+        "AIza-gemini-key-wxyz",
+    )
+
+
+def test_switching_provider_requires_a_new_key(client, db):
+    _save(client)
+    response = _save(client, provider="gemini", model="gemini-2.5-flash", api_key=None)
+    assert response.status_code == 400
+    assert _row(db).provider == "openai_compatible"
+
+
+def test_draft_for_other_provider_does_not_reuse_saved_key(client, monkeypatch):
+    _save(client)
+    draft = {"provider": "gemini", "model": "gemini-2.5-flash"}
+    response = client.post("/api/v1/llm/models", json=draft, headers=AUTH)
+    assert response.status_code == 400
+    assert "API key" in response.json()["detail"]
+
+
+def test_lists_gemini_models_with_pagination(client, monkeypatch):
+    pages = [
+        {
+            "models": [
+                {"name": "models/gemini-2.5-pro", "displayName": "Gemini 2.5 Pro",
+                 "supportedGenerationMethods": ["generateContent", "countTokens"]},
+                {"name": "models/text-embedding-004", "displayName": "Text Embedding 004",
+                 "supportedGenerationMethods": ["embedContent"]},
+                {"name": "models/aqa", "supportedGenerationMethods": ["generateAnswer"]},
+            ],
+            "nextPageToken": "p2",
+        },
+        {"models": [{"name": "models/gemini-2.5-flash", "displayName": "Gemini 2.5 Flash",
+                     "supportedGenerationMethods": ["generateContent"]}]},
+    ]
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(200, json=pages[len(calls) - 1])
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        service.httpx, "AsyncClient", lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw)
+    )
+    draft = {"provider": "gemini", "model": "gemini-2.5-flash", "api_key": "AIza-key"}
+    body = client.post("/api/v1/llm/models", json=draft, headers=AUTH).json()
+
+    assert [item["id"] for item in body["items"]] == ["gemini-2.5-flash", "gemini-2.5-pro", "text-embedding-004"]
+    assert body["items"][-1]["kind"] == "embedding"
+    assert calls[0].headers["x-goog-api-key"] == "AIza-key"
+    assert calls[0].url.host == "generativelanguage.googleapis.com"
+    assert calls[1].url.params["pageToken"] == "p2"
+
+
+def test_gemini_invalid_key_is_explained(client, monkeypatch):
+    real_client = httpx.AsyncClient
+    transport = httpx.MockTransport(lambda request: httpx.Response(400, json={"error": {"status": "INVALID_ARGUMENT"}}))
+    monkeypatch.setattr(service.httpx, "AsyncClient", lambda **kw: real_client(transport=transport, **kw))
+    draft = {"provider": "gemini", "model": "gemini-2.5-flash", "api_key": "bad"}
+    response = client.post("/api/v1/llm/models", json=draft, headers=AUTH)
+    assert response.status_code == 502
+    assert "Gemini" in response.json()["detail"]
 
 
 def test_resolver_prefers_database_and_survives_db_errors(monkeypatch):

@@ -1,17 +1,12 @@
 from datetime import datetime, timezone
 
 import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+import httpx
 
-from aiops_its.alerts.persistence import AlertRecordModel
 from aiops_its.apps.api import create_app
 from aiops_its.lab.models import LabRun, LabRunState
 from aiops_its.lab.repository import LabRunRepository
 from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.database import Base
-from aiops_its.rca.persistence import RcaRunModel
 
 
 HEADERS = {"Authorization": f"Bearer {settings.WEBHOOK_SECRET}", "Content-Type": "application/json"}
@@ -36,14 +31,10 @@ def firing(fingerprint: str, application: str = "hotel-reservation", status: str
 
 
 @pytest.fixture
-async def client_and_factory():
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
-    with TestClient(create_app(session_factory=factory)) as client:
-        yield client, factory
-    await engine.dispose()
+async def client_and_factory(mongo_db, mongo_session_factory):
+    app = create_app(db=mongo_db)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        yield client, mongo_session_factory
 
 
 async def _create_run(factory, *, manual: bool) -> None:
@@ -58,10 +49,8 @@ async def _create_run(factory, *, manual: bool) -> None:
 
 
 async def _counts(factory) -> tuple[int, int]:
-    async with factory() as session:
-        alerts = (await session.execute(select(func.count(AlertRecordModel.id)))).scalar_one()
-        runs = (await session.execute(select(func.count(RcaRunModel.id)))).scalar_one()
-    return alerts, runs
+    async with factory() as db:
+        return await db.alerts.count_documents({}), await db.rca_runs.count_documents({})
 
 
 @pytest.mark.asyncio
@@ -69,7 +58,7 @@ async def test_alert_owned_by_manual_lab_run_does_not_start_automatic_rca(client
     client, factory = client_and_factory
     await _create_run(factory, manual=True)
 
-    response = client.post("/api/v1/webhooks/alertmanager", headers=HEADERS, json=firing("fp-manual"))
+    response = (await client.post("/api/v1/webhooks/alertmanager", headers=HEADERS, json=firing("fp-manual")))
     assert response.status_code == 202
 
     assert await _counts(factory) == (1, 0)
@@ -78,11 +67,11 @@ async def test_alert_owned_by_manual_lab_run_does_not_start_automatic_rca(client
 @pytest.mark.asyncio
 async def test_refiring_alert_during_manual_lab_run_does_not_start_automatic_rca(client_and_factory) -> None:
     client, factory = client_and_factory
-    client.post("/api/v1/webhooks/alertmanager", headers=HEADERS, json=firing("fp-refire"))
-    client.post("/api/v1/webhooks/alertmanager", headers=HEADERS, json=firing("fp-refire", status="resolved"))
+    (await client.post("/api/v1/webhooks/alertmanager", headers=HEADERS, json=firing("fp-refire")))
+    (await client.post("/api/v1/webhooks/alertmanager", headers=HEADERS, json=firing("fp-refire", status="resolved")))
     await _create_run(factory, manual=True)
 
-    client.post("/api/v1/webhooks/alertmanager", headers=HEADERS, json=firing("fp-refire"))
+    (await client.post("/api/v1/webhooks/alertmanager", headers=HEADERS, json=firing("fp-refire")))
 
     assert await _counts(factory) == (1, 1)
 
@@ -92,7 +81,7 @@ async def test_automatic_lab_run_still_starts_rca(client_and_factory) -> None:
     client, factory = client_and_factory
     await _create_run(factory, manual=False)
 
-    client.post("/api/v1/webhooks/alertmanager", headers=HEADERS, json=firing("fp-auto"))
+    (await client.post("/api/v1/webhooks/alertmanager", headers=HEADERS, json=firing("fp-auto")))
 
     assert await _counts(factory) == (1, 1)
 
@@ -102,6 +91,6 @@ async def test_manual_lab_run_only_suppresses_rca_for_its_own_application(client
     client, factory = client_and_factory
     await _create_run(factory, manual=True)
 
-    client.post("/api/v1/webhooks/alertmanager", headers=HEADERS, json=firing("fp-other", "social-network"))
+    (await client.post("/api/v1/webhooks/alertmanager", headers=HEADERS, json=firing("fp-other", "social-network")))
 
     assert await _counts(factory) == (1, 1)

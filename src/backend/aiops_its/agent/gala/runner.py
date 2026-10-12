@@ -31,17 +31,30 @@ from aiops_its.rca.trace import (
     TraceRecorder,
 )
 
-from .baro import BaroAdapter
-from .bundles import build_diagnostic_bundle, bundle_to_evidence
+from aiops_its.agent.incident.graph import is_its_alert, its_alert_node
+from aiops_its.agent.tools import ToolRegistry, build_default_tool_registry
+from aiops_its.agent.tools.its import LocateItsUpstreamFailureTool
+from aiops_its.its.topology import load_configured_topology
+from aiops_its.rca.evidence import EvidenceItem
+
+from .agentic import ScopedToolGateway, run_agentic_investigation
+from .bundles import build_diagnostic_bundle, build_shared_diagnostic_bundle, bundle_to_evidence
 from .config import GalaConfig
 from .fcadl import FcAdlLocalizer
 from .fusion import fuse_rankings
-from .graph import run_graph_guided_investigation, synthesize_result
+from .graph import run_direct_synthesis, synthesize_result
+from .hypotheses import build_investigation_hypotheses
+from .models import FusionCandidate, ServiceKey
 from .snapshot import build_incident_snapshot, derived_evidence_item
 from .strix import StrixRanker
 from .topology import TopologyBuilder
 
 logger = logging.getLogger("aiops_its.agent.gala.runner")
+
+# Agent-team quality flags that are counted verbatim as investigation stop reasons.
+_AGENT_FAILURE_FLAGS = frozenset(
+    {"agent_llm_error", "agent_step_limit_reached", "agent_recursion_limit", "agent_error"}
+)
 
 
 async def run_gala_graph(
@@ -55,6 +68,7 @@ async def run_gala_graph(
     checkpointer: Optional[Any] = None,
     trace_recorder: Optional[TraceRecorder] = None,
     config: Optional[GalaConfig] = None,
+    tool_registry: Optional[ToolRegistry] = None,
     **kwargs: Any,
 ) -> IncidentGraphState:
     """Execute the GALA+ graph-augmented root cause analysis pipeline."""
@@ -115,7 +129,7 @@ async def run_gala_graph(
             graph_ev = derived_evidence_item("GRAPH", snapshot, graph_payload)
             current_bundle.items.append(graph_ev)
 
-        # 3. Localizers: FC-ADL, BARO, STRIX
+        # 3. Localizers: FC-ADL, STRIX
         t_phase = time.perf_counter()
         fcadl = FcAdlLocalizer(config=cfg)
         fcadl_rank = fcadl.localize(snapshot, graph)
@@ -130,18 +144,60 @@ async def run_gala_graph(
                 aiops_gala_rwr_mass_error.set(float(fcadl_rank.metadata["rwr_mass_error"]))
 
         t_phase = time.perf_counter()
-        baro = BaroAdapter(config=cfg)
-        baro_rank = baro.rank(snapshot, fcadl_tau=snapshot.tau)
-        aiops_gala_phase_duration_seconds.labels(phase="baro").observe(time.perf_counter() - t_phase)
-
-        t_phase = time.perf_counter()
         strix = StrixRanker(config=cfg)
         strix_rank = strix.rank(snapshot, graph)
         aiops_gala_phase_duration_seconds.labels(phase="strix").observe(time.perf_counter() - t_phase)
 
+        # ITS Upstream failure detection for field alerts
+        its_upstream_candidate = None
+        if is_its_alert(alert):
+            its_node = its_alert_node(alert)
+            if its_node:
+                try:
+                    topology = load_configured_topology()
+                    prom_url = getattr(evidence_collector, "prometheus_url", None)
+                    transport = getattr(evidence_collector, "transport", None)
+                    tool = LocateItsUpstreamFailureTool(
+                        topology=topology,
+                        prometheus_url=prom_url,
+                        transport=transport,
+                    )
+                    up_res = await tool.execute(node_id=its_node)
+                    if up_res.status == "success" and up_res.data and up_res.data.get("suspected_root"):
+                        suspected = up_res.data["suspected_root"]
+                        suspected_node_id = suspected["node_id"]
+                        root_svc = ServiceKey(
+                            snapshot.target_id,
+                            snapshot.environment,
+                            snapshot.namespace,
+                            suspected_node_id,
+                        )
+                        ev_ids = []
+                        if up_res.evidence_items:
+                            for item in up_res.evidence_items:
+                                current_bundle.items.append(item)
+                                ev_ids.append(item.id)
+                        its_upstream_candidate = FusionCandidate(
+                            service=root_svc,
+                            rank=1,
+                            score=1.0,
+                            modality_agreement=1.0,
+                            mean_percentile=1.0,
+                            modality_ranks={"its_upstream": 1},
+                            evidence_ids=tuple(sorted(set(ev_ids))),
+                            confidence=0.9,
+                            confidence_components={"its_upstream_patient_zero": 1.0},
+                        )
+                except Exception as ex:
+                    logger.warning(f"Failed to locate ITS upstream failure: {ex}")
+
         # 4. Multi-modality Fusion
         t_phase = time.perf_counter()
-        fusion_result = fuse_rankings([baro_rank, fcadl_rank, strix_rank], cfg)
+        fusion_result = fuse_rankings(
+            [fcadl_rank, strix_rank],
+            cfg,
+            its_upstream_candidate=its_upstream_candidate,
+        )
         aiops_gala_phase_duration_seconds.labels(phase="fusion").observe(time.perf_counter() - t_phase)
 
         if fusion_result.status != "ok" or not fusion_result.top_candidates:
@@ -181,57 +237,124 @@ async def run_gala_graph(
         loc_ev = derived_evidence_item("LOCALIZATION", snapshot, loc_payload)
         current_bundle.items.append(loc_ev)
 
-        # 6. Build Diagnostic Bundles and serialize as evidence
-        for candidate in fusion_result.top_candidates:
-            diag_bundle = build_diagnostic_bundle(snapshot, candidate, graph=graph, config=cfg)
-            diag_ev = bundle_to_evidence(diag_bundle, snapshot)
-            current_bundle.items.append(diag_ev)
+        # 6. Branch according to investigation_mode
+        if cfg.investigation_mode == "direct_synthesis":
+            t_phase = time.perf_counter()
+            runbook_items: list[EvidenceItem] = []
+            shared_bundle = await build_shared_diagnostic_bundle(
+                snapshot=snapshot,
+                top_candidates=fusion_result.top_candidates,
+                graph=graph,
+                config=cfg,
+                out_runbook_items=runbook_items,
+            )
+            for r_item in runbook_items:
+                current_bundle.items.append(r_item)
 
-        # 7. Structured Graph Investigation
-        t_phase = time.perf_counter()
-        primary_bundle = build_diagnostic_bundle(snapshot, primary_cand, graph=graph, config=cfg)
+            shared_ev = bundle_to_evidence(shared_bundle, snapshot)
+            current_bundle.items.append(shared_ev)
 
-        memory = await run_graph_guided_investigation(
-            top_candidates=fusion_result.top_candidates,
-            graph=graph,
-            bundle_builder=lambda svc: build_diagnostic_bundle(snapshot, svc, graph=graph, config=cfg),
-            provider=llm_provider,  # type: ignore[arg-type]
-            config=cfg,
-        )
-        aiops_gala_phase_duration_seconds.labels(phase="investigation").observe(time.perf_counter() - t_phase)
+            runbook_eids = {it.id for it in runbook_items}
+            analysis_result = await run_direct_synthesis(
+                bundle=shared_bundle,
+                top_candidates=fusion_result.top_candidates,
+                provider=llm_provider,  # type: ignore[arg-type]
+                config=cfg,
+                runbook_evidence_ids=runbook_eids,
+            )
+            aiops_gala_phase_duration_seconds.labels(phase="synthesis").observe(time.perf_counter() - t_phase)
+            analysis_result = analysis_result.model_copy(
+                update={
+                    "hypotheses": build_investigation_hypotheses(
+                        top_candidates=fusion_result.top_candidates,
+                        analysis_result=analysis_result,
+                    )
+                }
+            )
+            aiops_gala_investigated_nodes.set(len(fusion_result.top_candidates))
+            aiops_gala_stop_reason_total.labels(reason="direct_synthesis_completed").inc()
+        else:
+            # Agentic graph investigation: one ReAct investigator agent per top-k candidate.
+            for candidate in fusion_result.top_candidates:
+                diag_bundle = build_diagnostic_bundle(snapshot, candidate, graph=graph, config=cfg)
+                current_bundle.items.append(bundle_to_evidence(diag_bundle, snapshot))
 
-        # Record investigation observability metrics
-        aiops_gala_investigated_nodes.set(len(memory.evaluated_services))
-        if memory.input_tokens > 0:
-            aiops_gala_llm_tokens_total.labels(token_type="prompt").inc(memory.input_tokens)
-        if memory.output_tokens > 0:
-            aiops_gala_llm_tokens_total.labels(token_type="completion").inc(memory.output_tokens)
-        total_tokens = memory.input_tokens + memory.output_tokens
-        if total_tokens > 0:
-            aiops_gala_llm_tokens_total.labels(token_type="total").inc(total_tokens)
-            aiops_gala_llm_attempts_total.labels(outcome="success").inc()
+            t_phase = time.perf_counter()
+            primary_bundle = build_diagnostic_bundle(snapshot, primary_cand, graph=graph, config=cfg)
 
-        for flag in memory.quality_flags:
-            if "validation" in flag:
-                aiops_gala_validation_failures_total.labels(validator="investigator_output").inc()
-            if "timeout" in flag:
-                aiops_gala_stop_reason_total.labels(reason="timeout").inc()
-            if "token_budget" in flag:
-                aiops_gala_stop_reason_total.labels(reason="budget_exhausted").inc()
+            def service_bundle(svc: ServiceKey):
+                return build_diagnostic_bundle(snapshot, svc, graph=graph, config=cfg)
 
-        if not any(f in memory.quality_flags for f in ("timeout", "token_budget")):
-            aiops_gala_stop_reason_total.labels(reason="confidence_or_budget").inc()
+            gateway = ScopedToolGateway(
+                tool_registry
+                or build_default_tool_registry(
+                    prom_client=getattr(evidence_collector, "prom_client", None),
+                    loki_client=getattr(evidence_collector, "loki_client", None),
+                ),
+                environment=snapshot.environment,
+                graph=graph,
+                bundle_builder=service_bundle,
+                timeout_seconds=cfg.agent_tool_timeout_seconds,
+            )
+            investigation = await run_agentic_investigation(
+                top_candidates=fusion_result.top_candidates,
+                graph=graph,
+                bundle_builder=service_bundle,
+                provider=llm_provider,  # type: ignore[arg-type]
+                gateway=gateway,
+                config=cfg,
+                trace_recorder=resolved_trace_recorder,
+            )
+            existing_ids = {item.id for item in current_bundle.items}
+            current_bundle.items.extend(
+                item for item in investigation.evidence_items if item.id not in existing_ids
+            )
+            memory = investigation.memory
+            aiops_gala_phase_duration_seconds.labels(phase="investigation").observe(time.perf_counter() - t_phase)
 
-        # 8. Structured Synthesis and Remediation
-        t_phase = time.perf_counter()
-        analysis_result = await synthesize_result(
-            memory=memory,
-            primary_bundle=primary_bundle,
-            provider=llm_provider,  # type: ignore[arg-type]
-            config=cfg,
-            top_candidates=fusion_result.top_candidates,
-        )
-        aiops_gala_phase_duration_seconds.labels(phase="synthesis").observe(time.perf_counter() - t_phase)
+            # Record investigation observability metrics
+            aiops_gala_investigated_nodes.set(len(memory.evaluated_services))
+            if memory.input_tokens > 0:
+                aiops_gala_llm_tokens_total.labels(token_type="prompt").inc(memory.input_tokens)
+            if memory.output_tokens > 0:
+                aiops_gala_llm_tokens_total.labels(token_type="completion").inc(memory.output_tokens)
+            total_tokens = memory.input_tokens + memory.output_tokens
+            if total_tokens > 0:
+                aiops_gala_llm_tokens_total.labels(token_type="total").inc(total_tokens)
+                aiops_gala_llm_attempts_total.labels(outcome="success").inc()
+
+            for flag in memory.quality_flags:
+                if "filtered" in flag:
+                    aiops_gala_validation_failures_total.labels(validator="investigator_output").inc()
+                if "timeout" in flag:
+                    aiops_gala_stop_reason_total.labels(reason="timeout").inc()
+                if "token_budget" in flag:
+                    aiops_gala_stop_reason_total.labels(reason="budget_exhausted").inc()
+                if flag in _AGENT_FAILURE_FLAGS:
+                    aiops_gala_stop_reason_total.labels(reason=flag).inc()
+
+            if not any(f in memory.quality_flags for f in ("investigation_timeout", "token_budget_exceeded")):
+                aiops_gala_stop_reason_total.labels(reason="confidence_or_budget").inc()
+
+            t_phase = time.perf_counter()
+            analysis_result = await synthesize_result(
+                memory=memory,
+                primary_bundle=primary_bundle,
+                provider=llm_provider,  # type: ignore[arg-type]
+                config=cfg,
+                top_candidates=fusion_result.top_candidates,
+                runbook_evidence_ids=set(investigation.runbook_evidence_ids),
+            )
+            aiops_gala_phase_duration_seconds.labels(phase="synthesis").observe(time.perf_counter() - t_phase)
+            analysis_result = analysis_result.model_copy(
+                update={
+                    "hypotheses": build_investigation_hypotheses(
+                        top_candidates=fusion_result.top_candidates,
+                        analysis_result=analysis_result,
+                        memory=memory,
+                    )
+                }
+            )
 
         resolved_trace_recorder.record(
             TraceEventDraft(

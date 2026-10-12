@@ -22,8 +22,9 @@ from typing import Any
 from unittest.mock import AsyncMock
 import uuid
 import pytest
+from tests.mongo_seed import seed, fetch, flush
+from aiops_its.platform_kernel.mongo import commit_unit
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import aiops_its.actions.models  # noqa: F401
 import aiops_its.chat_sessions.persistence  # noqa: F401
@@ -56,7 +57,6 @@ from aiops_its.chat_sessions.persistence import (
 )
 from aiops_its.notifications.telegram import TelegramDeliveryReceipt
 from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.database import Base
 from aiops_its.telegram_chat.action_integration import (
     TelegramActionTransitionRecorder,
     build_runtime_action_service,
@@ -113,6 +113,7 @@ class FakeTelegramTransport:
         *,
         reply_markup: dict[str, Any] | None = None,
         reply_to_message_id: str | None = None,
+        parse_mode: str | None = None,
     ) -> TelegramDeliveryReceipt:
         self._counter += 1
         msg_id = str(self._counter)
@@ -132,6 +133,7 @@ class FakeTelegramTransport:
         text: str,
         *,
         reply_markup: dict[str, Any] | None = None,
+        parse_mode: str | None = None,
     ) -> TelegramDeliveryReceipt:
         self.edited.append({
             "message_id": message_id,
@@ -161,7 +163,7 @@ class FakeTelegramTransport:
 
 
 @pytest.fixture
-async def session_factory(monkeypatch):
+async def session_factory(mongo_session_factory, monkeypatch):
     monkeypatch.setattr(settings, "TELEGRAM_ALLOWED_CHAT_IDS", str(CHAT_ID))
     monkeypatch.setattr(
         settings,
@@ -174,12 +176,8 @@ async def session_factory(monkeypatch):
         f"{APPROVER_USER_ID},{OTHER_APPROVER_USER_ID}",
     )
 
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+    factory = mongo_session_factory
     yield factory
-    await engine.dispose()
 
 
 @pytest.fixture
@@ -240,7 +238,7 @@ async def seeded_action(session_factory):
             card_message_id_snapshot=card.message_id,
             now=UTC_NOW,
         )
-        await session.commit()
+        await flush(session)
 
         return {
             "request_id": request.id,
@@ -558,7 +556,7 @@ async def test_race_condition_web_approve_racing_telegram_reject(
             actor_id="web:admin",
             reason="Approved via Web Console",
         )
-        await session.commit()
+        await flush(session)
 
     # Telegram user clicks REJECT_BEGIN
     async with session_factory() as session:
@@ -656,7 +654,7 @@ async def test_fingerprint_changed_after_card_rendering_blocked(
 
     # Tamper with persisted arguments directly in DB
     async with session_factory() as session:
-        model = await session.get(ActionRequestModel, data["request_id"])
+        model = await fetch(session, ActionRequestModel, data["request_id"])
         assert model is not None
         model.arguments = {"replicas": 999}
         # Compute new fingerprint so request model has mismatched fingerprint from callback snapshot
@@ -668,7 +666,7 @@ async def test_fingerprint_changed_after_card_rendering_blocked(
             model.preconditions,
         )
         model.fingerprint = new_fp
-        await session.commit()
+        await flush(session)
 
     # Telegram user clicks APPROVE_BEGIN
     async with session_factory() as session:
@@ -782,7 +780,7 @@ async def test_two_distinct_actions_require_two_distinct_confirmations(
             card_message_id_snapshot=card_a.message_id,
             now=UTC_NOW,
         )
-        await session.commit()
+        await flush(session)
         req_a_id = req_a.id
         req_b_id = req_b.id
         token_a = cb_a.id
@@ -858,10 +856,10 @@ async def test_incident_with_repeated_alert_heartbeats_produces_single_card(sess
             external_message_id="5555",
             binding_kind=BindingKind.ALERT_NOTIFICATION.value,
         )
-        session.add(incident)
-        session.add(chat_session)
-        session.add(binding)
-        await session.commit()
+        await seed(session, incident)
+        await seed(session, chat_session)
+        await seed(session, binding)
+        await flush(session)
 
         # Propose action correlated with incident_id
         service = build_runtime_action_service(session)
@@ -874,7 +872,7 @@ async def test_incident_with_repeated_alert_heartbeats_produces_single_card(sess
             reason="Scale due to alert",
             source_correlation_ids={"incident_id": incident_id},
         )
-        await session.commit()
+        await flush(session)
         action_id = request.id
 
     # Check that exactly one card was created for the action
@@ -895,7 +893,7 @@ async def test_incident_with_repeated_alert_heartbeats_produces_single_card(sess
         recorder = TelegramActionTransitionRecorder(allowed_chat_ids=frozenset({CHAT_ID}))
         req = await ActionRepository(session).get(action_id)
         await recorder.record(session, req)
-        await session.commit()
+        await flush(session)
 
         cards_after = (
             await session.scalars(

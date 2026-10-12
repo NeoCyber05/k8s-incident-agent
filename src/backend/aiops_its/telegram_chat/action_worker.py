@@ -10,7 +10,6 @@ from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from aiops_its.actions.domain import ActionRequest, ActionState
 from aiops_its.actions.repository import ActionRepository
@@ -23,6 +22,7 @@ from aiops_its.telegram_chat.action_repository import (
     TelegramActionCardClaim,
     TelegramActionCardRepository,
 )
+from aiops_its.platform_kernel.mongo import commit_unit, open_db
 
 logger = logging.getLogger(__name__)
 
@@ -37,12 +37,16 @@ TERMINAL_STATES = frozenset({
 })
 
 
+from contextlib import asynccontextmanager
+from pymongo.asynchronous.database import AsyncDatabase
+
+
 class TelegramActionCardWorker:
     """Durable worker that claims due action cards and converges them to ACP state."""
 
     def __init__(
         self,
-        session_factory: async_sessionmaker[AsyncSession],
+        session_factory: Any,
         telegram_client: TelegramClient,
         worker_id: str | None = None,
         lease_seconds: int = 60,
@@ -59,6 +63,16 @@ class TelegramActionCardWorker:
         self.now = now_fn or (lambda: datetime.now(timezone.utc))
         self._running = False
 
+    @asynccontextmanager
+    async def _get_session(self):
+        if isinstance(self.session_factory, AsyncDatabase):
+            yield self.session_factory
+        elif callable(self.session_factory):
+            async with open_db(self.session_factory) as session:
+                yield session
+        else:
+            yield self.session_factory
+
     async def run_once(self) -> bool:
         """Process a single due action card without holding DB locks during HTTP I/O."""
         now = self.now()
@@ -68,7 +82,7 @@ class TelegramActionCardWorker:
         request: ActionRequest | None = None
         view: Any = None
 
-        async with self.session_factory() as session:
+        async with self._get_session() as session:
             card_repo = TelegramActionCardRepository(session)
             claim = await card_repo.claim_due_card(
                 worker_id=self.worker_id,
@@ -92,11 +106,11 @@ class TelegramActionCardWorker:
                     error_message=f"Action request {claim.action_request_id} not found",
                     now=now,
                 )
-                await session.commit()
+                await commit_unit(session)
                 return True
 
             callbacks = await card_repo.ensure_callbacks_for_state(card, request, now=now)
-            await session.commit()
+            await commit_unit(session)
             view = render_action_card(request, callbacks, now=now)
 
         # Step 2: Deliver message via Telegram HTTP I/O (no DB transaction held)
@@ -113,6 +127,7 @@ class TelegramActionCardWorker:
                     reply_to_message_id=str(claim.reply_to_message_id)
                     if claim.reply_to_message_id
                     else None,
+                    parse_mode="HTML",
                 )
             else:
                 receipt = await self.telegram_client.edit_message(
@@ -120,6 +135,7 @@ class TelegramActionCardWorker:
                     message_id=str(claim.message_id),
                     text=view.text,
                     reply_markup=view.reply_markup,
+                    parse_mode="HTML",
                 )
         except Exception as exc:  # noqa: BLE001
             logger.warning("Unexpected error during Telegram card delivery: %s", exc)
@@ -150,7 +166,7 @@ class TelegramActionCardWorker:
         *,
         now: datetime,
     ) -> None:
-        async with self.session_factory() as session:
+        async with self._get_session() as session:
             card_repo = TelegramActionCardRepository(session)
 
             if receipt.status == "SENT":
@@ -163,7 +179,7 @@ class TelegramActionCardWorker:
                     rendered_state=request.state.value,
                     now=now,
                 )
-                await session.commit()
+                await commit_unit(session)
                 return
 
             if receipt.status == "RETRYING":
@@ -175,7 +191,7 @@ class TelegramActionCardWorker:
                         error_message=receipt.error or "Max delivery attempts exceeded",
                         now=now,
                     )
-                    await session.commit()
+                    await commit_unit(session)
                     return
 
                 if receipt.retry_after is not None:
@@ -200,7 +216,7 @@ class TelegramActionCardWorker:
                     error_message=receipt.error or "",
                     now=now,
                 )
-                await session.commit()
+                await commit_unit(session)
                 return
 
             # receipt.status == "FAILED"
@@ -229,14 +245,14 @@ class TelegramActionCardWorker:
                     now=now,
                 )
 
-            await session.commit()
+            await commit_unit(session)
 
     async def recover_stale_claims(self) -> int:
         """Recover cards whose lease has expired back to PENDING state."""
-        async with self.session_factory() as session:
+        async with self._get_session() as session:
             repo = TelegramActionCardRepository(session)
             count = await repo.recover_stale_claims(now=self.now())
-            await session.commit()
+            await commit_unit(session)
             return count
 
     async def run_loop(self) -> None:

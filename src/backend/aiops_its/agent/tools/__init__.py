@@ -14,7 +14,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Optional
 
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+AsyncSession = Any
+async_sessionmaker = Any
 
 from aiops_its.agent.tools.actions import ProposeScaleWorkloadTool, build_action_proposal_tools
 from aiops_its.agent.tools.alerts import InspectActiveAlertsArgs, InspectActiveAlertsTool

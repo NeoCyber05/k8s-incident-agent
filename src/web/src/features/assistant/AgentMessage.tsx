@@ -1,7 +1,9 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Bot, BrainCircuit } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
+import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { buildMentionPattern, chipChildren, ServiceChip, useKnownServices } from './serviceMentions';
 
 interface AgentMessageProps {
   content: string;
@@ -9,6 +11,24 @@ interface AgentMessageProps {
 }
 
 export const AgentMessage: React.FC<AgentMessageProps> = ({ content, variant = 'narration' }) => {
+  const services = useKnownServices();
+  const components = useMemo<Components>(() => {
+    const pattern = buildMentionPattern(services);
+    return {
+      a: (props) => <a {...props} target="_blank" rel="noreferrer" />,
+      code: ({ className, children, node: _node, ...props }) => {
+        const text = String(children);
+        if (!className && !text.includes('\n') && services.has(text.trim())) {
+          return <ServiceChip name={text.trim()} />;
+        }
+        return <code className={className} {...props}>{children}</code>;
+      },
+      p: ({ children, node: _node, ...props }) => <p {...props}>{chipChildren(children, pattern)}</p>,
+      li: ({ children, node: _node, ...props }) => <li {...props}>{chipChildren(children, pattern)}</li>,
+      td: ({ children, node: _node, ...props }) => <td {...props}>{chipChildren(children, pattern)}</td>,
+    };
+  }, [services]);
+
   return (
     <article className={`assistant-agent-message assistant-agent-message-${variant}`} data-testid="assistant-timeline-item">
       <span className="assistant-bot-avatar" aria-label="Trợ lý AI">
@@ -18,12 +38,7 @@ export const AgentMessage: React.FC<AgentMessageProps> = ({ content, variant = '
         <div className="assistant-message-kicker"><BrainCircuit size={13} />Phân tích</div>
       ) : null}
       <div className="assistant-markdown">
-        <ReactMarkdown
-          remarkPlugins={[remarkGfm]}
-          components={{
-            a: (props) => <a {...props} target="_blank" rel="noreferrer" />,
-          }}
-        >
+        <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
           {content}
         </ReactMarkdown>
       </div>

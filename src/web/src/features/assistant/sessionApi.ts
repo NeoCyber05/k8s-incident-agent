@@ -6,6 +6,7 @@ import type {
   SessionScope,
 } from './sessionTypes';
 import type { StreamCallbacks } from './types';
+import type { LlmSelection } from '../llm/types';
 
 export class SessionApiError extends Error {
   code: string;
@@ -21,11 +22,11 @@ export class SessionApiError extends Error {
   }
 }
 
-export async function createSession(scope: SessionScope): Promise<ChatSessionSummary> {
+export async function createSession(scope: SessionScope, llmSelection?: LlmSelection | null): Promise<ChatSessionSummary> {
   const response = await fetch('/api/v1/chat/sessions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ scope }),
+    body: JSON.stringify({ scope, ...(llmSelection !== undefined ? { llm_selection: llmSelection } : {}) }),
   });
   if (!response.ok) {
     const errorText = await response.text();

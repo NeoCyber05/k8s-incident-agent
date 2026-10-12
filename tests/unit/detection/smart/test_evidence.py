@@ -15,7 +15,6 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import aiops_its.detection.smart.persistence  # noqa: F401  — register tables on Base.metadata
 from aiops_its.detection.smart.evidence import (
@@ -164,14 +163,10 @@ def test_from_alert_never_treats_annotation_as_a_query_or_url():
 
 
 @pytest.fixture
-async def session():
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+async def session(mongo_session_factory):
+    factory = mongo_session_factory
     async with factory() as session:
         yield session
-    await engine.dispose()
 
 
 def _monitor_identity() -> MonitorIdentity:

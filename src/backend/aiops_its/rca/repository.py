@@ -1,54 +1,73 @@
 import hashlib
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 import uuid
-from sqlalchemy import desc, func, or_, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+
+from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError
+from pymongo.asynchronous.client_session import AsyncClientSession
+from pymongo.asynchronous.database import AsyncDatabase
 
 from aiops_its.platform_kernel.live_events import publish_live_event
+from aiops_its.rca.documents import (
+    document_to_evidence,
+    document_to_rca_run,
+    document_to_report,
+    ensure_utc,
+    evidence_to_document,
+    rca_run_to_document,
+    report_to_document,
+)
 from aiops_its.rca.domain import EvidenceReference, RcaReport, RcaRun, RcaState
-from aiops_its.rca.persistence import EvidenceReferenceModel, RcaReportModel, RcaRunModel
+from aiops_its.rca.schema import (
+    RCA_EVIDENCE_COLLECTION,
+    RCA_RUNS_COLLECTION,
+    RCA_TRACE_EVENTS_COLLECTION,
+)
 from aiops_its.rca.trace import trace_event_to_dict
 
 DEFAULT_CLAIM_LEASE_SECONDS = 300
 
 
 class RcaRepository:
-    def __init__(self, session: AsyncSession):
-        self.session = session
+    def __init__(self, session_or_db: Any):
+        self.db: Any = session_or_db
+        self.session: Any = None
+        self._runs_col = self.db[RCA_RUNS_COLLECTION]
+        self._evidences_col = self.db[RCA_EVIDENCE_COLLECTION]
+        self._traces_col = self.db[RCA_TRACE_EVENTS_COLLECTION]
 
     async def get_run_by_id(self, run_id: str) -> Optional[RcaRun]:
-        stmt = (
-            select(RcaRunModel)
-            .options(selectinload(RcaRunModel.evidences), selectinload(RcaRunModel.report))
-            .where(RcaRunModel.id == run_id)
-        )
-        result = await self.session.execute(stmt)
-        model = result.scalar_one_or_none()
-        return model.to_domain() if model else None
+        doc = await self._runs_col.find_one({"_id": run_id})
+        if doc is None:
+            return None
+        ev_docs = await self._evidences_col.find({"run_id": run_id}).to_list(length=None)
+        evidences = [document_to_evidence(d) for d in ev_docs]
+        return document_to_rca_run(doc, evidences=evidences)
 
     async def get_by_id(self, run_id: str) -> Optional[RcaRun]:
-        """Compatibility alias for repositories that use get_by_id."""
         return await self.get_run_by_id(run_id)
 
     async def get_latest_run_for_alert(self, alert_id: str) -> Optional[RcaRun]:
-        stmt = (
-            select(RcaRunModel)
-            .options(selectinload(RcaRunModel.evidences), selectinload(RcaRunModel.report))
-            .where(RcaRunModel.alert_id == alert_id)
-            .order_by(desc(RcaRunModel.analysis_version))
-            .limit(1)
+        doc = await self._runs_col.find_one(
+            {"alert_id": alert_id},
+            sort=[("analysis_version", -1)],
         )
-        result = await self.session.execute(stmt)
-        model = result.scalar_one_or_none()
-        return model.to_domain() if model else None
+        if doc is None:
+            return None
+        ev_docs = await self._evidences_col.find({"run_id": doc["_id"]}).to_list(length=None)
+        evidences = [document_to_evidence(d) for d in ev_docs]
+        return document_to_rca_run(doc, evidences=evidences)
 
     async def get_next_analysis_version(self, alert_id: str) -> int:
-        stmt = select(func.max(RcaRunModel.analysis_version)).where(RcaRunModel.alert_id == alert_id)
-        result = await self.session.execute(stmt)
-        latest_version = result.scalar_one_or_none()
-        return (latest_version or 0) + 1
+        doc = await self._runs_col.find_one(
+            {"alert_id": alert_id},
+            sort=[("analysis_version", -1)],
+            projection={"analysis_version": 1},
+        )
+        if doc is None:
+            return 1
+        return int(doc.get("analysis_version", 0)) + 1
 
     async def claim_due(
         self,
@@ -57,71 +76,64 @@ class RcaRepository:
         lease_seconds: int,
         limit: int,
     ) -> list[RcaRun]:
-        stmt = (
-            select(RcaRunModel)
-            .options(selectinload(RcaRunModel.evidences), selectinload(RcaRunModel.report))
-            .where(
-                RcaRunModel.state == RcaState.QUEUED.value,
-                RcaRunModel.available_at <= now,
-            )
-            .order_by(
-                RcaRunModel.available_at.asc(),
-                RcaRunModel.started_at.asc(),
-                RcaRunModel.id.asc(),
-            )
-            .limit(limit)
-            .with_for_update(skip_locked=True)
-        )
-        result = await self.session.execute(stmt)
-        models = list(result.scalars().all())
-        if not models:
-            return []
-
+        now_utc = ensure_utc(now) or datetime.now(timezone.utc)
+        lease_expires = now_utc + timedelta(seconds=lease_seconds)
         claimed_items: list[RcaRun] = []
-        for model in models:
+        for _ in range(limit):
             token = uuid.uuid4().hex
-            lease_expires = now + timedelta(seconds=lease_seconds)
-            next_attempt = model.attempt + 1
-            claimed = await self.session.execute(
-                update(RcaRunModel)
-                .where(
-                    RcaRunModel.id == model.id,
-                    RcaRunModel.state == RcaState.QUEUED.value,
-                )
-                .values(
-                    state=RcaState.COLLECTING_CONTEXT.value,
-                    claim_token=token,
-                    claimed_by=worker_id,
-                    claimed_at=now,
-                    lease_expires_at=lease_expires,
-                    attempt=next_attempt,
-                    updated_at=now,
-                )
+            doc = await self._runs_col.find_one_and_update(
+                {
+                    "state": RcaState.QUEUED.value,
+                    "available_at": {"$lte": now_utc},
+                },
+                {
+                    "$set": {
+                        "state": RcaState.COLLECTING_CONTEXT.value,
+                        "claim_token": token,
+                        "claimed_by": worker_id,
+                        "claimed_at": now_utc,
+                        "lease_expires_at": lease_expires,
+                        "updated_at": now_utc,
+                    },
+                    "$inc": {"attempt": 1},
+                },
+                sort=[("available_at", 1), ("started_at", 1), ("_id", 1)],
+                return_document=ReturnDocument.AFTER,
             )
-            if claimed.rowcount == 1:
-                self.session.expunge(model)
-                model.state = RcaState.COLLECTING_CONTEXT.value
-                model.claim_token = token
-                model.claimed_by = worker_id
-                model.claimed_at = now
-                model.lease_expires_at = lease_expires
-                model.attempt = next_attempt
-                model.updated_at = now
-                claimed_items.append(model.to_domain())
-
-        await self.session.commit()
+            if doc is None:
+                break
+            ev_docs = await self._evidences_col.find({"run_id": doc["_id"]}).to_list(length=None)
+            evidences = [document_to_evidence(d) for d in ev_docs]
+            claimed_items.append(document_to_rca_run(doc, evidences=evidences))
         return claimed_items
 
+    async def claim_due_batch(
+        self,
+        worker_id: str,
+        now: datetime,
+        lease_seconds: int,
+        limit: int,
+    ) -> list[RcaRun]:
+        return await self.claim_due(worker_id=worker_id, now=now, lease_seconds=lease_seconds, limit=limit)
+
+    async def claim_next_run(
+        self,
+        worker_id: str,
+        now: datetime,
+        lease_seconds: int = DEFAULT_CLAIM_LEASE_SECONDS,
+    ) -> Optional[RcaRun]:
+        runs = await self.claim_due(worker_id=worker_id, now=now, lease_seconds=lease_seconds, limit=1)
+        return runs[0] if runs else None
+
     async def next_due_at(self) -> Optional[datetime]:
-        stmt = (
-            select(func.min(RcaRunModel.available_at))
-            .where(RcaRunModel.state == RcaState.QUEUED.value)
+        doc = await self._runs_col.find_one(
+            {"state": RcaState.QUEUED.value},
+            sort=[("available_at", 1)],
+            projection={"available_at": 1},
         )
-        result = await self.session.execute(stmt)
-        val = result.scalar_one_or_none()
-        if val is not None and val.tzinfo is None:
-            return val.replace(tzinfo=timezone.utc)
-        return val
+        if doc is None:
+            return None
+        return ensure_utc(doc.get("available_at"))
 
     async def renew_lease(
         self,
@@ -130,48 +142,54 @@ class RcaRepository:
         now: datetime,
         lease_seconds: int,
     ) -> bool:
-        stmt = (
-            update(RcaRunModel)
-            .where(
-                RcaRunModel.id == work_id,
-                RcaRunModel.claim_token == claim_token,
-                RcaRunModel.state.in_((
-                    RcaState.COLLECTING_CONTEXT.value,
-                    RcaState.ANALYZING.value,
-                )),
-            )
-            .values(
-                lease_expires_at=now + timedelta(seconds=lease_seconds),
-                updated_at=now,
-            )
+        now_utc = ensure_utc(now) or datetime.now(timezone.utc)
+        res = await self._runs_col.update_one(
+            {
+                "_id": work_id,
+                "claim_token": claim_token,
+                "state": {
+                    "$in": [
+                        RcaState.COLLECTING_CONTEXT.value,
+                        RcaState.ANALYZING.value,
+                    ]
+                },
+            },
+            {
+                "$set": {
+                    "lease_expires_at": now_utc + timedelta(seconds=lease_seconds),
+                    "updated_at": now_utc,
+                }
+            },
         )
-        result = await self.session.execute(stmt)
-        await self.session.commit()
-        return (result.rowcount or 0) == 1
+        return res.modified_count == 1
 
     async def recover_expired_leases(self, now: datetime) -> int:
-        stmt = (
-            update(RcaRunModel)
-            .where(
-                RcaRunModel.state.in_((
-                    RcaState.COLLECTING_CONTEXT.value,
-                    RcaState.ANALYZING.value,
-                )),
-                RcaRunModel.lease_expires_at.is_not(None),
-                RcaRunModel.lease_expires_at <= now,
-            )
-            .values(
-                state=RcaState.QUEUED.value,
-                claim_token=None,
-                claimed_by=None,
-                claimed_at=None,
-                lease_expires_at=None,
-                updated_at=now,
-            )
+        now_utc = ensure_utc(now) or datetime.now(timezone.utc)
+        res = await self._runs_col.update_many(
+            {
+                "state": {
+                    "$in": [
+                        RcaState.COLLECTING_CONTEXT.value,
+                        RcaState.ANALYZING.value,
+                    ]
+                },
+                "lease_expires_at": {"$ne": None, "$lte": now_utc},
+            },
+            {
+                "$set": {
+                    "state": RcaState.QUEUED.value,
+                    "claim_token": None,
+                    "claimed_by": None,
+                    "claimed_at": None,
+                    "lease_expires_at": None,
+                    "updated_at": now_utc,
+                }
+            },
         )
-        result = await self.session.execute(stmt)
-        await self.session.commit()
-        return result.rowcount or 0
+        return res.modified_count
+
+    async def recover_stale_runs(self, now: datetime) -> int:
+        return await self.recover_expired_leases(now)
 
     async def transition_analyzing_fenced(
         self,
@@ -179,20 +197,38 @@ class RcaRepository:
         claim_token: str,
         now: datetime,
     ) -> bool:
-        stmt = (
-            update(RcaRunModel)
-            .where(
-                RcaRunModel.id == run_id,
-                RcaRunModel.claim_token == claim_token,
-                RcaRunModel.state == RcaState.COLLECTING_CONTEXT.value,
-            )
-            .values(
-                state=RcaState.ANALYZING.value,
-                updated_at=now,
-            )
+        now_utc = ensure_utc(now) or datetime.now(timezone.utc)
+        res = await self._runs_col.update_one(
+            {
+                "_id": run_id,
+                "claim_token": claim_token,
+                "state": RcaState.COLLECTING_CONTEXT.value,
+            },
+            {
+                "$set": {
+                    "state": RcaState.ANALYZING.value,
+                    "updated_at": now_utc,
+                }
+            },
         )
-        result = await self.session.execute(stmt)
-        return (result.rowcount or 0) == 1
+        return res.modified_count == 1
+
+    async def save_execution_fenced(self, run_id: str, claim_token: str, snapshot: dict[str, Any]) -> bool:
+        now_utc = datetime.now(timezone.utc)
+        res = await self._runs_col.update_one(
+            {
+                "_id": run_id,
+                "claim_token": claim_token,
+                "state": {
+                    "$in": [
+                        RcaState.COLLECTING_CONTEXT.value,
+                        RcaState.ANALYZING.value,
+                    ]
+                },
+            },
+            {"$set": {"llm_execution": snapshot, "updated_at": now_utc}},
+        )
+        return res.modified_count == 1
 
     async def complete_run_fenced(
         self,
@@ -207,20 +243,24 @@ class RcaRepository:
         last_error: Optional[str] = None,
         summary: Optional[str] = None,
         error: Optional[str] = None,
+        llm_execution: Optional[dict[str, Any]] = None,
     ) -> bool:
+        now_utc = ensure_utc(now) or datetime.now(timezone.utc)
         values: dict[str, Any] = {
-            "state": state.value,
+            "state": state.value if isinstance(state, RcaState) else state,
             "claim_token": None,
             "claimed_by": None,
             "claimed_at": None,
             "lease_expires_at": None,
-            "updated_at": now,
-            "completed_at": completed_at or now,
+            "updated_at": now_utc,
+            "completed_at": ensure_utc(completed_at) or now_utc,
         }
         if provider is not None:
             values["provider"] = provider
         if model is not None:
             values["model"] = model
+        if llm_execution is not None:
+            values["llm_execution"] = llm_execution
         if error_code is not None:
             values["error_code"] = error_code
         if last_error is not None:
@@ -228,74 +268,45 @@ class RcaRepository:
         elif error is not None:
             values["last_error"] = error
 
-        stmt = (
-            update(RcaRunModel)
-            .where(
-                RcaRunModel.id == run_id,
-                RcaRunModel.claim_token == claim_token,
-                RcaRunModel.state.in_((
-                    RcaState.COLLECTING_CONTEXT.value,
-                    RcaState.ANALYZING.value,
-                )),
-            )
-            .values(**values)
+        res = await self._runs_col.update_one(
+            {
+                "_id": run_id,
+                "claim_token": claim_token,
+                "state": {
+                    "$in": [
+                        RcaState.COLLECTING_CONTEXT.value,
+                        RcaState.ANALYZING.value,
+                    ]
+                },
+            },
+            {"$set": values},
         )
-        result = await self.session.execute(stmt)
-        return (result.rowcount or 0) == 1
+        return res.modified_count == 1
 
     async def claim_next_queued(self) -> Optional[RcaRun]:
-        """Claim and commit the oldest queued run.
-
-        PostgreSQL uses SKIP LOCKED for concurrent workers. SQLite ignores the
-        locking clause, so the conditional update also makes the claim
-        idempotent for the SQLite test backend.
-        """
-        stmt = (
-            select(RcaRunModel)
-            .options(selectinload(RcaRunModel.evidences), selectinload(RcaRunModel.report))
-            .where(RcaRunModel.state == RcaState.QUEUED.value)
-            .order_by(RcaRunModel.started_at.asc(), RcaRunModel.id.asc())
-            .limit(1)
-            .with_for_update(skip_locked=True)
-        )
-        result = await self.session.execute(stmt)
-        model = result.scalar_one_or_none()
-        if model is None:
-            return None
-
-        claimed_at = datetime.now(timezone.utc)
+        now_utc = datetime.now(timezone.utc)
         token = uuid.uuid4().hex
-        lease_expires = claimed_at + timedelta(seconds=DEFAULT_CLAIM_LEASE_SECONDS)
-        next_attempt = model.attempt + 1
-        claimed = await self.session.execute(
-            update(RcaRunModel)
-            .where(
-                RcaRunModel.id == model.id,
-                RcaRunModel.state == RcaState.QUEUED.value,
-            )
-            .values(
-                state=RcaState.COLLECTING_CONTEXT.value,
-                claimed_at=claimed_at,
-                claim_token=token,
-                lease_expires_at=lease_expires,
-                attempt=next_attempt,
-                updated_at=claimed_at,
-            )
+        lease_expires = now_utc + timedelta(seconds=DEFAULT_CLAIM_LEASE_SECONDS)
+        doc = await self._runs_col.find_one_and_update(
+            {"state": RcaState.QUEUED.value},
+            {
+                "$set": {
+                    "state": RcaState.COLLECTING_CONTEXT.value,
+                    "claimed_at": now_utc,
+                    "claim_token": token,
+                    "lease_expires_at": lease_expires,
+                    "updated_at": now_utc,
+                },
+                "$inc": {"attempt": 1},
+            },
+            sort=[("started_at", 1), ("_id", 1)],
+            return_document=ReturnDocument.AFTER,
         )
-        if claimed.rowcount != 1:
-            await self.session.rollback()
+        if doc is None:
             return None
-
-        self.session.expunge(model)
-        model.state = RcaState.COLLECTING_CONTEXT.value
-        model.claimed_at = claimed_at
-        model.claim_token = token
-        model.lease_expires_at = lease_expires
-        model.attempt = next_attempt
-        model.updated_at = claimed_at
-        run = model.to_domain()
-        await self.session.commit()
-        return run
+        ev_docs = await self._evidences_col.find({"run_id": doc["_id"]}).to_list(length=None)
+        evidences = [document_to_evidence(d) for d in ev_docs]
+        return document_to_rca_run(doc, evidences=evidences)
 
     async def claim_oldest_queued(self) -> Optional[RcaRun]:
         return await self.claim_next_queued()
@@ -307,214 +318,119 @@ class RcaRepository:
         self,
         lease_seconds: int = DEFAULT_CLAIM_LEASE_SECONDS,
     ) -> int:
-        """Return abandoned in-flight RCA work to the queue."""
         cutoff = datetime.now(timezone.utc) - timedelta(seconds=lease_seconds)
-        result = await self.session.execute(
-            update(RcaRunModel)
-            .where(
-                RcaRunModel.state.in_((
-                    RcaState.COLLECTING_CONTEXT.value,
-                    RcaState.ANALYZING.value,
-                )),
-                or_(
-                    RcaRunModel.claimed_at.is_(None),
-                    RcaRunModel.claimed_at < cutoff,
-                ),
-            )
-            .values(
-                state=RcaState.QUEUED.value,
-                claimed_at=None,
-            )
+        res = await self._runs_col.update_many(
+            {
+                "state": {
+                    "$in": [
+                        RcaState.COLLECTING_CONTEXT.value,
+                        RcaState.ANALYZING.value,
+                    ]
+                },
+                "$or": [
+                    {"claimed_at": None},
+                    {"claimed_at": {"$lt": cutoff}},
+                ],
+            },
+            {
+                "$set": {
+                    "state": RcaState.QUEUED.value,
+                    "claimed_at": None,
+                }
+            },
         )
-        await self.session.commit()
-        return result.rowcount or 0
+        return res.modified_count
 
     async def claim_queued_run(self, run_id: str) -> Optional[RcaRun]:
-        """Claim a specific queued run for the legacy/manual worker adapter."""
-        stmt = (
-            select(RcaRunModel)
-            .options(selectinload(RcaRunModel.evidences), selectinload(RcaRunModel.report))
-            .where(
-                RcaRunModel.id == run_id,
-                RcaRunModel.state == RcaState.QUEUED.value,
-            )
-            .with_for_update(skip_locked=True)
-        )
-        result = await self.session.execute(stmt)
-        model = result.scalar_one_or_none()
-        if model is None:
-            return None
-
-        claimed_at = datetime.now(timezone.utc)
+        now_utc = datetime.now(timezone.utc)
         token = uuid.uuid4().hex
-        lease_expires = claimed_at + timedelta(seconds=DEFAULT_CLAIM_LEASE_SECONDS)
-        next_attempt = model.attempt + 1
-        claimed = await self.session.execute(
-            update(RcaRunModel)
-            .where(
-                RcaRunModel.id == run_id,
-                RcaRunModel.state == RcaState.QUEUED.value,
-            )
-            .values(
-                state=RcaState.COLLECTING_CONTEXT.value,
-                claimed_at=claimed_at,
-                claim_token=token,
-                lease_expires_at=lease_expires,
-                attempt=next_attempt,
-                updated_at=claimed_at,
-            )
+        lease_expires = now_utc + timedelta(seconds=DEFAULT_CLAIM_LEASE_SECONDS)
+        doc = await self._runs_col.find_one_and_update(
+            {"_id": run_id, "state": RcaState.QUEUED.value},
+            {
+                "$set": {
+                    "state": RcaState.COLLECTING_CONTEXT.value,
+                    "claimed_at": now_utc,
+                    "claim_token": token,
+                    "lease_expires_at": lease_expires,
+                    "updated_at": now_utc,
+                },
+                "$inc": {"attempt": 1},
+            },
+            return_document=ReturnDocument.AFTER,
         )
-        if claimed.rowcount != 1:
-            await self.session.rollback()
+        if doc is None:
             return None
+        ev_docs = await self._evidences_col.find({"run_id": run_id}).to_list(length=None)
+        evidences = [document_to_evidence(d) for d in ev_docs]
+        return document_to_rca_run(doc, evidences=evidences)
 
-        self.session.expunge(model)
-        model.state = RcaState.COLLECTING_CONTEXT.value
-        model.claimed_at = claimed_at
-        model.claim_token = token
-        model.lease_expires_at = lease_expires
-        model.attempt = next_attempt
-        model.updated_at = claimed_at
-        run = model.to_domain()
-        await self.session.commit()
-        return run
-
-    async def save_run(self, entity: RcaRun) -> None:
-        existing = await self.session.get(RcaRunModel, entity.id)
-        if existing:
-            existing.state = entity.state.value
-            existing.analysis_version = entity.analysis_version
-            existing.claimed_at = entity.claimed_at
-            existing.provider = entity.provider
-            existing.model = entity.model
-            existing.completed_at = entity.completed_at
-            existing.error_code = entity.error_code
-            existing.available_at = entity.available_at
-            existing.lease_expires_at = entity.lease_expires_at
-            existing.claim_token = entity.claim_token
-            existing.claimed_by = entity.claimed_by
-            existing.attempt = entity.attempt
-            existing.last_error = entity.last_error
-            existing.updated_at = entity.updated_at
-        else:
-            model = RcaRunModel(
-                id=entity.id,
-                alert_id=entity.alert_id,
-                analysis_version=entity.analysis_version,
-                state=entity.state.value,
-                provider=entity.provider,
-                model=entity.model,
-                started_at=entity.started_at,
-                claimed_at=entity.claimed_at,
-                completed_at=entity.completed_at,
-                error_code=entity.error_code,
-                available_at=entity.available_at,
-                lease_expires_at=entity.lease_expires_at,
-                claim_token=entity.claim_token,
-                claimed_by=entity.claimed_by,
-                attempt=entity.attempt,
-                last_error=entity.last_error,
-                updated_at=entity.updated_at,
-            )
-            self.session.add(model)
-
+    async def save_run(self, entity: RcaRun, session: AsyncClientSession | None = None) -> None:
+        doc = rca_run_to_document(entity)
+        await self._runs_col.replace_one(
+            {"_id": entity.id},
+            doc,
+            upsert=True,
+            session=session,
+        )
         await publish_live_event(
-            self.session,
+            self.db,
+            session,
             "rca.updated",
-            {"run_id": entity.id, "alert_id": entity.alert_id, "state": entity.state.value},
+            {
+                "run_id": entity.id,
+                "alert_id": entity.alert_id,
+                "state": entity.state.value if isinstance(entity.state, RcaState) else entity.state,
+            },
         )
 
-    async def save_evidences(self, evidences: List[EvidenceReference]) -> Dict[str, str]:
+    async def save_evidences(
+        self,
+        evidences: List[EvidenceReference],
+        session: AsyncClientSession | None = None,
+    ) -> Dict[str, str]:
         if not evidences:
             return {}
 
-        evidence_ids = list({ev.id for ev in evidences})
-        run_ids = list({ev.run_id for ev in evidences})
-        existing_result = await self.session.execute(
-            select(EvidenceReferenceModel).where(
-                or_(
-                    EvidenceReferenceModel.id.in_(evidence_ids),
-                    EvidenceReferenceModel.run_id.in_(run_ids),
-                )
-            )
-        )
-        existing_by_id = {model.id: model for model in existing_result.scalars().all()}
         id_mapping: Dict[str, str] = {}
-
         for ev in evidences:
-            source_id = ev.id
-            existing = existing_by_id.get(source_id)
-            if existing and existing.run_id == ev.run_id:
-                existing.type = ev.type
-                existing.query_template_id = ev.query_template_id
-                existing.parameters = ev.parameters
-                existing.time_range = ev.time_range
-                existing.checksum = ev.checksum
-                existing.redacted_excerpt = ev.redacted_excerpt
-                existing.parsed = ev.parsed
-                existing.profile_metadata = ev.metadata
-                existing.freshness = ev.freshness
-                id_mapping[source_id] = existing.id
-                continue
-
-            persisted_id = source_id
-            if existing and existing.run_id != ev.run_id:
-                # Collector IDs are stable across runs, while the legacy
-                # schema has a globally unique evidence primary key.
-                persisted_id = hashlib.sha256(
-                    f"{ev.run_id}:{source_id}".encode("utf-8")
-                ).hexdigest()
-                existing = existing_by_id.get(persisted_id)
-                if existing and existing.run_id == ev.run_id:
-                    ev.id = persisted_id
-                    existing.type = ev.type
-                    existing.query_template_id = ev.query_template_id
-                    existing.parameters = ev.parameters
-                    existing.time_range = ev.time_range
-                    existing.checksum = ev.checksum
-                    existing.redacted_excerpt = ev.redacted_excerpt
-                    existing.parsed = ev.parsed
-                    existing.profile_metadata = ev.metadata
-                    existing.freshness = ev.freshness
-                    id_mapping[source_id] = persisted_id
+            original_id = ev.id
+            # Collectors derive evidence IDs from the query, so a re-analysis (or another
+            # alert on the same service) produces the same ID. Upsert only within this run;
+            # an ID owned by another run gets a run-scoped ID instead of stealing its row.
+            candidates = [original_id, f"{original_id}-{ev.run_id[:8]}"]
+            candidates.extend(f"{original_id}-{uuid.uuid4().hex[:8]}" for _ in range(3))
+            for candidate in candidates:
+                ev.id = candidate
+                try:
+                    await self._evidences_col.replace_one(
+                        {"_id": candidate, "run_id": ev.run_id},
+                        evidence_to_document(ev),
+                        upsert=True,
+                        session=session,
+                    )
+                    break
+                except DuplicateKeyError:
                     continue
-
-            ev.id = persisted_id
-            id_mapping[source_id] = persisted_id
-            model = EvidenceReferenceModel(
-                id=persisted_id,
-                run_id=ev.run_id,
-                type=ev.type,
-                query_template_id=ev.query_template_id,
-                parameters=ev.parameters,
-                time_range=ev.time_range,
-                checksum=ev.checksum,
-                redacted_excerpt=ev.redacted_excerpt,
-                parsed=ev.parsed,
-                profile_metadata=ev.metadata,
-                freshness=ev.freshness,
-            )
-            self.session.add(model)
-            existing_by_id[persisted_id] = model
-
+            else:
+                ev.id = original_id
+                raise RuntimeError(f"could not allocate a unique evidence id for {original_id}")
+            id_mapping[original_id] = ev.id
         return id_mapping
 
-    async def save_report(self, report: RcaReport) -> None:
-        model = RcaReportModel(
-            id=report.id,
-            run_id=report.run_id,
-            summary=report.summary,
-            root_causes=report.root_causes,
-            suggested_actions=report.suggested_actions,
-            missing_data=report.missing_data,
-            overall_confidence=report.overall_confidence,
-            schema_version=report.schema_version,
-            created_at=report.created_at,
-            agent_thoughts=getattr(report, "agent_thoughts", []),
-            tool_calls=getattr(report, "tool_calls", []),
-            trace_events=[
-                trace_event_to_dict(event)
-                for event in getattr(report, "trace_events", [])
-            ],
+    async def save_report(
+        self,
+        report: RcaReport,
+        session: AsyncClientSession | None = None,
+    ) -> None:
+        rep_doc = report_to_document(report)
+        await self._runs_col.update_one(
+            {"_id": report.run_id},
+            {
+                "$set": {
+                    "report": rep_doc,
+                    "updated_at": datetime.now(timezone.utc),
+                }
+            },
+            session=session,
         )
-        self.session.add(model)

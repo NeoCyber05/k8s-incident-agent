@@ -99,6 +99,33 @@ scenarios:
         - level: ERROR
           message: "gRPC request deadline exceeded while waiting for adservice"
     expected_root_cause: Spinlock computation loop in AdService causing CPU throttling and latency spike
+    expected_alert_names: [its_demo_high_cpu, its_demo_latency_objective_breached]
+    explanation:
+      context: >-
+        Ad Service trong Astronomy Shop (OTel Demo) chịu trách nhiệm trả gợi ý
+        quảng cáo cho frontend qua gRPC.
+      normal_behavior: >-
+        process_cpu_utilization duy trì ở mức thấp, grpc_server_duration_p95
+        nằm trong ngưỡng phản hồi bình thường.
+      injected_change: >-
+        Một đoạn mã có vòng lặp khóa xoay (spinlock) được triển khai trong Ad
+        Service, khiến CPU bão hòa gần 100% và độ trễ gRPC tăng vọt.
+      expected_sequence:
+        - "process_cpu_utilization tăng lên gần 0.98"
+        - "grpc_server_duration_p95 vượt ngưỡng mục tiêu (quan sát khoảng 4.2 giây)"
+        - "Log cảnh báo 'Ad request processing exceeded the latency objective' và lỗi 'gRPC request deadline exceeded' xuất hiện"
+      evidence_to_watch:
+        - process_cpu_utilization
+        - grpc_server_duration_p95
+        - "log WARN/ERROR của adservice"
+      recovery_steps:
+        - "Xác định commit chứa đoạn mã spinlock gây lỗi"
+        - "Build lại container image đã vá lỗi — lỗi nằm trong mã nguồn đã biên dịch nên không thể khắc phục bằng cách chỉnh biến môi trường"
+        - "Triển khai lại Ad Service bằng image mới (ví dụ kubectl set image) và theo dõi CPU giảm trở lại"
+      success_criteria:
+        - "process_cpu_utilization trở lại mức nền thấp"
+        - "grpc_server_duration_p95 trở lại trong ngưỡng bình thường"
+        - "Không còn log lỗi deadline exceeded mới"
 
   - scenario_id: pod_failure_hotel_res
     public_metadata:
@@ -128,3 +155,31 @@ scenarios:
         - level: WARN
           message: "Pod frontend is restarting with CrashLoopBackOff status"
     expected_root_cause: OOMKilled due to memory leak under high concurrent search traffic
+    expected_alert_names: [its_demo_pod_restart_loop, its_demo_replicas_unavailable]
+    explanation:
+      context: >-
+        Pod frontend của Hotel Reservation phục vụ toàn bộ lưu lượng tìm
+        kiếm/đặt phòng của khách hàng.
+      normal_behavior: >-
+        frontend_available_replicas duy trì ổn định ở mức tối thiểu 1, và
+        kubernetes_pod_restart_count không tăng.
+      injected_change: >-
+        Rò bộ nhớ (memory leak) tích lũy dưới tải tìm kiếm đồng thời cao khiến
+        container vượt giới hạn bộ nhớ, bị kernel OOMKilled (exit code 137)
+        và lặp lại CrashLoopBackOff.
+      expected_sequence:
+        - "kubernetes_pod_restart_count tăng dần (quan sát 12 lần)"
+        - "frontend_available_replicas giảm về 0"
+        - "Log 'Frontend container terminated with exit code 137' và 'Pod frontend is restarting with CrashLoopBackOff status' xuất hiện"
+      evidence_to_watch:
+        - kubernetes_pod_restart_count
+        - frontend_available_replicas
+        - "log ERROR/WARN của frontend"
+      recovery_steps:
+        - "Tăng tạm thời giới hạn bộ nhớ (memory limit) để ổn định dịch vụ ngay lập tức"
+        - "Xác định và vá lỗi rò bộ nhớ trong mã nguồn frontend"
+        - "Triển khai lại image frontend đã sửa lỗi và xác nhận pod không còn bị OOMKilled"
+      success_criteria:
+        - "frontend_available_replicas trở lại ổn định ở mức tối thiểu 1"
+        - "kubernetes_pod_restart_count không tăng thêm"
+        - "Không còn log exit code 137 mới"

@@ -5,7 +5,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from tests.mongo_seed import seed, flush
+from aiops_its.platform_kernel.mongo import commit_unit
 
 from aiops_its.alerts.persistence import AlertRecordModel
 from aiops_its.chat_sessions import persistence as chat_session_persistence
@@ -22,7 +23,6 @@ from aiops_its.chat_sessions.persistence import (
     IncidentCaseModel,
 )
 from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.database import Base
 from aiops_its.rca.domain import RcaReport, RcaRun, RcaState
 from aiops_its.rca.repository import RcaRepository
 from aiops_its.targets.models import OperationalTargetContext, OperationalTargetSummary
@@ -31,14 +31,10 @@ NOW = datetime(2026, 9, 14, 10, 0, tzinfo=timezone.utc)
 
 
 @pytest.fixture
-async def session_factory():
+async def session_factory(mongo_session_factory):
     assert chat_session_persistence.ChatSessionModel.__tablename__ == "chat_session"
-    engine = create_async_engine("sqlite+aiosqlite://")
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+    factory = mongo_session_factory
     yield factory
-    await engine.dispose()
 
 
 @pytest.fixture
@@ -123,7 +119,7 @@ async def test_incident_context_contains_references_not_raw_log_payloads(session
             created_at=NOW,
             updated_at=NOW,
         )
-        session.add(inc)
+        await seed(session, inc)
 
         alert = AlertRecordModel(
             id=alert_id,
@@ -142,7 +138,7 @@ async def test_incident_context_contains_references_not_raw_log_payloads(session
             content_hash="hash-1",
             version=1,
         )
-        session.add(alert)
+        await seed(session, alert)
 
         inc_alert = IncidentAlertModel(
             incident_id=incident_id,
@@ -153,7 +149,7 @@ async def test_incident_context_contains_references_not_raw_log_payloads(session
             attached_at=NOW,
             last_seen_at=NOW,
         )
-        session.add(inc_alert)
+        await seed(session, inc_alert)
 
         run = RcaRun.create(alert_id=alert_id, analysis_version=1)
         run.transition_to(RcaState.COMPLETED)
@@ -169,7 +165,7 @@ async def test_incident_context_contains_references_not_raw_log_payloads(session
         rca_repo = RcaRepository(session)
         await rca_repo.save_run(run)
         await rca_repo.save_report(report)
-        await session.commit()
+        await flush(session)
 
     incident_session = ChatSession.for_incident(
         incident_id=incident_id,

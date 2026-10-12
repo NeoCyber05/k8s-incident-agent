@@ -103,3 +103,25 @@ scenarios:
     expect: {incidents: 1, root_alert: ITSCameraOffline, root_node: CAM-05, symptoms_min: 0}
     steps:
       - {at: 0, action: device_fail, target: CAM-05, params: {mode: poe_hang}}
+
+  water_level_rise:
+    title: "O — Mực nước dâng: WATER_LEVEL-01 trôi dần vượt ngưỡng nguy hiểm (environment, không phải lỗi thiết bị)"
+    seed: 115
+    expect: {incidents: 1, root_alert: ITSDeviceMetricCritical, root_node: WATER_LEVEL-01, symptoms_min: 0}
+    steps:
+      - {at: 0, action: metric_profile, target: WATER_LEVEL-01, params: {metric: water_level_m, mode: ramp, rate_per_second: 0.01}}
+
+  sensor_sample_stuck:
+    title: "P — Dữ liệu đứng: TEMPERATURE_HUMIDITY-01 giữ mẫu cũ, tuổi dữ liệu đo tăng dần"
+    seed: 116
+    expect: {incidents: 1, root_alert: ITSDeviceMetricCritical, root_node: TEMPERATURE_HUMIDITY-01, symptoms_min: 0}
+    steps:
+      - {at: 0, action: metric_profile, target: TEMPERATURE_HUMIDITY-01, params: {metric: temperature_c, mode: stuck}}
+
+  thermal_forecast:
+    title: "Q — Quá nhiệt dự báo: CB-01 nhiệt độ tăng dần, quạt vẫn chạy"
+    seed: 117
+    expect: {incidents: 1, root_alert: ITSCabinetThermalForecastPredicted, root_node: CB-01, symptoms_min: 0}
+    steps:
+      - {at: 0, action: thermal_ramp, target: CB-01, params: {rate_c_per_minute: 2.0, ceiling_c: 70.0}}
+

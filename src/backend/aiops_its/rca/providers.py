@@ -6,7 +6,9 @@ import litellm
 from pydantic import BaseModel
 
 from aiops_its.alerts.domain import AlertRecord
-from aiops_its.llm.runtime import resolve_llm_for
+from aiops_its.llm.runtime import LlmConnection, resolve_llm_for
+from aiops_its.llm.contracts import LlmExecutionSnapshot, ResolvedLlm
+from aiops_its.llm.execution import record_attempt, record_response
 from aiops_its.platform_kernel.config import settings
 from aiops_its.platform_kernel.metrics import record_llm_usage
 from aiops_its.platform_kernel.observability import get_logger
@@ -87,8 +89,9 @@ class FakeStructuredProvider:
                 return StructuredCompletion(value=response_model.model_validate(val), input_tokens=100, output_tokens=50)
             return StructuredCompletion(value=val, input_tokens=100, output_tokens=50)
 
-        # Inspect messages for service name
+        # Inspect messages for service name and allowed evidence IDs
         service_name = "unknown"
+        extracted_evidence_ids: list[str] = []
         for msg in messages:
             content = msg.get("content", "")
             if "Service under investigation:" in content:
@@ -96,13 +99,34 @@ class FakeStructuredProvider:
                     if "Service under investigation:" in line:
                         service_name = line.split(":", 1)[1].strip()
                         break
+            elif "Primary Candidate Service:" in content:
+                for line in content.splitlines():
+                    if "Primary Candidate Service:" in line:
+                        service_name = line.split(":", 1)[1].strip()
+                        break
+            elif "Top Candidates for Analysis:" in content:
+                for line in content.splitlines():
+                    if "Top Candidates for Analysis:" in line:
+                        cands = line.split(":", 1)[1].strip().split(",")
+                        if cands:
+                            service_name = cands[0].strip()
+                        break
+
+            # Extract evidence IDs in prompt
+            import re
+            for match in re.findall(r'"(ev-[a-zA-Z0-9_\-]+)"', content):
+                if not match.startswith("ev-gala-localization-") and not match.startswith("ev-invalid-"):
+                    if match not in extracted_evidence_ids:
+                        extracted_evidence_ids.append(match)
 
         if service_name != "unknown":
             self.services.append(service_name)
 
+        valid_evidence = extracted_evidence_ids[:2] or [f"ev-metric-{service_name}"]
+
         model_name = response_model.__name__
         if model_name == "InvestigatorOutput":
-            evidence_ids = ["ev-invalid-citation-999"] if self.invalid_citations else [f"ev-gala-localization-{service_name}"]
+            evidence_ids = ["ev-invalid-citation-999"] if self.invalid_citations else valid_evidence
             data = {
                 "service": service_name,
                 "confidence": self.confidence,
@@ -119,8 +143,30 @@ class FakeStructuredProvider:
                 output_tokens=50,
             )
 
+        if model_name == "InvestigatorDecision":
+            evidence_ids = ["ev-invalid-citation-999"] if self.invalid_citations else valid_evidence
+            data = {
+                "kind": "conclude",
+                "rationale": f"Concluding on {service_name}",
+                "conclusion": {
+                    "service": service_name,
+                    "confidence": self.confidence,
+                    "evidence_summary": f"Evidence summary for {service_name}",
+                    "causal_hypothesis": f"Root cause is within {service_name}",
+                    "supporting_evidence_ids": evidence_ids,
+                    "counter_evidence_ids": [],
+                    "missing_information": [],
+                    "next_neighbor_ids": [],
+                },
+            }
+            return StructuredCompletion(
+                value=response_model.model_validate(data),
+                input_tokens=100,
+                output_tokens=50,
+            )
+
         if model_name == "SynthesisOutput":
-            evidence_ids = ["ev-invalid-citation-999"] if self.invalid_citations else [f"ev-gala-localization-{service_name}"]
+            evidence_ids = ["ev-invalid-citation-999"] if self.invalid_citations else valid_evidence
             data = {
                 "summary": self.summary[:500],
                 "root_cause_services": [service_name] if service_name != "unknown" else ["geo"],
@@ -132,6 +178,44 @@ class FakeStructuredProvider:
                 value=response_model.model_validate(data),
                 input_tokens=150,
                 output_tokens=80,
+            )
+
+        if model_name == "DirectSynthesisOutput":
+            evidence_ids = ["ev-invalid-citation-999"] if self.invalid_citations else valid_evidence
+            data = {
+                "summary": self.summary[:500],
+                "root_causes": [
+                    {
+                        "rank": 1,
+                        "service": service_name if service_name != "unknown" else "geo",
+                        "title": f"Root cause in service {service_name}",
+                        "explanation": f"Observed abnormal telemetry in {service_name}",
+                        "confidence": self.confidence,
+                        "evidence_ids": evidence_ids,
+                        "causal_chain": [
+                            {
+                                "from_node": service_name,
+                                "to_node": "frontend",
+                                "mechanism": "Propagated latency degradation",
+                                "evidence_ids": evidence_ids,
+                            }
+                        ] if service_name != "frontend" else [],
+                    }
+                ],
+                "suggested_actions": [
+                    {
+                        "priority": 1,
+                        "action": f"Restart service {service_name}",
+                        "reason": f"Remediate failure in {service_name}",
+                        "risk": "LOW",
+                    }
+                ],
+                "overall_confidence": self.confidence,
+            }
+            return StructuredCompletion(
+                value=response_model.model_validate(data),
+                input_tokens=200,
+                output_tokens=100,
             )
 
         if model_name == "RemediationOutput":
@@ -163,6 +247,8 @@ class LiteLlmProvider:
         base_url: Optional[str] = None,
         timeout: Optional[float] = None,
         on_usage: Optional[UsageCallback] = None,
+        *,
+        resolved: ResolvedLlm | None = None,
     ):
         # None = follow the operator-selected connection (LLM settings page).
         self.model_override = model
@@ -171,21 +257,32 @@ class LiteLlmProvider:
         self.base_url = base_url
         self.timeout = timeout
         self.on_usage = on_usage
+        self.resolved = resolved
+        self.execution_snapshot: LlmExecutionSnapshot | None = resolved.snapshot if resolved else None
 
     @property
     def model(self) -> str:
         """Model recorded on RCA runs: the one actually called, else the pinned/env one."""
-        return self.last_model or self.model_override or settings.LLM_MODEL
+        return self.last_model or (self.resolved.snapshot.requested_model if self.resolved else None) or self.model_override or settings.LLM_MODEL
 
     async def _completion(self, **kwargs: Any) -> tuple[Any, int, int]:
         """One metered LiteLLM call: tokens and latency go to /metrics and the optional callback."""
-        connection = await resolve_llm_for(
-            model=self.model_override, api_key=self.api_key, base_url=self.base_url
-        )
+        connection: LlmConnection
+        if self.resolved is not None:
+            connection = self.resolved.connection
+        else:
+            connection = await resolve_llm_for(
+                model=self.model_override, api_key=self.api_key, base_url=self.base_url
+            )
         self.last_model = connection.model
         kwargs.setdefault("timeout", self.timeout or connection.timeout_seconds)
         started = time.perf_counter()
+        self.execution_snapshot = record_attempt(self.execution_snapshot)
         response = await litellm.acompletion(**connection.completion_kwargs(), **kwargs)
+        response_model = getattr(response, "model", None)
+        self.execution_snapshot = record_response(
+            self.execution_snapshot, str(response_model) if response_model else None
+        )
         elapsed = time.perf_counter() - started
         usage = getattr(response, "usage", None)
         input_tokens = int(getattr(usage, "prompt_tokens", 0) or 0) if usage else 0

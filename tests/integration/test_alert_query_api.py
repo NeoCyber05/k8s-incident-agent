@@ -1,14 +1,13 @@
 from datetime import datetime, timezone
 import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from aiops_its.platform_kernel.mongo import commit_unit
+import httpx
 
 from aiops_its.alerts.domain import AlertRecord
 from aiops_its.alerts.repository import AlertRepository
 from aiops_its.apps.api import create_app
 from aiops_its.notifications.domain import NotificationAttempt, NotificationChannel
 from aiops_its.notifications.repository import NotificationRepository
-from aiops_its.platform_kernel.database import Base
 from aiops_its.rca.domain import RcaReport, RcaRun, RcaState
 from aiops_its.rca.repository import RcaRepository
 from aiops_its.rca.trace import (
@@ -20,20 +19,11 @@ from aiops_its.rca.trace import (
 
 
 @pytest.fixture
-async def app_client_and_session():
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+async def app_client_and_session(mongo_db, mongo_session_factory):
+    app = create_app(db=mongo_db)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        yield client, mongo_session_factory
 
-    session_factory = async_sessionmaker(engine, expire_on_commit=False)
-    app = create_app(session_factory=session_factory)
-
-    with TestClient(app) as client:
-        yield client, session_factory
-
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
-    await engine.dispose()
 
 
 @pytest.mark.asyncio
@@ -87,18 +77,18 @@ async def test_alert_query_and_detail(app_client_and_session):
         notif.mark_sent("tg-msg-999")
         await NotificationRepository(session).save(notif)
 
-        await session.commit()
+        await commit_unit(session)
         run_id = run.id
 
     # 1. Test alert list
-    list_resp = client.get("/api/v1/alerts")
+    list_resp = (await client.get("/api/v1/alerts"))
     assert list_resp.status_code == 200
     list_data = list_resp.json()
     assert list_data["total"] >= 1
     assert list_data["items"][0]["id"] == alert_id
 
     # 2. Test alert detail
-    detail_resp = client.get(f"/api/v1/alerts/{alert_id}")
+    detail_resp = (await client.get(f"/api/v1/alerts/{alert_id}"))
     assert detail_resp.status_code == 200
     detail_data = detail_resp.json()
     assert detail_data["id"] == alert_id
@@ -114,7 +104,7 @@ async def test_alert_query_and_detail(app_client_and_session):
     assert detail_data["incident"] is None
 
     # 3. Test RCA run detail
-    rca_resp = client.get(f"/api/v1/rca-runs/{run_id}")
+    rca_resp = (await client.get(f"/api/v1/rca-runs/{run_id}"))
     assert rca_resp.status_code == 200
     rca_data = rca_resp.json()
     assert rca_data["id"] == run_id
@@ -123,7 +113,7 @@ async def test_alert_query_and_detail(app_client_and_session):
     assert rca_data["report"]["trace_events"][0]["kind"] == "observation"
 
     # 4. Test reanalyze
-    reanalyze_resp = client.post(f"/api/v1/alerts/{alert_id}/reanalyze")
+    reanalyze_resp = (await client.post(f"/api/v1/alerts/{alert_id}/reanalyze"))
     assert reanalyze_resp.status_code == 202
     assert reanalyze_resp.json()["analysis_version"] == 2
 
@@ -159,7 +149,7 @@ async def test_alert_cursor_keeps_received_at_and_id_sort_order(app_client_and_s
 
         await AlertRepository(session).save(newest)
         await AlertRepository(session).save(oldest)
-        await session.commit()
+        await commit_unit(session)
 
         first_page, next_cursor, total = await AlertRepository(session).list_alerts(limit=1)
         second_page, second_cursor, second_total = await AlertRepository(session).list_alerts(

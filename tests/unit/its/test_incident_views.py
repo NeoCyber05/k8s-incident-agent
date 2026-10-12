@@ -3,23 +3,19 @@
 from __future__ import annotations
 
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from tests.mongo_seed import seed, flush
+from aiops_its.platform_kernel.mongo import commit_unit
 
 from aiops_its.chat_sessions.domain import IncidentStatus
 from aiops_its.chat_sessions.persistence import IncidentCaseModel
 from aiops_its.its.incident_views import list_topology_incidents
-from aiops_its.platform_kernel.database import Base
 
 
 @pytest.fixture
-async def session():
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+async def session(mongo_session_factory):
+    session_factory = mongo_session_factory
     async with session_factory() as db:
         yield db
-    await engine.dispose()
 
 
 def _incident(*, alert_id: str, alert_name: str, node_id: str = "CB-01") -> IncidentCaseModel:
@@ -46,8 +42,8 @@ def _incident(*, alert_id: str, alert_name: str, node_id: str = "CB-01") -> Inci
 
 
 async def test_predictive_root_alert_marks_incident_predictive(session):
-    session.add(_incident(alert_id="a1", alert_name="ITSCabinetOverheatPredicted"))
-    await session.commit()
+    await seed(session, _incident(alert_id="a1", alert_name="ITSCabinetOverheatPredicted"))
+    await flush(session)
 
     incident = (await list_topology_incidents(session, status=None, limit=10))[0]
     assert incident["predictive"] is True
@@ -55,8 +51,8 @@ async def test_predictive_root_alert_marks_incident_predictive(session):
 
 
 async def test_outage_root_alert_is_not_predictive(session):
-    session.add(_incident(alert_id="a1", alert_name="ITSCabinetPowerFailure"))
-    await session.commit()
+    await seed(session, _incident(alert_id="a1", alert_name="ITSCabinetPowerFailure"))
+    await flush(session)
 
     incident = (await list_topology_incidents(session, status=None, limit=10))[0]
     assert incident["predictive"] is False

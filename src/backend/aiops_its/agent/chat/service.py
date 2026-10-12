@@ -10,7 +10,8 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+AsyncSession = Any
+async_sessionmaker = Any
 
 from aiops_its.agent.chat.graph import run_chat_graph
 from aiops_its.agent.chat.provider import ChatModelProvider, LiteLlmChatProvider
@@ -19,6 +20,7 @@ from aiops_its.agent.skills.activation import build_chat_skill_runtime
 from aiops_its.agent.tools import build_default_tool_registry
 from aiops_its.agent.tools.load_skill import LoadSkillTool
 from aiops_its.platform_kernel.config import settings
+from aiops_its.platform_kernel.mongo import open_db
 
 
 class _SessionActionGateway:
@@ -38,7 +40,7 @@ class _SessionActionGateway:
         kwargs["source_correlation_ids"] = supplied
         from aiops_its.telegram_chat.action_integration import build_runtime_action_service
 
-        async with self.session_factory() as session:
+        async with open_db(self.session_factory) as session:
             return await build_runtime_action_service(session).propose(**kwargs)
 
 _SENSITIVE_KEY = re.compile(r"(token|secret|password|authorization|api[_-]?key|credential)", re.I)

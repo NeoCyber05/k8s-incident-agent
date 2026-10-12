@@ -3,6 +3,7 @@ import type {
   ItsFieldStateResponse,
   ItsHeatmapResponse,
   ItsIncidentListResponse,
+  ItsNearbyResponse,
   ItsNodeAssessment,
   ItsTopologyResponse,
 } from './types';
@@ -26,10 +27,17 @@ async function getJson<T>(path: string): Promise<T> {
 export const fetchItsTopology = () => getJson<ItsTopologyResponse>('/topology');
 export const fetchItsFieldState = () => getJson<ItsFieldStateResponse>('/state');
 export const fetchItsActiveIncidents = () => getJson<ItsIncidentListResponse>('/incidents?status=ACTIVE&limit=50');
+export const fetchItsOpenIncidents = () => getJson<ItsIncidentListResponse>('/incidents?status=OPEN&limit=100');
 export const fetchItsNodeAssessment = (nodeId: string) =>
   getJson<ItsNodeAssessment>(`/nodes/${encodeURIComponent(nodeId)}/assessment`);
 export const fetchItsCorridors = () => getJson<ItsCorridorResponse>('/corridors');
 export const fetchItsHeatmap = (hours = 168) => getJson<ItsHeatmapResponse>(`/heatmap?hours=${hours}`);
+
+export const NEARBY_RADIUS_M = 300;
+export const fetchItsNearbyDevices = (nodeId: string) =>
+  getJson<ItsNearbyResponse>(
+    `/geo/nodes/${encodeURIComponent(nodeId)}/nearby?radius_m=${NEARBY_RADIUS_M}&kind=device&limit=5`,
+  );
 
 export const itsQueryKeys = {
   topology: ['its', 'topology'] as const,
@@ -38,4 +46,5 @@ export const itsQueryKeys = {
   assessment: (nodeId: string) => ['its', 'assessment', nodeId] as const,
   corridors: ['its', 'corridors'] as const,
   heatmap: (hours: number) => ['its', 'heatmap', hours] as const,
+  nearby: (nodeId: string) => ['its', 'nearby', nodeId] as const,
 };

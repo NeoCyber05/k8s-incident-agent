@@ -6,8 +6,9 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from tests.mongo_seed import seed, flush
+from aiops_its.platform_kernel.mongo import commit_unit
 from pydantic import AnyHttpUrl
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from aiops_its.actions.policy import ActionPolicy
 from aiops_its.actions.registry import build_default_action_registry
@@ -29,7 +30,6 @@ from aiops_its.agent.tools.its.history import summarize_series
 from aiops_its.chat_sessions.persistence import IncidentCaseModel
 from aiops_its.its.topology import default_topology_path, load_topology
 from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.database import Base
 from aiops_its.rca.evidence import EvidenceItem
 from aiops_its.targets.models import OperationalTargetContext
 
@@ -91,7 +91,7 @@ def prometheus(series):
 
     def handler(request: httpx.Request) -> httpx.Response:
         result = series if request.url.params["query"].startswith("{") else []
-        return httpx.Response(200, json={"status": "success", "data": {"result": result}})
+        return httpx.Response(200, json={"status": "success", "data": {"resultType": "vector", "result": result}})
 
     return httpx.MockTransport(handler)
 
@@ -144,8 +144,9 @@ async def test_blast_radius_tool_expands_to_dependents(topology):
     result = await ComputeItsBlastRadiusTool(topology=topology).safe_execute(node_ids=["CB-01"])
 
     assert result.status == "success"
-    assert result.data["devices"] == ["CAM-01", "CAM-02", "IOT-01"]
-    assert result.data["switches"] == ["SW-01"]
+    assert len(result.data["devices"]) == 12
+    assert {"CAM-01", "CAM-02", "IOT-01", "WATER_LEVEL-01"} <= set(result.data["devices"])
+    assert result.data["switches"] == ["SW-01", "SW-01-IOT"]
     assert result.data["sites"] == ["nga-tu-so"]
 
 
@@ -197,7 +198,8 @@ async def test_upstream_failure_tool_points_past_symptoms_to_cabinet(topology):
     assert result.status == "success"
     assert result.data["suspected_root"]["node_id"] == "CB-01"
     assert result.data["remote_remediation_applicable"] is False
-    assert result.data["blast_radius"]["devices"] == ["CAM-01", "CAM-02", "IOT-01"]
+    assert len(result.data["blast_radius"]["devices"]) == 12
+    assert {"CAM-01", "CAM-02", "IOT-01", "WATER_LEVEL-01"} <= set(result.data["blast_radius"]["devices"])
     assert result.data["root_kind"] == "cabinet"
     assert result.data["healthy_upstream"] == ["FIBER-NTS-01"]
     assert result.data["recommended_action"] == {
@@ -327,7 +329,7 @@ async def test_work_order_proposal_targets_infrastructure_node(topology, action_
         "priority": "P1",
         "summary": "Mains lost, UPS exhausted since 08:02",
     }
-    assert "3 device(s)" in kwargs["blast_radius"]
+    assert "12 device(s)" in kwargs["blast_radius"]
 
     definition = build_default_action_registry().get("its_create_field_work_order")
     definition.arguments_schema.model_validate(kwargs["arguments"])
@@ -446,13 +448,10 @@ async def test_device_events_reject_sites(topology):
 
 
 @pytest.fixture
-async def session_factory():
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+async def session_factory(mongo_session_factory):
+    factory = mongo_session_factory
     async with factory() as db:
-        db.add(
+        await seed(db, 
             IncidentCaseModel(
                 id="inc-1",
                 correlation_key="topology:nga-tu-so",
@@ -472,10 +471,9 @@ async def session_factory():
                 },
             )
         )
-        db.add(IncidentCaseModel(id="inc-k8s", correlation_key="service:checkout", status="OPEN", title="k8s"))
-        await db.commit()
+        await seed(db, IncidentCaseModel(id="inc-k8s", correlation_key="service:checkout", status="OPEN", title="k8s"))
+        await flush(db)
     yield factory
-    await engine.dispose()
 
 
 async def test_list_incidents_tool_returns_only_topology_incidents(session_factory):

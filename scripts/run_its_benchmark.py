@@ -2,6 +2,7 @@
 
     uv run python scripts/run_its_benchmark.py                                  # offline, suite full, 3 repeats
     uv run python scripts/run_its_benchmark.py --suite smoke                    # quick sanity run
+    uv run python scripts/run_its_benchmark.py --suite iot                      # 300 cases, 5 seeds (1500 runs)
     uv run python scripts/run_its_benchmark.py --category timing negative --repeats 5
     uv run python scripts/run_its_benchmark.py --llm --suite named              # offline + real LLM agent
     uv run python scripts/run_its_benchmark.py --mode live --suite named        # needs the ./scripts/up.ps1 stack
@@ -14,6 +15,7 @@ or precondition failure (no report is written then).
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import asyncio
 from datetime import datetime, timezone
 import os
@@ -63,12 +65,14 @@ from aiops_its.benchmarks.its.offline import OfflineDriver  # noqa: E402
 from aiops_its.benchmarks.its.report import write_report  # noqa: E402
 from aiops_its.benchmarks.its.rules import UNSUPPORTED_RULES  # noqa: E402
 from aiops_its.its.topology import Topology, default_topology_path, load_topology  # noqa: E402
+from aiops_its.its.fleet import fleet_metadata  # noqa: E402
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="ITS Scientific Benchmark Suite")
     parser.add_argument("--mode", choices=["offline", "live", "hardware", "both"], default=None)
     parser.add_argument("--suite", choices=list(SUITES), default=None)
+    parser.add_argument('--fleet-profile', choices=['small', 'city', 'stress'], default=None)
     parser.add_argument("--scenarios", nargs="+", help="case ids or prefixes, e.g. power_fail gen/uplink_cut")
     parser.add_argument("--category", nargs="+", choices=list(CATEGORIES))
     parser.add_argument("--repeats", type=int)
@@ -162,12 +166,15 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     suite = args.suite or ("hardware" if args.mode == "hardware" else "full")
     mode = args.mode or ("hardware" if suite == "hardware" else "offline")
+    if suite == "iot" and mode != "offline":
+        print("Suite iot hiện chỉ hỗ trợ offline replay; chưa có adapter live cho metric profiles.", file=sys.stderr)
+        return 2
     if (mode == "hardware") != (suite == "hardware"):
         print("--mode hardware chỉ chạy với --suite hardware (và ngược lại).", file=sys.stderr)
         return 2
 
     config = load_benchmark_config(args.config)
-    topology = load_topology(default_topology_path())
+    topology = load_topology(default_topology_path(), profile=args.fleet_profile)
     try:
         selection = select_cases(
             config,
@@ -197,7 +204,15 @@ def main(argv: list[str] | None = None) -> int:
     aggregates = aggregate(runs, systems, config.pricing)
     from aiops_its.platform_kernel.config import settings
 
+    lab = lab_twin_topology(config) if any(case.source in ('hardware', 'twin') for case in selection.cases) else None
+    scoped_fleets = {}
+    if mode != 'hardware' and any(case.source not in ('hardware', 'twin') for case in selection.cases):
+        scoped_fleets['demo'] = fleet_metadata(topology, args.fleet_profile)
+    if lab is not None:
+        scoped_fleets['hardware_lab'] = fleet_metadata(lab, 'hardware_lab')
     metadata = {
+        'fleet': scoped_fleets.get('demo') or scoped_fleets['hardware_lab'],
+        'fleet_by_scope': scoped_fleets,
         "generated_at": started.isoformat(timespec="seconds"),
         "git_sha": git_sha(),
         "mode": mode,
@@ -211,6 +226,21 @@ def main(argv: list[str] | None = None) -> int:
         "dropped_cases": [{"case_id": case_id, "reason": reason} for case_id, reason in selection.dropped],
         "pricing": config.pricing,
     }
+    from aiops_its.benchmarks.its.iot import IOT_SEEDS, intervention_fingerprint
+    device_coverage: Counter[str] = Counter()
+    for case in selection.cases:
+        case_topology = lab if case.source in ('hardware', 'twin') else topology
+        device_coverage.update({case_topology.node(s.target).device_type for s in case.steps if s.target in case_topology and case_topology.node(s.target).kind == "device"})
+    metadata.update({
+        "evidence_level": "synthetic_replay" if mode == "offline" else "live_pipeline_or_hardware",
+        "seed_offsets": [IOT_SEEDS[i % len(IOT_SEEDS)] + 7919 * (i // len(IOT_SEEDS)) for i in range(selection.repeats)] if suite == "iot" else [7919 * i for i in range(selection.repeats)],
+        "coverage": {
+            "unique_interventions": len({intervention_fingerprint(c) for c in selection.cases}),
+            "difficulty": dict(Counter(c.difficulty for c in selection.cases)),
+            "observation_kind": dict(Counter(c.observation_kind for c in selection.cases)),
+            "device_types": dict(device_coverage),
+        },
+    })
     out = args.output_dir / f"its-{started.strftime('%Y%m%dT%H%M%SZ')}"
     write_report(out, runs, aggregates, metadata, systems)
 

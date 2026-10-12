@@ -134,10 +134,10 @@ groups:
       # device types and edited thresholds never require a rule change.
       - alert: ITSDeviceMetricCritical
         expr: >
-          (its_device_metric > on(device_id, metric) group_left(label_vi, unit)
+          (its_device_metric > on(device_id, metric) group_left(label_vi, unit, meaning)
              its_device_metric_threshold{level="critical", direction="above"})
           or
-          (its_device_metric < on(device_id, metric) group_left(label_vi, unit)
+          (its_device_metric < on(device_id, metric) group_left(label_vi, unit, meaning)
              its_device_metric_threshold{level="critical", direction="below"})
         for: 30s
         labels:
@@ -156,10 +156,10 @@ groups:
       - alert: ITSDeviceMetricWarning
         expr: >
           (
-            (its_device_metric > on(device_id, metric) group_left(label_vi, unit)
+            (its_device_metric > on(device_id, metric) group_left(label_vi, unit, meaning)
                its_device_metric_threshold{level="warning", direction="above"})
             or
-            (its_device_metric < on(device_id, metric) group_left(label_vi, unit)
+            (its_device_metric < on(device_id, metric) group_left(label_vi, unit, meaning)
                its_device_metric_threshold{level="warning", direction="below"})
           )
           unless on(device_id, metric)

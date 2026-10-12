@@ -111,9 +111,9 @@ def test_exporter_publishes_thresholds_before_first_poll(simulator):
     text = exposition(FieldMetricsCollector(simulator.topology, source_name="simulator"))
     assert (
         'its_device_metric_threshold{device_id="VMS-1",device_type="vms",direction="above",label_vi="Điểm ảnh lỗi",'
-        'level="critical",metric="pixel_fault_pct",site="s1",unit="%"} 15.0'
+        'level="critical",meaning="device_health",metric="pixel_fault_pct",site="s1",unit="%"} 15.0'
     ) in text
-    assert 'direction="below",label_vi="Độ sáng",level="warning",metric="brightness_pct"' in text
+    assert 'direction="below",label_vi="Độ sáng",level="warning",meaning="device_health",metric="brightness_pct"' in text
     assert 'device_id="CAM-1"' not in text.split("its_device_metric_threshold", 1)[1].split("# HELP", 1)[0]
 
 
@@ -189,6 +189,7 @@ from aiops_its.its.live import LiveFieldState, device_metric_key, query_live_sta
 
 
 def live(**metrics):
+    metrics = {"pixel_fault_pct": 1, "brightness_pct": 80, **metrics}
     samples = {"its_device_up": 1, **{device_metric_key(key): value for key, value in metrics.items()}}
     return LiveFieldState({"VMS-1": samples})
 
@@ -222,7 +223,9 @@ def test_score_has_one_component_per_metric(value, score):
 
 async def test_live_query_keys_custom_samples_by_metric_label():
     body = {
+        "status": "success",
         "data": {
+            "resultType": "vector",
             "result": [
                 {"metric": {"__name__": "its_device_metric", "device_id": "VMS-1", "metric": "pixel_fault_pct"}, "value": [1, "18"]},
                 {"metric": {"__name__": "its_device_up", "device_id": "VMS-1"}, "value": [1, "1"]},
@@ -324,13 +327,15 @@ from aiops_its.its.topology import default_topology_path, load_topology
 
 
 def test_repository_demo_inventory_shape():
-    repo = load_topology(default_topology_path())
+    repo = load_topology(default_topology_path(), profile='small')
     assert len(repo.nodes("site")) == 6
-    assert len(repo.devices()) == 40
+    assert len(repo.devices()) == 94
     assert set(repo.device_types) == {
-        "camera", "anpr_camera", "sensor", "controller", "vms", "weather_station", "speed_radar"
+        "camera", "anpr_camera", "sensor", "controller", "vms", "weather_station", "speed_radar",
+        "traffic_camera", "temperature_humidity", "water_level", "water_flow", "wind_sensor",
+        "rain_gauge", "visibility_sensor", "air_quality", "light_sensor",
     }
     # Existing demo sites are untouched (tests and the Telegram demo rely on them).
-    assert repo.blast_radius("CB-01").devices == ("CAM-01", "CAM-02", "IOT-01")
+    assert {"CAM-01", "CAM-02", "IOT-01"} <= set(repo.blast_radius("CB-01").devices)
     assert repo.blast_radius("CB-07").devices == ("ANPR-05", "CAM-13", "IOT-07", "RAD-04", "WX-03")
     assert {node.type_spec.code for node in repo.devices() if node.type_spec.metrics} >= {"vms", "weather_station"}

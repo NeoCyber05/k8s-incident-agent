@@ -1,24 +1,20 @@
 from datetime import datetime, timezone
 
 import pytest
+from tests.mongo_seed import seed, flush
+from aiops_its.platform_kernel.mongo import commit_unit
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from aiops_its.integrations.models import ProviderOperationModel
 from aiops_its.integrations.repository import CatalogRepository
-from aiops_its.platform_kernel.database import Base
 from aiops_its.providers import ProviderCapability, ProviderManifest
 
 
 @pytest.fixture
-async def integration_session():
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+async def integration_session(mongo_session_factory):
+    factory = mongo_session_factory
     async with factory() as session:
         yield session
-    await engine.dispose()
 
 
 @pytest.mark.asyncio
@@ -40,7 +36,7 @@ async def test_catalog_repository_stores_an_already_verified_manifest(integratio
 
     repository = CatalogRepository(integration_session)
     await repository.store_verified_manifest(manifest)
-    await integration_session.commit()
+    await flush(integration_session)
 
     stored = await repository.get("prometheus", "1.0.0")
     assert stored.artifact_signature == "ed25519:verified-upstream"
@@ -63,7 +59,7 @@ async def test_operation_idempotency_has_a_database_unique_constraint(integratio
         "created_at": now,
         "updated_at": now,
     }
-    integration_session.add_all(
+    await seed(integration_session, 
         [
             ProviderOperationModel(id="operation-1", **common),
             ProviderOperationModel(id="operation-2", **common),
@@ -71,5 +67,5 @@ async def test_operation_idempotency_has_a_database_unique_constraint(integratio
     )
 
     with pytest.raises(IntegrityError):
-        await integration_session.commit()
+        await flush(integration_session)
 

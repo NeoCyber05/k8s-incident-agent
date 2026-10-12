@@ -45,7 +45,7 @@ def prometheus(series, seen_queries=None, trends=None):
             result = series
         else:
             result = next((value for key, value in (trends or {}).items() if key in query), [])
-        return httpx.Response(200, json={"status": "success", "data": {"result": result}})
+        return httpx.Response(200, json={"status": "success", "data": {"resultType": "vector", "result": result}})
 
     return httpx.MockTransport(handler)
 
@@ -66,7 +66,7 @@ async def test_topology_evidence_points_to_most_upstream_failure(topology):
     assert item.type == "TOPOLOGY"
     assert 'site="nga-tu-so"' in queries[0]
     assert item.metadata["suspected_root"] == {"node_id": "CB-01", "reason": "mains lost, UPS exhausted"}
-    assert item.metadata["blast_radius"]["devices"] == ["CAM-01", "CAM-02", "IOT-01"]
+    assert len(item.metadata["blast_radius"]["devices"]) == 12
     assert item.metadata["down_devices"] == ["CAM-01", "CAM-02", "IOT-01"]
     assert "MOST UPSTREAM OBSERVED FAILURE on the dependency path of CAM-01: CB-01" in item.redacted_excerpt
     assert "CB-01 [cabinet] mains=LOST ups=0%" in item.redacted_excerpt
@@ -203,11 +203,9 @@ def test_telegram_enrichment_shows_causal_chain_and_blast_radius_for_its(monkeyp
     monkeypatch.setattr(settings, "ITS_MODULE_ENABLED", True)
     text = format_enrichment_message(its_alert(), report_with_chain(), ui_base_url="http://ui")
     assert "Causal chain:\n  CB-01 → SW-01: UPS cạn\n  SW-01 → CAM-01: Mất PoE" in text
-    assert "Blast radius (CB-01): 3 device(s) [CAM-01, CAM-02, IOT-01] · site nga-tu-so" in text
-    assert (
-        "Why: SW-01 lost power with cabinet CB-01, so PoE to CAM-01, CAM-02, IOT-01 dropped. "
-        "They are symptoms of CB-01, not separate faults."
-    ) in text
+    assert "Blast radius (CB-01): 12 device(s)" in text
+    assert "depend on cabinet CB-01 for power and on SW-01, SW-01-IOT for connectivity" in text
+    assert "They are symptoms of CB-01, not separate faults." in text
 
 
 def test_telegram_enrichment_unchanged_for_generic_alerts(monkeypatch):

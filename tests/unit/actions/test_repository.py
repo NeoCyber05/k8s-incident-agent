@@ -4,8 +4,9 @@ from datetime import datetime, timedelta, timezone
 from types import MappingProxyType
 
 import pytest
+from tests.mongo_seed import fetch, flush
+from aiops_its.platform_kernel.mongo import commit_unit
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from aiops_its.actions.models import ActionAuditModel, ActionRequestModel
 from aiops_its.actions.repository import ActionConflictError, ActionRepository
@@ -19,15 +20,11 @@ FROZEN_NOW = datetime(2026, 9, 10, 12, 0, tzinfo=timezone.utc)
 
 
 @pytest.fixture
-async def session(monkeypatch):
+async def session(mongo_session_factory, monkeypatch):
     monkeypatch.setattr("aiops_its.actions.repository._utcnow", lambda: FROZEN_NOW)
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+    factory = mongo_session_factory
     async with factory() as session:
         yield session
-    await engine.dispose()
 
 
 def _now() -> datetime:
@@ -173,10 +170,10 @@ async def test_claim_next_reclaims_stale_claimed_at(session):
     )
     first = await repo.claim_next(lease_seconds=60)
     assert first is not None
-    model = await session.get(ActionRequestModel, request.id)
+    model = await fetch(session, ActionRequestModel, request.id)
     assert model is not None
     model.claimed_at = _now() - timedelta(seconds=120)
-    await session.commit()
+    await flush(session)
     reclaimed = await repo.claim_next(lease_seconds=60)
     assert reclaimed is not None
     assert reclaimed.id == request.id

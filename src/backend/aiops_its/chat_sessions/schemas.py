@@ -13,6 +13,7 @@ from aiops_its.chat_sessions.domain import (
     ScopeType,
     SessionScope,
 )
+from aiops_its.llm.contracts import LlmSelection
 
 
 class SystemScopeBody(BaseModel):
@@ -58,6 +59,13 @@ def scope_body_to_domain(body: SessionScopeBody) -> SessionScope:
 class CreateSessionBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     scope: SessionScopeBody
+    llm_selection: LlmSelection | None = None
+
+
+class UpdateSessionModelBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    selection: LlmSelection | None
+    expected_revision: int = Field(ge=0)
 
 
 class UpdateScopeBody(BaseModel):
@@ -94,6 +102,8 @@ class SessionResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     closed_at: datetime | None = None
+    llm_selection: LlmSelection | None = None
+    llm_selection_revision: int = 0
 
 
 class SessionListResponse(BaseModel):
@@ -136,6 +146,8 @@ def session_to_response(session: ChatSession) -> SessionResponse:
         created_at=session.created_at,
         updated_at=session.updated_at,
         closed_at=session.closed_at,
+        llm_selection=session.llm_selection,
+        llm_selection_revision=session.llm_selection_revision,
     )
 
 

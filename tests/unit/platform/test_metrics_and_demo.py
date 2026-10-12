@@ -3,10 +3,8 @@ from pathlib import Path
 import httpx
 import pytest
 import yaml
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from aiops_its.apps.api import create_app
-from aiops_its.platform_kernel.database import Base
 from aiops_its.lab.log_streamer import LokiLogStreamer
 from aiops_its.lab.catalog import LabCatalog
 from aiops_its.lab.runner import default_lab_suites_path
@@ -14,16 +12,12 @@ from aiops_its.rca.log_profiles import default_log_profiles_path
 
 
 @pytest.fixture
-async def app_client():
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+async def app_client(mongo_session_factory):
+    factory = mongo_session_factory
     app = create_app(factory)
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         yield client
-    await engine.dispose()
 
 
 COMPOSE_PATH = Path(__file__).resolve().parents[3] / "infra" / "local" / "compose.yaml"

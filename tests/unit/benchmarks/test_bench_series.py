@@ -15,7 +15,7 @@ from aiops_its.its.topology import default_topology_path, load_topology
 
 @pytest.fixture(scope="module")
 def topology():
-    return load_topology(default_topology_path())
+    return load_topology(default_topology_path(), profile='small')
 
 
 def test_predict_linear_and_deriv_on_a_line():
@@ -65,3 +65,32 @@ def test_non_selector_queries_return_empty():
     store = SeriesStore()
     store.ingest(0.0, [Sample("its_device_up", {"site": "a"}, 1.0)])
     assert store.prometheus_vector("deriv(its_device_up[5m])") == []
+
+
+async def test_transport_preserves_measurement_identity_for_complete_fleet():
+    store = SeriesStore()
+    samples = [Sample("its_device_up", {"device_id": f"D-{i}", "site": "city"}, 1) for i in range(7000)]
+    store.ingest(120.0, samples)
+    first = await query_live_state("http://bench", transport=store.transport())
+    assert first.measurement_id("D-6999") == "its_device_up=120.000"
+    assert first.is_fresh("D-6999", now=121, max_age=5)
+    same = await query_live_state("http://bench", transport=store.transport())
+    assert same.measurement_id("D-6999") == first.measurement_id("D-6999")
+    store.ingest(125.0, samples[:-1])
+    later = await query_live_state("http://bench", transport=store.transport())
+    assert later.measurement_id("D-0") == "its_device_up=125.000"
+    assert later.value("D-6999", "its_device_up") is None
+    assert later.measurement_id("D-6999") is None
+
+
+def test_timestamp_query_uses_same_site_and_metric_filters():
+    store = SeriesStore()
+    store.ingest(50.0, [
+        Sample("its_device_up", {"device_id": "D-1", "site": "a"}, 1),
+        Sample("its_device_up", {"device_id": "D-2", "site": "b"}, 0),
+        Sample("its_device_metric", {"device_id": "D-1", "site": "a"}, 30),
+    ])
+    rows = store.prometheus_vector('timestamp({__name__=~"its_device_up",site="a"})')
+    assert len(rows) == 1
+    assert rows[0]["metric"]["device_id"] == "D-1"
+    assert float(rows[0]["value"][1]) == 50

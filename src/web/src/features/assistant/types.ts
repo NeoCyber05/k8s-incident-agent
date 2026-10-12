@@ -1,4 +1,5 @@
 import type { SessionActor } from './sessionTypes';
+import type { LlmExecutionSnapshot } from '../llm/types';
 
 export type { SessionActor };
 
@@ -92,6 +93,7 @@ export type TimelineItem =
   | { kind: 'agent' | 'answer'; sequence: number; content: string; actor?: SessionActor }
   | ToolTimelineItem
   | ActionTimelineItem
+  | { kind: 'model'; sequence: number; runId: string; execution: LlmExecutionSnapshot }
   | { kind: 'error'; sequence: number; content: string };
 
 export interface StreamCallbacks {

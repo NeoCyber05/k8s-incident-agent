@@ -6,6 +6,7 @@
   ./scripts/its-scenario.ps1 -List
   ./scripts/its-scenario.ps1 -Scenario power_fail
   ./scripts/its-scenario.ps1 -Recover
+  ./scripts/its-scenario.ps1 -Recover -RunId lab-run-42 -Generation 3-1
   ./scripts/its-scenario.ps1 -State
   ./scripts/its-scenario.ps1 -Device CAM-02 -Action reset_poe_port
 #>
@@ -16,6 +17,15 @@ param (
 
     [Parameter(ParameterSetName = "Recover", Mandatory = $true)]
     [switch]$Recover,
+
+    # Ordinary legacy recovery keeps working outside ownership. When a lab run
+    # owns the simulator session, pass -RunId/-Generation to recover through
+    # the owned /sessions/{run_id}/recover route instead of legacy /recover.
+    [Parameter(ParameterSetName = "Recover")]
+    [string]$RunId,
+
+    [Parameter(ParameterSetName = "Recover")]
+    [string]$Generation,
 
     [Parameter(ParameterSetName = "List", Mandatory = $true)]
     [switch]$List,
@@ -42,8 +52,19 @@ $OutputEncoding = [System.Text.Encoding]::UTF8
 $headers = @{}
 if ($Token) { $headers["X-Simulator-Token"] = $Token }
 
-function Invoke-Simulator([string]$Method, [string]$Path) {
-    $resp = Invoke-WebRequest -Method $Method -Uri "$SimulatorUrl$Path" -Headers $headers -TimeoutSec 10 -UseBasicParsing
+function Invoke-Simulator([string]$Method, [string]$Path, [object]$Body = $null) {
+    $params = @{
+        Method         = $Method
+        Uri            = "$SimulatorUrl$Path"
+        Headers        = $headers
+        TimeoutSec     = 10
+        UseBasicParsing = $true
+    }
+    if ($Body) {
+        $params["Body"] = ($Body | ConvertTo-Json -Depth 4)
+        $params["ContentType"] = "application/json"
+    }
+    $resp = Invoke-WebRequest @params
     $bytes = $resp.RawContentStream.ToArray()
     $text = [System.Text.Encoding]::UTF8.GetString($bytes)
     if ([string]::IsNullOrWhiteSpace($text)) { return $null }
@@ -61,8 +82,13 @@ switch ($PSCmdlet.ParameterSetName) {
         Write-Host "[OK] Started scenario '$Scenario': $($result.started.title)" -ForegroundColor Green
     }
     "Recover" {
-        Invoke-Simulator POST "/recover" | Out-Null
-        Write-Host "[OK] All injected faults cleared" -ForegroundColor Green
+        if ($RunId -and $Generation) {
+            Invoke-Simulator POST "/sessions/$RunId/recover" @{ generation = $Generation } | Out-Null
+            Write-Host "[OK] Session '$RunId' recovered" -ForegroundColor Green
+        } else {
+            Invoke-Simulator POST "/recover" | Out-Null
+            Write-Host "[OK] All injected faults cleared" -ForegroundColor Green
+        }
     }
     "Action" {
         Invoke-Simulator POST "/devices/$Device/actions/$Action" | ConvertTo-Json -Depth 4

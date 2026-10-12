@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import pytest
+from tests.mongo_seed import seed, fetch, flush
+from aiops_its.platform_kernel.mongo import commit_unit
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from aiops_its.alerts.domain import AlertRecord
 from aiops_its.alerts.persistence import AlertRecordModel
@@ -24,20 +25,15 @@ from aiops_its.chat_sessions.repository import (
     IncidentRepository,
     SessionRepository,
 )
-from aiops_its.platform_kernel.database import Base
 
 NOW = datetime(2026, 9, 14, 10, 0, tzinfo=timezone.utc)
 
 
 @pytest.fixture
-async def session_factory():
+async def session_factory(mongo_session_factory):
     assert chat_session_persistence.ChatSessionModel.__tablename__ == "chat_session"
-    engine = create_async_engine("sqlite+aiosqlite://")
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+    factory = mongo_session_factory
     yield factory
-    await engine.dispose()
 
 
 async def attach_firing(
@@ -50,7 +46,7 @@ async def attach_firing(
 ) -> IncidentAttachment:
     all_labels = labels or {"service": service, "alertname": "HighLatency"}
     async with session_factory() as session:
-        alert_model = await session.get(AlertRecordModel, alert_id)
+        alert_model = await fetch(session, AlertRecordModel, alert_id)
         if alert_model is None:
             alert_model = AlertRecordModel(
                 id=alert_id,
@@ -69,7 +65,7 @@ async def attach_firing(
                 content_hash=f"hash-{alert_id}",
                 version=1,
             )
-            session.add(alert_model)
+            await seed(session, alert_model)
             await session.flush()
 
         alert = alert_model.to_domain()
@@ -81,13 +77,13 @@ async def attach_firing(
         attachment = await repo.attach_alert(
             alert=alert, correlation_key=key, title=f"{service} · HighLatency", now=now
         )
-        await session.commit()
+        await flush(session)
         return attachment
 
 
 async def close_incident(session_factory, incident_id: str, now: datetime = NOW):
     async with session_factory() as session:
-        inc = await session.get(chat_session_persistence.IncidentCaseModel, incident_id)
+        inc = await fetch(session, chat_session_persistence.IncidentCaseModel, incident_id)
         assert inc is not None
         inc.status = IncidentStatus.CLOSED.value
         inc.closed_at = now
@@ -100,7 +96,7 @@ async def close_incident(session_factory, incident_id: str, now: datetime = NOW)
         if sess is not None:
             sess.status = SessionStatus.CLOSED.value
             sess.closed_at = now
-        await session.commit()
+        await flush(session)
 
 
 @pytest.mark.asyncio
@@ -135,7 +131,7 @@ async def test_recovery_and_reopen_lifecycle(session_factory):
         assert updated is not None
         assert updated.status is IncidentStatus.RECOVERY_PENDING
         assert updated.close_after == NOW + timedelta(seconds=600)
-        await session.commit()
+        await flush(session)
 
     # Reopen for alert cancels recovery
     async with session_factory() as session:
@@ -144,7 +140,7 @@ async def test_recovery_and_reopen_lifecycle(session_factory):
         assert reopened is not None
         assert reopened.status is IncidentStatus.OPEN
         assert reopened.close_after is None
-        await session.commit()
+        await flush(session)
 
 
 @pytest.mark.asyncio
@@ -174,7 +170,7 @@ async def test_pagination_and_actor_visibility(session_factory):
             NOW + timedelta(seconds=30),
             source=ActorSource.TELEGRAM,
         )
-        await session.commit()
+        await flush(session)
 
     # web-operator sees incident sessions + its own ad-hoc sessions, but NOT telegram:3001 ad-hoc
     async with session_factory() as session:

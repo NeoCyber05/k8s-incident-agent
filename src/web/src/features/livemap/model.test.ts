@@ -229,3 +229,21 @@ describe('catalog-driven map', () => {
     expect(rows.find((row) => row.label === 'Độ sáng')).toMatchObject({ tone: 'warning' });
   });
 });
+
+it('retains all 7000 devices without telemetry and their site totals', () => {
+  const seed = topologyFixture.find(n => n.kind === 'device')!;
+  const city = Array.from({ length: 7000 }, (_, i) => ({ ...seed, id: `CITY-${i}` }));
+  const model = buildMapModel([...topologyFixture.filter(n => n.kind !== 'device'), ...city]);
+  expect(model.devices.total).toBe(7000);
+  expect(model.devices.unknown).toBe(7000);
+  expect(model.sites.reduce((sum, site) => sum + site.devicesTotal, 0)).toBe(7000);
+  expect(model.nodes.some(n => n.id === 'CITY-6999')).toBe(true);
+});
+
+it('omits PoE readings for catalog devices without PoE capability', () => {
+  const device = buildMapModel(topologyFixture).nodes.find(n => n.kind === 'camera')!;
+  const typeInfo: ItsDeviceTypeInfo = { code: 'wind_sensor', builtin: true, label_vi: 'Gió', icon: 'wind', poe_watts: 0, allowed_actions: [], metrics: [] };
+  const sensor = { ...device, kind: 'wind_sensor', typeInfo, metrics: { its_switch_port_poe_watts: 0 } };
+  expect(metricRows(sensor).some(row => row.label === 'PoE')).toBe(false);
+  expect(metricRows({ ...sensor, typeInfo: { ...typeInfo, poe_watts: 6 } }).some(row => row.label === 'PoE')).toBe(true);
+});

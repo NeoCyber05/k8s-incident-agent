@@ -13,7 +13,7 @@ from aiops_its.its.topology import default_topology_path, load_topology
 
 @pytest.fixture(scope="module")
 def topology():
-    return load_topology(default_topology_path())
+    return load_topology(default_topology_path(), profile='small')
 
 
 @pytest.fixture(scope="module")
@@ -56,7 +56,8 @@ async def test_camera_fail_is_remediated_and_verified(config, topology, named):
 async def test_hardware_fault_is_not_reported_fixed(config, topology, generated):
     case = next(c for c in generated.values() if c.case_id.startswith("gen/device_hardware_fault/"))
     outcome = (await driver(config, topology).run_case(case)).remediation
-    assert outcome.proposed and outcome.recovered is False and outcome.verdict_correct is True
+    assert outcome.proposed and outcome.action == 'work_order'
+    assert outcome.approved_at is None and outcome.recovered is None and outcome.verdict_correct is None
 
 
 async def test_transient_blip_never_fires(config, topology, generated):
@@ -89,7 +90,8 @@ async def test_smoke_suite_is_fast(config, topology):
     selection = select_cases(config, topology, "smoke")
     started = time.perf_counter()
     runs = await driver(config, topology).run(selection.cases, repeats=1)
-    assert time.perf_counter() - started < 10
+    # More simulated assets mean more exported series; keep the original per-asset budget.
+    assert time.perf_counter() - started < 10 * max(1, len(topology.devices()) / 40)
     assert all(run.status == "valid" for run in runs)
 
 

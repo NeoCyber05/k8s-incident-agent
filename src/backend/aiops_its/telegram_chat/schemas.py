@@ -25,6 +25,7 @@ class CallbackKind(str, Enum):
     INCIDENT = "incident"
     PENDING = "pending"
     ITS = "its"
+    INCIDENT_QUICK = "incident_quick"
     UNKNOWN = "unknown"
 
 
@@ -36,6 +37,19 @@ _TARGET_CALLBACK = re.compile(r"^nav:target:[0-9a-f]{16}$")
 _INCIDENT_CALLBACK = re.compile(r"^nav:incident:[0-9a-f-]{36}$")
 _PENDING_CALLBACK = re.compile(r"^nav:action:[0-9a-f-]{36}$")
 _ITS_CALLBACK = re.compile(r"^nav:its(?:ask)?:[A-Za-z0-9][A-Za-z0-9_.-]{0,47}$")
+# One-tap incident buttons under an alert: inc:<fix|advise|rca>:<session uuid>.
+_INCIDENT_QUICK_CALLBACK = re.compile(r"^inc:(fix|advise|rca):([0-9a-f-]{36})$")
+
+
+def parse_incident_quick(data: str) -> tuple[str, str] | None:
+    """Return (verb, session_id) for an incident quick-action callback."""
+    match = _INCIDENT_QUICK_CALLBACK.match(data)
+    if not match:
+        return None
+    try:
+        return match.group(1), str(UUID(match.group(2)))
+    except ValueError:
+        return None
 
 
 def classify_callback(data: str) -> CallbackKind:
@@ -47,6 +61,8 @@ def classify_callback(data: str) -> CallbackKind:
         return CallbackKind.TARGET
     if _ITS_CALLBACK.match(data):
         return CallbackKind.ITS
+    if parse_incident_quick(data):
+        return CallbackKind.INCIDENT_QUICK
     if _INCIDENT_CALLBACK.match(data):
         try:
             UUID(data[len("nav:incident:") :])

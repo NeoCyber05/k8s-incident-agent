@@ -1,26 +1,11 @@
-"""SQLAlchemy models for durable incident cases, chat sessions, runs, and events."""
+"""Data models for durable incident cases, chat sessions, runs, and events."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
-
-from sqlalchemy import (
-    BigInteger,
-    Boolean,
-    CheckConstraint,
-    DateTime,
-    ForeignKey,
-    Index,
-    Integer,
-    JSON,
-    String,
-    Text,
-    UniqueConstraint,
-    text,
-)
-from sqlalchemy.orm import Mapped, mapped_column
 
 from aiops_its.chat_sessions.domain import (
     ActorSource,
@@ -43,10 +28,6 @@ from aiops_its.chat_sessions.domain import (
     TitleSource,
     TitleState,
 )
-from aiops_its.platform_kernel.database import Base
-import aiops_its.alerts.persistence  # noqa: F401
-import aiops_its.rca.persistence  # noqa: F401
-import aiops_its.notifications.persistence  # noqa: F401
 
 
 def utc_now() -> datetime:
@@ -61,54 +42,26 @@ def _ensure_utc(dt: datetime | None) -> datetime | None:
     return dt.astimezone(timezone.utc)
 
 
-class IncidentCaseModel(Base):
-    __tablename__ = "incident_case"
-    __table_args__ = (
-        CheckConstraint(
-            "status IN ('OPEN', 'RECOVERY_PENDING', 'CLOSED')",
-            name="ck_incident_case_status",
-        ),
-        Index("ix_incident_case_correlation_status", "correlation_key", "status"),
-        Index(
-            "uq_incident_case_active_correlation",
-            "correlation_key",
-            unique=True,
-            postgresql_where=text("status IN ('OPEN', 'RECOVERY_PENDING')"),
-            sqlite_where=text("status IN ('OPEN', 'RECOVERY_PENDING')"),
-        ),
-        Index(
-            "ix_incident_case_close_due",
-            "status",
-            "close_after",
-        ),
-        Index("ix_incident_case_lease", "lease_expires_at"),
-        Index("ix_incident_case_activity", "last_operational_activity_at"),
-    )
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
-    correlation_key: Mapped[str] = mapped_column(String(256), nullable=False)
-    status: Mapped[str] = mapped_column(String(32), nullable=False, default=IncidentStatus.OPEN.value)
-    title: Mapped[str] = mapped_column(String(256), nullable=False)
-    primary_target_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
-    recovery_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    close_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    context_snapshot: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now
-    )
-    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
-    claim_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    claimed_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    last_operational_activity_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=utc_now
-    )
-    activity_time_estimated: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default=text("false")
-    )
+@dataclass
+class IncidentCaseModel:
+    id: str = field(default_factory=lambda: str(uuid4()))
+    correlation_key: str = ""
+    status: str = IncidentStatus.OPEN.value
+    title: str = ""
+    primary_target_id: str | None = None
+    opened_at: datetime = field(default_factory=utc_now)
+    recovery_started_at: datetime | None = None
+    close_after: datetime | None = None
+    closed_at: datetime | None = None
+    context_snapshot: dict[str, Any] = field(default_factory=dict)
+    created_at: datetime = field(default_factory=utc_now)
+    updated_at: datetime = field(default_factory=utc_now)
+    version: int = 1
+    claim_token: str | None = None
+    claimed_by: str | None = None
+    lease_expires_at: datetime | None = None
+    last_operational_activity_at: datetime = field(default_factory=utc_now)
+    activity_time_estimated: bool = False
 
     def to_domain(self) -> IncidentCase:
         return IncidentCase(
@@ -156,25 +109,16 @@ class IncidentCaseModel(Base):
         )
 
 
-class IncidentAlertModel(Base):
-    __tablename__ = "incident_alert"
-    __table_args__ = (
-        Index("ix_incident_alert_alert_id", "alert_id"),
-        Index("ix_incident_alert_fingerprint", "fingerprint"),
-    )
-
-    incident_id: Mapped[str] = mapped_column(
-        String(36), ForeignKey("incident_case.id", ondelete="CASCADE"), primary_key=True
-    )
-    alert_id: Mapped[str] = mapped_column(
-        String(64), ForeignKey("alert_record.id", ondelete="CASCADE"), primary_key=True
-    )
-    fingerprint: Mapped[str] = mapped_column(String(128), nullable=False)
-    alert_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
-    correlation_rule: Mapped[str] = mapped_column(String(64), nullable=False, default="fingerprint")
-    attached_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
-    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+@dataclass
+class IncidentAlertModel:
+    incident_id: str
+    alert_id: str
+    fingerprint: str
+    alert_version: int = 1
+    correlation_rule: str = "fingerprint"
+    attached_at: datetime = field(default_factory=utc_now)
+    resolved_at: datetime | None = None
+    last_seen_at: datetime = field(default_factory=utc_now)
 
     def to_domain(self) -> IncidentAlert:
         return IncidentAlert(
@@ -202,90 +146,39 @@ class IncidentAlertModel(Base):
         )
 
 
-class ChatSessionModel(Base):
-    __tablename__ = "chat_session"
-    __table_args__ = (
-        UniqueConstraint("incident_id", name="uq_chat_session_incident_id"),
-        CheckConstraint("kind IN ('INCIDENT', 'ADHOC')", name="ck_chat_session_kind"),
-        CheckConstraint("status IN ('ACTIVE', 'ARCHIVED', 'CLOSED')", name="ck_chat_session_status"),
-        CheckConstraint(
-            "title_state IN ('NOT_REQUIRED', 'PENDING', 'RETRYING', 'READY', 'FAILED')",
-            name="ck_chat_session_title_state",
-        ),
-        CheckConstraint(
-            "title_source IN ('INCIDENT', 'LLM', 'FALLBACK')",
-            name="ck_chat_session_title_source",
-        ),
-        CheckConstraint(
-            "scope_type IN ('SYSTEM', 'TARGET', 'LAB_SCENARIO')",
-            name="ck_chat_session_scope_type",
-        ),
-        CheckConstraint(
-            "created_by_source IN ('WEB', 'TELEGRAM', 'AGENT', 'SYSTEM')",
-            name="ck_chat_session_created_source",
-        ),
-        CheckConstraint(
-            "(kind != 'INCIDENT') OR (incident_id IS NOT NULL)",
-            name="ck_chat_session_incident_req",
-        ),
-        CheckConstraint(
-            "(kind != 'ADHOC') OR (incident_id IS NULL)",
-            name="ck_chat_session_adhoc_req",
-        ),
-        Index(
-            "ix_chat_session_actor_status",
-            "created_by_actor_id",
-            "status",
-            "last_activity_at",
-            "id",
-        ),
-        Index("ix_chat_session_last_activity", "last_activity_at", "id"),
-        Index(
-            "ix_chat_session_archive_due",
-            "status",
-            "archive_after",
-        ),
-        Index(
-            "ix_chat_session_title_due",
-            "title_state",
-            "title_available_at",
-        ),
-    )
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
-    incident_id: Mapped[str | None] = mapped_column(
-        String(36), ForeignKey("incident_case.id", ondelete="SET NULL"), nullable=True, unique=True
-    )
-    kind: Mapped[str] = mapped_column(String(32), nullable=False)
-    status: Mapped[str] = mapped_column(String(32), nullable=False, default=SessionStatus.ACTIVE.value)
-    title: Mapped[str] = mapped_column(String(256), nullable=False)
-    title_state: Mapped[str] = mapped_column(String(32), nullable=False, default=TitleState.NOT_REQUIRED.value)
-    title_source: Mapped[str] = mapped_column(String(32), nullable=False, default=TitleSource.INCIDENT.value)
-    title_attempt: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    title_available_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    scope_type: Mapped[str] = mapped_column(String(32), nullable=False, default=ScopeType.SYSTEM.value)
-    target_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    suite_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    scenario_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    lab_run_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    context_snapshot: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True, default=dict)
-    created_by_source: Mapped[str] = mapped_column(String(32), nullable=False)
-    created_by_actor_id: Mapped[str] = mapped_column(String(128), nullable=False)
-    created_by_display_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    has_operator_activity: Mapped[bool] = mapped_column(
-        Boolean, default=False, server_default=text("false"), nullable=False
-    )
-    next_event_sequence: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
-    last_activity_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
-    archive_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    claim_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    claimed_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now
-    )
+@dataclass
+class ChatSessionModel:
+    id: str = field(default_factory=lambda: str(uuid4()))
+    incident_id: str | None = None
+    kind: str = SessionKind.ADHOC.value
+    status: str = SessionStatus.ACTIVE.value
+    title: str = ""
+    title_state: str = TitleState.NOT_REQUIRED.value
+    title_source: str = TitleSource.INCIDENT.value
+    title_attempt: int = 0
+    title_available_at: datetime | None = None
+    scope_type: str = ScopeType.SYSTEM.value
+    target_id: str | None = None
+    suite_id: str | None = None
+    scenario_id: str | None = None
+    lab_run_id: str | None = None
+    context_snapshot: dict[str, Any] | None = field(default_factory=dict)
+    llm_selection: dict[str, Any] | None = None
+    llm_selection_revision: int = 0
+    llm_title_execution: dict[str, Any] | None = None
+    created_by_source: str = ActorSource.SYSTEM.value
+    created_by_actor_id: str = "system"
+    created_by_display_name: str | None = None
+    has_operator_activity: bool = False
+    next_event_sequence: int = 1
+    last_activity_at: datetime = field(default_factory=utc_now)
+    archive_after: datetime | None = None
+    closed_at: datetime | None = None
+    claim_token: str | None = None
+    claimed_by: str | None = None
+    lease_expires_at: datetime | None = None
+    created_at: datetime = field(default_factory=utc_now)
+    updated_at: datetime = field(default_factory=utc_now)
 
     def to_domain(self) -> ChatSession:
         scope = SessionScope(
@@ -319,6 +212,9 @@ class ChatSessionModel(Base):
             claim_token=self.claim_token,
             claimed_by=self.claimed_by,
             lease_expires_at=_ensure_utc(self.lease_expires_at),
+            llm_selection=self.llm_selection,
+            llm_selection_revision=self.llm_selection_revision,
+            llm_title_execution=self.llm_title_execution,
         )
 
     @classmethod
@@ -339,6 +235,9 @@ class ChatSessionModel(Base):
             scenario_id=entity.scope.scenario_id,
             lab_run_id=entity.scope.lab_run_id,
             context_snapshot={},
+            llm_selection=entity.llm_selection,
+            llm_selection_revision=entity.llm_selection_revision,
+            llm_title_execution=entity.llm_title_execution,
             created_by_source=entity.created_by_source.value if hasattr(entity.created_by_source, "value") else str(entity.created_by_source),
             created_by_actor_id=entity.created_by_actor_id,
             created_by_display_name=entity.created_by_display_name,
@@ -355,25 +254,17 @@ class ChatSessionModel(Base):
         )
 
 
-class ChatMessageModel(Base):
-    __tablename__ = "chat_message"
-    __table_args__ = (
-        Index("ix_chat_message_session_created", "session_id", "created_at", "id"),
-    )
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
-    session_id: Mapped[str] = mapped_column(
-        String(36), ForeignKey("chat_session.id", ondelete="CASCADE"), nullable=False, index=True
-    )
-    run_id: Mapped[str | None] = mapped_column(
-        String(36), ForeignKey("chat_run.id", ondelete="SET NULL"), nullable=True
-    )
-    role: Mapped[str] = mapped_column(String(32), nullable=False)
-    actor_source: Mapped[str] = mapped_column(String(32), nullable=False)
-    actor_id: Mapped[str] = mapped_column(String(128), nullable=False)
-    actor_display_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    content: Mapped[str] = mapped_column(Text, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+@dataclass
+class ChatMessageModel:
+    id: str = field(default_factory=lambda: str(uuid4()))
+    session_id: str = ""
+    run_id: str | None = None
+    role: str = ""
+    actor_source: str = ""
+    actor_id: str = ""
+    actor_display_name: str | None = None
+    content: str = ""
+    created_at: datetime = field(default_factory=utc_now)
 
     def to_domain(self) -> ChatMessage:
         return ChatMessage(
@@ -405,35 +296,19 @@ class ChatMessageModel(Base):
         )
 
 
-class ChatRunModel(Base):
-    __tablename__ = "chat_run"
-    __table_args__ = (
-        CheckConstraint(
-            "state IN ('RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED')",
-            name="ck_chat_run_state",
-        ),
-        Index("ix_chat_run_session_state", "session_id", "state"),
-        Index(
-            "uq_chat_run_session_running",
-            "session_id",
-            unique=True,
-            postgresql_where=text("state = 'RUNNING'"),
-            sqlite_where=text("state = 'RUNNING'"),
-        ),
-    )
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
-    session_id: Mapped[str] = mapped_column(
-        String(36), ForeignKey("chat_session.id", ondelete="CASCADE"), nullable=False, index=True
-    )
-    state: Mapped[str] = mapped_column(String(32), nullable=False, default=ChatRunState.RUNNING.value)
-    claim_token: Mapped[str] = mapped_column(String(64), nullable=False)
-    claimed_by: Mapped[str] = mapped_column(String(128), nullable=False)
-    lease_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
-    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+@dataclass
+class ChatRunModel:
+    id: str = field(default_factory=lambda: str(uuid4()))
+    session_id: str = ""
+    state: str = ChatRunState.RUNNING.value
+    claim_token: str = ""
+    claimed_by: str = ""
+    lease_expires_at: datetime = field(default_factory=utc_now)
+    error_code: str | None = None
+    llm_execution: dict[str, Any] | None = None
+    started_at: datetime = field(default_factory=utc_now)
+    completed_at: datetime | None = None
+    created_at: datetime = field(default_factory=utc_now)
 
     def to_domain(self) -> ChatRun:
         return ChatRun(
@@ -447,6 +322,7 @@ class ChatRunModel(Base):
             claim_token=self.claim_token,
             claimed_by=self.claimed_by,
             last_error_code=self.error_code,
+            llm_execution=self.llm_execution,
         )
 
     @classmethod
@@ -459,31 +335,23 @@ class ChatRunModel(Base):
             claimed_by=entity.claimed_by,
             lease_expires_at=entity.lease_expires_at,
             error_code=entity.last_error_code,
+            llm_execution=entity.llm_execution,
             started_at=entity.started_at,
             completed_at=entity.completed_at,
         )
 
 
-class ChatSessionEventModel(Base):
-    __tablename__ = "chat_session_event"
-    __table_args__ = (
-        UniqueConstraint("session_id", "sequence", name="uq_chat_session_event_seq"),
-        Index("ix_chat_session_event_lookup", "session_id", "sequence"),
-    )
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
-    session_id: Mapped[str] = mapped_column(
-        String(36), ForeignKey("chat_session.id", ondelete="CASCADE"), nullable=False
-    )
-    run_id: Mapped[str | None] = mapped_column(
-        String(36), ForeignKey("chat_run.id", ondelete="SET NULL"), nullable=True
-    )
-    sequence: Mapped[int] = mapped_column(Integer, nullable=False)
-    event_type: Mapped[str] = mapped_column(String(64), nullable=False)
-    payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
-    actor_source: Mapped[str] = mapped_column(String(32), nullable=False)
-    actor_id: Mapped[str] = mapped_column(String(128), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+@dataclass
+class ChatSessionEventModel:
+    id: str = field(default_factory=lambda: str(uuid4()))
+    session_id: str = ""
+    run_id: str | None = None
+    sequence: int = 0
+    event_type: str = ""
+    payload: dict[str, Any] = field(default_factory=dict)
+    actor_source: str = ""
+    actor_id: str = ""
+    created_at: datetime = field(default_factory=utc_now)
 
     def to_domain(self) -> ChatSessionEvent:
         return ChatSessionEvent(
@@ -514,29 +382,16 @@ class ChatSessionEventModel(Base):
         )
 
 
-class ChatChannelBindingModel(Base):
-    __tablename__ = "chat_channel_binding"
-    __table_args__ = (
-        CheckConstraint(
-            "binding_kind IN ('ALERT_NOTIFICATION', 'DISCUSSION_PROMPT', 'ASSISTANT_REPLY')",
-            name="ck_chat_channel_binding_kind",
-        ),
-        UniqueConstraint(
-            "channel", "external_chat_id", "external_message_id", name="uq_chat_channel_binding_target"
-        ),
-        Index("ix_chat_channel_binding_session_id", "session_id"),
-    )
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
-    session_id: Mapped[str] = mapped_column(
-        String(36), ForeignKey("chat_session.id", ondelete="CASCADE"), nullable=False
-    )
-    channel: Mapped[str] = mapped_column(String(32), nullable=False, default="TELEGRAM")
-    external_chat_id: Mapped[str] = mapped_column(String(128), nullable=False)
-    external_message_id: Mapped[str] = mapped_column(String(128), nullable=False)
-    binding_kind: Mapped[str] = mapped_column(String(32), nullable=False)
-    notification_thread_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+@dataclass
+class ChatChannelBindingModel:
+    id: str = field(default_factory=lambda: str(uuid4()))
+    session_id: str = ""
+    channel: str = "TELEGRAM"
+    external_chat_id: str = ""
+    external_message_id: str = ""
+    binding_kind: str = ""
+    notification_thread_id: str | None = None
+    created_at: datetime = field(default_factory=utc_now)
 
     def to_domain(self) -> ChatChannelBinding:
         return ChatChannelBinding(
@@ -562,3 +417,12 @@ class ChatChannelBindingModel(Base):
             notification_thread_id=entity.notification_thread_id,
             created_at=entity.created_at,
         )
+
+
+ChatSessionModel.__tablename__ = "chat_session"
+IncidentCaseModel.__tablename__ = "incident_case"
+IncidentAlertModel.__tablename__ = "incident_alert"
+ChatMessageModel.__tablename__ = "chat_message"
+ChatRunModel.__tablename__ = "chat_run"
+ChatSessionEventModel.__tablename__ = "chat_session_event"
+ChatChannelBindingModel.__tablename__ = "chat_channel_binding"

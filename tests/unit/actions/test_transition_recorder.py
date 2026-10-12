@@ -6,7 +6,6 @@ from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from aiops_its.actions.domain import (
     ActionProposalSource,
@@ -21,7 +20,6 @@ from aiops_its.actions.transitions import (
     ActionTransitionRecorder,
     NoopActionTransitionRecorder,
 )
-from aiops_its.platform_kernel.database import Base
 from tests.unit.actions.test_domain import make_request
 
 import aiops_its.actions.models  # noqa: F401
@@ -36,15 +34,11 @@ TARGET = TargetRef(
 
 
 @pytest.fixture
-async def session(monkeypatch):
+async def session(mongo_session_factory, monkeypatch):
     monkeypatch.setattr("aiops_its.actions.repository._utcnow", lambda: FROZEN_NOW)
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+    factory = mongo_session_factory
     async with factory() as session:
         yield session
-    await engine.dispose()
 
 
 class FailingRecorder:

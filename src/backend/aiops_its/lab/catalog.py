@@ -63,6 +63,27 @@ def _contains_private_ground_truth(value: Any, expected: str) -> bool:
     return isinstance(value, str) and _normalise_text(value) == _normalise_text(expected)
 
 
+def _freeze_lists(value: Any) -> Any:
+    """Recursively turn YAML-sourced lists into tuples.
+
+    ``LabScenario`` (and ``ScenarioExplanation``) are strict pydantic models:
+    a ``tuple[...]`` field never coerces a ``list`` input. Constructing those
+    models directly in Python (as existing tests do) naturally produces
+    tuples, but ``yaml.safe_load`` always produces plain lists -- so a suite
+    YAML file that populates ``explanation.*`` or ``expected_alert_names``
+    would otherwise fail validation on every load. This only reshapes
+    containers (list -> tuple, mapping values recursively); it never touches
+    scalar values, so it cannot mask or alter the private ground-truth check
+    that runs against the raw YAML-shaped data beforehand.
+    """
+
+    if isinstance(value, Mapping):
+        return {key: _freeze_lists(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return tuple(_freeze_lists(item) for item in value)
+    return value
+
+
 def _load_yaml(path: Path) -> Any:
     try:
         with path.open("r", encoding="utf-8") as stream:
@@ -89,14 +110,14 @@ def _load_suite(path: Path, registered_log_types: set[str]) -> LabSuite:
         scenario_data["suite_id"] = suite_id
         expected = scenario_data.get("expected_root_cause")
         if isinstance(expected, str) and expected.strip():
-            for field_name in ("public_metadata", "fixture_observations"):
+            for field_name in ("public_metadata", "fixture_observations", "explanation"):
                 if _contains_private_ground_truth(scenario_data.get(field_name), expected):
                     raise _error(
                         f"scenario {scenario_data.get('scenario_id')!r}.{field_name} contains private ground truth",
                         path,
                     )
         try:
-            scenario = LabScenario.model_validate(scenario_data)
+            scenario = LabScenario.model_validate(_freeze_lists(scenario_data))
         except ValidationError as exc:
             raise _error(f"invalid scenario: {exc}", path) from exc
         if scenario.log_type is not None and scenario.log_type not in registered_log_types:

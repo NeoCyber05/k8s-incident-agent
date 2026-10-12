@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field, StrictInt, field_validator
 
 from aiops_its.rca.domain import RcaState
 from aiops_its.rca.trace import TraceEventKind, TraceEventStatus
+from aiops_its.llm.contracts import LlmExecutionSnapshot
 
 
 class CausalLink(BaseModel):
@@ -19,6 +20,7 @@ class RootCause(BaseModel):
     explanation: str = Field(..., description="Evidence-backed reasoning")
     confidence: float = Field(..., ge=0.0, le=1.0, description="Confidence score between 0.0 and 1.0")
     evidence_ids: List[str] = Field(..., min_length=1, description="List of citing evidence IDs")
+    service: Optional[str] = Field(default=None, max_length=128, description="Service the root cause lives in, when known")
     causal_chain: List[CausalLink] = Field(
         default_factory=list,
         max_length=10,
@@ -36,6 +38,31 @@ class SuggestedAction(BaseModel):
     risk: Literal["LOW", "MEDIUM", "HIGH"] = Field(..., description="Action risk level")
 
 
+HypothesisStatus = Literal["VALIDATED", "INCONCLUSIVE", "INVALIDATED"]
+
+
+class RejectedHypothesis(BaseModel):
+    title: str = Field(..., max_length=200, description="Hypothesis that was considered and ruled out")
+    reason: str = Field(..., description="Why the evidence rules this hypothesis out")
+    counter_evidence_ids: List[str] = Field(default_factory=list, description="Evidence contradicting the hypothesis")
+
+
+class Hypothesis(BaseModel):
+    """One node of the investigation hypothesis tree shown to operators."""
+
+    id: str = Field(..., max_length=128)
+    parent_id: Optional[str] = Field(default=None, max_length=128)
+    title: str = Field(..., max_length=200)
+    service: Optional[str] = Field(default=None, max_length=128)
+    status: HypothesisStatus
+    confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    rationale: str = ""
+    supporting_evidence_ids: List[str] = Field(default_factory=list)
+    counter_evidence_ids: List[str] = Field(default_factory=list)
+    missing_information: List[str] = Field(default_factory=list)
+    root_cause_rank: Optional[int] = Field(default=None, ge=1)
+
+
 class RcaAnalysisResult(BaseModel):
     summary: str = Field(..., max_length=500, description="Executive summary of the alert condition")
     root_causes: List[RootCause] = Field(..., description="Ranked candidate root causes")
@@ -43,6 +70,13 @@ class RcaAnalysisResult(BaseModel):
     missing_data: List[str] = Field(default_factory=list, description="Unavailable context or unobserved telemetry")
     overall_confidence: float = Field(..., ge=0.0, le=1.0, description="Aggregated confidence metric")
     reasoning_steps: List[str] = Field(default_factory=list, description="Agent chain of thought reasoning steps in Vietnamese")
+    rejected_hypotheses: List[RejectedHypothesis] = Field(
+        default_factory=list, description="Hypotheses considered and ruled out by the evidence"
+    )
+    hypotheses: List[Hypothesis] = Field(
+        default_factory=list,
+        description="Explicit hypothesis tree from engines that track it; derived from root causes when empty",
+    )
 
     @field_validator("root_causes")
     @classmethod
@@ -95,6 +129,7 @@ class RcaReportSchema(BaseModel):
     agent_thoughts: List[str] = Field(default_factory=list)
     tool_calls: List[Dict[str, Any]] = Field(default_factory=list)
     trace_events: List[TraceEventSchema] = Field(default_factory=list)
+    hypotheses: List[Hypothesis] = Field(default_factory=list)
 
     @field_validator("trace_events")
     @classmethod
@@ -114,6 +149,7 @@ class RcaRunDetailSchema(BaseModel):
     state: RcaState
     provider: Optional[str] = None
     model: Optional[str] = None
+    llm_execution: LlmExecutionSnapshot | None = None
     started_at: datetime
     completed_at: Optional[datetime] = None
     error_code: Optional[str] = None

@@ -1,12 +1,10 @@
 from typing import Any, Dict
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from aiops_its.alerts.schemas import WebhookIngestionResponse
 from aiops_its.alerts.service import AlertService
 from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.database import get_db_session
 from aiops_its.platform_kernel.errors import AuthenticationError, DomainError
+from aiops_its.platform_kernel.mongo import get_mongo_database
 from aiops_its.platform_kernel.security import verify_bearer_token
 
 alerts_router = APIRouter(prefix="/api/v1", tags=["alerts"])
@@ -31,7 +29,6 @@ async def authenticate_webhook(authorization: str | None = Header(None)) -> None
 )
 async def handle_alertmanager_webhook(
     request: Request,
-    session: AsyncSession = Depends(get_db_session),
 ) -> WebhookIngestionResponse:
     # Validate payload size
     content_length = request.headers.get("content-length")
@@ -59,5 +56,13 @@ async def handle_alertmanager_webhook(
             error_type="https://errors.aiops.dev/malformed-json",
         )
 
-    service = AlertService(session)
+    # Determine persistence backend: MongoDB
+    if get_mongo_database in request.app.dependency_overrides:
+        db = request.app.dependency_overrides[get_mongo_database]()
+    elif getattr(request.app.state, "mongo_db", None) is not None:
+        db = request.app.state.mongo_db
+    else:
+        db = get_mongo_database()
+    service = AlertService(db)
+
     return await service.ingest_alertmanager_payload(payload)

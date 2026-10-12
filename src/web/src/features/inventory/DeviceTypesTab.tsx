@@ -57,6 +57,7 @@ export const DeviceTypesTab: React.FC<{ data: InventoryData; canEdit: boolean }>
                     : item.metrics.map((metric) => (
                         <div key={metric.key}>
                           <code>{metric.key}</code> {metric.direction === 'above' ? '>' : '<'} {metric.warning}/{metric.critical}{metric.unit}
+                          {metric.meaning === 'environment' ? ' · cảnh báo môi trường' : ''}
                         </div>
                       ))}
                 </td>

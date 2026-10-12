@@ -7,8 +7,7 @@ import re
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
 
 from aiops_its.actions.domain import ActionRequest, ActionState
 from aiops_its.actions.repository import ActionRepository
@@ -21,27 +20,30 @@ from aiops_its.chat_sessions.domain import (
     SessionScope,
     SessionStatus,
 )
-from aiops_its.chat_sessions.repository import SessionRepository
+from aiops_its.chat_sessions.repository import IncidentRepository, SessionRepository
 from aiops_its.notifications.telegram import TelegramClient, TelegramDeliveryReceipt
 from aiops_its.platform_kernel.observability import get_logger
 from aiops_its.targets.models import OperationalTargetSummary
 from aiops_its.targets.resolver import OperationalTargetResolver
-from aiops_its.telegram_chat.action_models import TelegramActionCardModel
+from aiops_its.telegram_chat.action_models import TelegramActionCallbackModel, TelegramActionCardModel
 from aiops_its.telegram_chat.action_presenter import ActionCardCallbacks, render_action_card
 from aiops_its.telegram_chat.action_repository import TelegramActionCardRepository
 from aiops_its.telegram_chat.commands import matches_target_callback
 from aiops_its.telegram_chat.delivery import TelegramDeliveryError
+from aiops_its.telegram_chat.incidents import incident_is_its
 from aiops_its.telegram_chat.its_field import ItsFieldViews, its_enabled
 from aiops_its.telegram_chat.its_presenter import ITS_MENU_CALLBACK, ITS_NODE_CALLBACK_PREFIX
 from aiops_its.telegram_chat.menu_presenter import (
     TelegramView,
     render_command_center,
+    render_incident_card,
     render_incident_list,
     render_pending_actions,
     render_target_list,
 )
 from aiops_its.telegram_chat.persistence import TelegramChatUpdateModel
 from aiops_its.telegram_chat.repository import TelegramChatRepository
+from aiops_its.platform_kernel.mongo import commit_unit, open_db
 
 logger = get_logger("aiops_its.telegram_chat.command_service")
 
@@ -77,7 +79,7 @@ class TelegramCommandService:
 
     def __init__(
         self,
-        session_factory: async_sessionmaker[AsyncSession],
+        session_factory: Any,
         telegram_client: TelegramClient,
         target_resolver: OperationalTargetResolver,
         its_views: ItsFieldViews | None = None,
@@ -98,7 +100,7 @@ class TelegramCommandService:
             return False
 
         await handler(update)
-        async with self.session_factory() as session:
+        async with open_db(self.session_factory) as session:
             await TelegramChatRepository(session).mark_completed(update.update_id)
         return True
 
@@ -116,7 +118,7 @@ class TelegramCommandService:
             return False
 
         await handler(update, data)
-        async with self.session_factory() as session:
+        async with open_db(self.session_factory) as session:
             await TelegramChatRepository(session).mark_completed(update.update_id)
         return True
 
@@ -174,7 +176,7 @@ class TelegramCommandService:
         await self._send_view(update.chat_id, view)
 
     async def _cmd_incidents(self, update: TelegramChatUpdateModel) -> None:
-        async with self.session_factory() as session:
+        async with open_db(self.session_factory) as session:
             actor = self._make_actor(update)
             sess_repo = SessionRepository(session)
             sessions, _ = await sess_repo.list_visible(
@@ -188,7 +190,7 @@ class TelegramCommandService:
 
     async def _cmd_pending(self, update: TelegramChatUpdateModel) -> None:
         now = datetime.now(timezone.utc)
-        async with self.session_factory() as session:
+        async with open_db(self.session_factory) as session:
             actions = await self._get_pending_actions_for_chat(session, update.chat_id, now)
         view = render_pending_actions(actions[:5], now)
         await self._send_view(update.chat_id, view)
@@ -230,7 +232,7 @@ class TelegramCommandService:
         await self._send_or_edit_view(update, view)
 
     async def _nav_menu_incidents(self, update: TelegramChatUpdateModel, data: str) -> None:
-        async with self.session_factory() as session:
+        async with open_db(self.session_factory) as session:
             actor = self._make_actor(update)
             sess_repo = SessionRepository(session)
             sessions, _ = await sess_repo.list_visible(
@@ -244,7 +246,7 @@ class TelegramCommandService:
 
     async def _nav_menu_pending(self, update: TelegramChatUpdateModel, data: str) -> None:
         now = datetime.now(timezone.utc)
-        async with self.session_factory() as session:
+        async with open_db(self.session_factory) as session:
             actions = await self._get_pending_actions_for_chat(session, update.chat_id, now)
         view = render_pending_actions(actions[:5], now)
         await self._send_or_edit_view(update, view)
@@ -294,7 +296,7 @@ class TelegramCommandService:
             return
         session_id = match.group(1)
 
-        async with self.session_factory() as session:
+        async with open_db(self.session_factory) as session:
             sess_repo = SessionRepository(session)
             target_session = await sess_repo.get(session_id)
             if not target_session:
@@ -309,30 +311,28 @@ class TelegramCommandService:
                 await self._send_text(update.chat_id, closed_text)
                 return
 
-            title_display = target_session.title or session_id[:8]
-            prompt_text = (
-                f"Đang kết nối vào phiên thảo luận sự cố [{title_display}].\n"
-                "Hãy trả lời tin nhắn này (Reply) để trao đổi hoặc chỉ đạo khắc phục sự cố."
+            incident = (
+                await IncidentRepository(session).get(target_session.incident_id)
+                if target_session.incident_id
+                else None
             )
-            receipt = _delivered(
-                await self.telegram_client.send_message(
-                    str(update.chat_id),
-                    prompt_text,
-                    reply_markup={"force_reply": True},
-                )
+            its = bool(incident and await incident_is_its(session, incident.id))
+            view = render_incident_card(
+                target_session, its=its, opened_at=incident.opened_at if incident else None
             )
-            prompt_msg_id = receipt.message_id
+            receipt = await self._send_or_edit_view(update, view)
 
-            now = datetime.now(timezone.utc)
+            # Binding the card lets its buttons pass the bound-chat check and routes replies
+            # to the incident session.
             await sess_repo.add_binding(
                 session_id=session_id,
                 chat_id=str(update.chat_id),
-                message_id=str(prompt_msg_id),
+                message_id=str(receipt.message_id),
                 kind=BindingKind.DISCUSSION_PROMPT,
                 notification_thread_id=None,
-                now=now,
+                now=datetime.now(timezone.utc),
             )
-            await session.commit()
+            await commit_unit(session)
 
     async def _nav_action(self, update: TelegramChatUpdateModel, data: str) -> None:
         match = _ACTION_NAV_RE.match(data)
@@ -341,7 +341,7 @@ class TelegramCommandService:
         action_id = match.group(1)
 
         now = datetime.now(timezone.utc)
-        async with self.session_factory() as session:
+        async with open_db(self.session_factory) as session:
             request = await ActionRepository(session).get(action_id)
             if request is None:
                 await self._send_text(update.chat_id, "Hành động không tồn tại hoặc đã hết hạn.")
@@ -349,15 +349,62 @@ class TelegramCommandService:
 
             card_repo = TelegramActionCardRepository(session)
             card = await card_repo.get_for_action_chat(action_id, update.chat_id)
-            view = render_action_card(request, ActionCardCallbacks(), now)
+            if card is None and request.state == ActionState.AWAITING_APPROVAL:
+                card = await card_repo.get_or_create_card(
+                    action_request_id=action_id,
+                    session_id=(request.source_correlation_ids or {}).get("session_id"),
+                    chat_id=update.chat_id,
+                    reply_to_message_id=None,
+                    desired_lock_version=request.lock_version,
+                    now=now,
+                )
+                if hasattr(session, "flush"):
+                    await session.flush()
 
+            callbacks = ActionCardCallbacks()
+            if card is not None:
+                # This message becomes the live card: retire buttons on the previous copy so a
+                # decision can only be taken from one place, then mint fresh ones.
+                if hasattr(card_repo, "callbacks_col"):
+                    await card_repo.callbacks_col.delete_many(
+                        {
+                            "card_id": str(card.id),
+                            "consumed_at": None,
+                            "prompt_message_id": None,
+                        }
+                    )
+                card.message_id = None
+                # Delivered by hand here, so the card worker must not send a second copy.
+                card.delivery_state = "DELIVERED"
+                card.rendered_action_lock_version = request.lock_version
+                card.rendered_state = request.state.value
+                card.updated_at = now
+                if hasattr(card_repo, "cards_col"):
+                    await card_repo.cards_col.update_one(
+                        {"_id": str(card.id)},
+                        {
+                            "$set": {
+                                "message_id": None,
+                                "delivery_state": "DELIVERED",
+                                "rendered_action_lock_version": request.lock_version,
+                                "rendered_state": request.state.value,
+                                "updated_at": now,
+                            }
+                        },
+                    )
+                callbacks = await card_repo.ensure_callbacks_for_state(card, request, now=now)
+                await commit_unit(session)
+
+            view = render_action_card(request, callbacks, now)
             receipt = await self._send_view(update.chat_id, view)
-            if card and receipt.message_id:
-                try:
-                    card.message_id = int(receipt.message_id)
-                    await session.commit()
-                except (ValueError, TypeError):
-                    pass
+            if card is not None and receipt.message_id:
+                card.message_id = int(receipt.message_id)
+                if hasattr(card_repo, "cards_col"):
+                    await card_repo.cards_col.update_one(
+                        {"_id": str(card.id)},
+                        {"$set": {"message_id": int(receipt.message_id)}},
+                    )
+                await commit_unit(session)
 
     # --- Domain Helpers ---
 
@@ -369,7 +416,7 @@ class TelegramCommandService:
         lead_text: str | None = None,
     ) -> None:
         now = datetime.now(timezone.utc)
-        async with self.session_factory() as session:
+        async with open_db(self.session_factory) as session:
             tg_repo = TelegramChatRepository(session)
             target_id = await tg_repo.get_target(update.chat_id, update.user_id)
             current_target: OperationalTargetSummary | None = None
@@ -404,7 +451,7 @@ class TelegramCommandService:
             await self._send_view(update.chat_id, view)
 
     async def _apply_target_selection(self, update: TelegramChatUpdateModel, target_id: str) -> None:
-        async with self.session_factory() as session:
+        async with open_db(self.session_factory) as session:
             tg_repo = TelegramChatRepository(session)
             await tg_repo.set_target(update.chat_id, update.user_id, target_id)
 
@@ -425,10 +472,10 @@ class TelegramCommandService:
                 display_name=update.username or f"telegram:{update.user_id}",
             )
             await tg_repo.set_adhoc_session(update.chat_id, update.user_id, new_sess.id)
-            await session.commit()
+            await commit_unit(session)
 
     async def _create_new_session(self, update: TelegramChatUpdateModel, *, is_reset: bool) -> None:
-        async with self.session_factory() as session:
+        async with open_db(self.session_factory) as session:
             tg_repo = TelegramChatRepository(session)
             if is_reset:
                 await tg_repo.reset_history(update.chat_id, update.user_id)
@@ -454,27 +501,33 @@ class TelegramCommandService:
                 source=ActorSource.TELEGRAM,
                 display_name=update.username or f"telegram:{update.user_id}",
             )
-            await tg_repo.set_adhoc_session(update.chat_id, update.user_id, new_sess.id)
-            await session.commit()
+            await commit_unit(session)
 
         text = _RESET_MESSAGE if is_reset else _NEW_SESSION_MESSAGE
         await self._send_text(update.chat_id, text)
 
     async def _get_pending_actions_for_chat(
-        self, session: AsyncSession, chat_id: int, now: datetime
+        self, session: Any, chat_id: int, now: datetime
     ) -> list[ActionRequest]:
         action_repo = ActionRepository(session)
         all_pending = await action_repo.list(state=ActionState.AWAITING_APPROVAL)
         valid_pending = [a for a in all_pending if a.expires_at > now]
 
-        stmt = select(TelegramActionCardModel.action_request_id).where(
-            TelegramActionCardModel.chat_id == chat_id
-        )
-        card_action_ids = set((await session.scalars(stmt)).all())
+        card_repo = TelegramActionCardRepository(session)
+        card_action_ids: set[str] = set()
+        if hasattr(card_repo, "cards_col"):
+            cursor = card_repo.cards_col.find(
+                {"chat_id": int(chat_id)},
+                {"action_request_id": 1},
+            )
+            async for doc in cursor:
+                req_id = doc.get("action_request_id")
+                if req_id is not None:
+                    card_action_ids.add(str(req_id))
 
         filtered: list[ActionRequest] = []
         for a in valid_pending:
-            if a.id in card_action_ids or self._is_action_routed_to_chat(a, chat_id):
+            if str(a.id) in card_action_ids or self._is_action_routed_to_chat(a, chat_id):
                 filtered.append(a)
         return filtered
 

@@ -11,7 +11,7 @@ import re
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
 
 from aiops_its.agent.chat.graph import run_chat_graph
 from aiops_its.agent.chat.provider import ChatModelProvider, LiteLlmChatProvider
@@ -30,9 +30,11 @@ from aiops_its.chat_sessions.domain import (
     SessionKind,
     TitleState,
 )
-from aiops_its.chat_sessions.persistence import ChatSessionModel
 from aiops_its.chat_sessions.repository import SessionRepository
+from aiops_its.llm.routing import resolve_llm_for_purpose
+from aiops_its.llm.contracts import ResolvedLlm
 from aiops_its.platform_kernel.work_wake import WorkKind, publish_work_wakeup
+from aiops_its.platform_kernel.mongo import commit_unit, open_db
 
 _SENSITIVE_KEY = re.compile(r"(token|secret|password|authorization|api[_-]?key|credential)", re.I)
 _MAX_TEXT = 512
@@ -61,6 +63,8 @@ class PreparedChatRun:
     history: list[ChatHistoryMessage]
     user_message: ChatMessage
     context: ResolvedSessionContext
+    provider: ChatModelProvider | None = None
+    resolved_llm: ResolvedLlm | None = None
 
 
 class DurableSequencedEventSink:
@@ -83,21 +87,19 @@ class DurableSequencedEventSink:
 
 
 class _RunsAccessor:
-    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+    def __init__(self, session_factory: Any) -> None:
         self.session_factory = session_factory
 
     async def state_for_session(self, session_id: str) -> ChatRunState | None:
-        from aiops_its.chat_sessions.persistence import ChatRunModel
-        from sqlalchemy import select
-
-        async with self.session_factory() as db:
-            stmt = (
-                select(ChatRunModel)
-                .where(ChatRunModel.session_id == session_id)
-                .order_by(ChatRunModel.created_at.desc())
-            )
-            run = await db.scalar(stmt)
-            return ChatRunState(run.state) if run is not None else None
+        async with open_db(self.session_factory) as db:
+            if hasattr(db, "chat_runs"):
+                doc = await db.chat_runs.find_one(
+                    {"session_id": str(session_id)},
+                    sort=[("created_at", -1)],
+                )
+                if doc is not None:
+                    return ChatRunState(doc["state"])
+            return None
 
 
 class SessionChatService:
@@ -105,7 +107,7 @@ class SessionChatService:
 
     def __init__(
         self,
-        session_factory: async_sessionmaker[AsyncSession],
+        session_factory: Any,
         context_builder: SessionContextBuilder,
         provider: ChatModelProvider | None = None,
         lease_seconds: int = 300,
@@ -114,6 +116,7 @@ class SessionChatService:
         self.session_factory = session_factory
         self.context_builder = context_builder
         self.provider = provider or LiteLlmChatProvider()
+        self._provider_injected = provider is not None
         self.lease_seconds = lease_seconds
         self.now_fn = now_fn or (lambda: datetime.now(timezone.utc))
         self.runs = _RunsAccessor(session_factory)
@@ -123,15 +126,31 @@ class SessionChatService:
 
     async def prepare(self, session_id: str, actor: ChatActor, message: str) -> PreparedChatRun:
         """Validate session, claim execution token, record user message, and build context."""
-        async with self.session_factory() as db:
+        async with open_db(self.session_factory) as db:
             repository = SessionRepository(db)
             session = await repository.require_writable(session_id, actor)
+            session = await repository.get(session_id, for_update=True) or session
+            resolved_llm = None
+            run_provider: ChatModelProvider = self.provider
+            if not self._provider_injected:
+                resolved_llm = await resolve_llm_for_purpose(
+                    "assistant",
+                    session_selection=session.llm_selection,
+                    session_revision=session.llm_selection_revision,
+                    db=db,
+                )
+                run_provider = LiteLlmChatProvider(resolved=resolved_llm)
             claim = await repository.claim_run(session_id, actor.actor_id, self.now(), self.lease_seconds)
+            claim.run.llm_execution = resolved_llm.snapshot.model_dump(mode="json") if resolved_llm else None
+            if claim.run.llm_execution is not None:
+                await db.chat_runs.update_one(
+                    {"_id": claim.run.id}, {"$set": {"llm_execution": claim.run.llm_execution}}
+                )
             history = await repository.load_history(session_id, limit=20)
             user_message = await repository.add_user_message(
                 session, claim.run.id, actor, message, self.now()
             )
-            await db.commit()
+            await commit_unit(db)
 
         correlations = {
             "session_id": session.id,
@@ -153,7 +172,7 @@ class SessionChatService:
             )
             raise
 
-        return PreparedChatRun(session, claim.run, actor, message, history, user_message, context)
+        return PreparedChatRun(session, claim.run, actor, message, history, user_message, context, run_provider, resolved_llm)
 
     async def _finish_run(
         self,
@@ -161,8 +180,9 @@ class SessionChatService:
         claim_token: str,
         state: ChatRunState,
         error_code: str | None = None,
+        llm_execution: dict[str, Any] | None = None,
     ) -> bool:
-        async with self.session_factory() as db:
+        async with open_db(self.session_factory) as db:
             repo = SessionRepository(db)
             success = await repo.finish_run(
                 run_id=run_id,
@@ -170,9 +190,10 @@ class SessionChatService:
                 state=state,
                 now=self.now(),
                 error_code=error_code,
+                llm_execution=llm_execution,
             )
             if success:
-                await db.commit()
+                await commit_unit(db)
             return success
 
     async def events(self, prepared: PreparedChatRun) -> AsyncIterator[ChatEventEnvelope]:
@@ -193,20 +214,27 @@ class SessionChatService:
         async def run_worker() -> dict[str, Any]:
             sink.emit(
                 "run_started",
-                {"session_id": prepared.session.id, "message": prepared.message},
+                {
+                    "session_id": prepared.session.id,
+                    "message": prepared.message,
+                    "llm_execution": self._execution_payload(prepared.provider),
+                },
             )
             try:
                 state = await run_chat_graph(
                     prepared.message,
                     formatted_history,
-                    self.provider,
+                    prepared.provider or self.provider,
                     prepared.context.tool_registry,
                     sink,
                     run_id=prepared.run.id,
                     target_context=prepared.context.target_context,
                     session_context=prepared.context.system_context,
                 )
-                sink.emit("run_completed", {"status": "completed"})
+                sink.emit("run_completed", {
+                    "status": "completed",
+                    "llm_execution": self._execution_payload(prepared.provider),
+                })
                 return state
             except asyncio.CancelledError:
                 raise
@@ -226,7 +254,7 @@ class SessionChatService:
                 event_type, payload = item
 
                 # Persist event to database to obtain session-global sequence
-                async with self.session_factory() as db:
+                async with open_db(self.session_factory) as db:
                     repo = SessionRepository(db)
                     persisted = await repo.append_event(
                         session_id=prepared.session.id,
@@ -237,7 +265,7 @@ class SessionChatService:
                         actor_id=prepared.actor.actor_id,
                         now=self.now(),
                     )
-                    await db.commit()
+                    await commit_unit(db)
 
                 envelope = ChatEventEnvelope(
                     session_id=UUID(prepared.session.id),
@@ -255,7 +283,7 @@ class SessionChatService:
             if not final_answer and isinstance(result_state.get("decision"), object):
                 final_answer = getattr(result_state["decision"], "message", "")
 
-            async with self.session_factory() as db:
+            async with open_db(self.session_factory) as db:
                 repo = SessionRepository(db)
                 if final_answer:
                     assistant_msg = ChatMessage(
@@ -273,18 +301,19 @@ class SessionChatService:
 
                 # Set title_state=PENDING for first assistant message in adhoc session
                 if prepared.session.kind is SessionKind.ADHOC:
-                    sess_model = await db.get(ChatSessionModel, prepared.session.id)
-                    if sess_model is not None and sess_model.title_state == TitleState.NOT_REQUIRED.value:
-                        sess_model.title_state = TitleState.PENDING.value
-                        sess_model.title_available_at = self.now()
-                        await publish_work_wakeup(db, WorkKind.CHAT_SESSION)
+                    # The maintenance worker picks PENDING titles up from its change stream.
+                    await db.chat_sessions.update_one(
+                        {"_id": prepared.session.id, "title_state": TitleState.NOT_REQUIRED.value},
+                        {"$set": {"title_state": TitleState.PENDING.value, "title_available_at": self.now()}},
+                    )
 
-                await db.commit()
+                await commit_unit(db)
 
             await self._finish_run(
                 prepared.run.id,
                 prepared.run.claim_token,
                 ChatRunState.COMPLETED,
+                llm_execution=self._execution_payload(prepared.provider),
             )
 
         except (asyncio.CancelledError, GeneratorExit):
@@ -295,6 +324,7 @@ class SessionChatService:
                 prepared.run.id,
                 prepared.run.claim_token,
                 ChatRunState.CANCELLED,
+                llm_execution=self._execution_payload(prepared.provider),
             )
             raise
         except Exception:
@@ -306,8 +336,14 @@ class SessionChatService:
                 prepared.run.claim_token,
                 ChatRunState.FAILED,
                 error_code="CHAT_RUN_FAILED",
+                llm_execution=self._execution_payload(prepared.provider),
             )
             raise
+
+    @staticmethod
+    def _execution_payload(provider: ChatModelProvider | None) -> dict[str, Any] | None:
+        snapshot = getattr(provider, "execution_snapshot", None) if provider else None
+        return snapshot.model_dump(mode="json") if snapshot is not None else None
 
     @staticmethod
     def _encode(event: ChatEventEnvelope) -> bytes:

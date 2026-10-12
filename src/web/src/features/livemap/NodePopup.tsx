@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { BrainCircuit, ArrowUpRight, TrendingUp, Network } from 'lucide-react';
-import { fetchItsNodeAssessment, itsQueryKeys } from './api';
+import { BrainCircuit, ArrowUpRight, TrendingUp, Network, MapPin } from 'lucide-react';
+import { NEARBY_RADIUS_M, fetchItsNearbyDevices, fetchItsNodeAssessment, itsQueryKeys } from './api';
 import { StatusBadge, type StatusBadgeTone } from '../../components/StatusBadge';
 import { FORECAST_LABEL, GRADE_LABEL, HEALTH_LABEL, kindLabel, metricRows, type MapNode } from './model';
 import type { ItsHealth, ItsIncident, ItsNodeAssessment, ItsRootAnalysis } from './types';
@@ -161,7 +161,48 @@ export function AgentAssessment({ nodeId }: { nodeId: string }) {
   );
 }
 
-export function NodePopup({ node, incidents }: { node: MapNode; incidents: ItsIncident[] }) {
+/** Devices within NEARBY_RADIUS_M (MongoDB $geoNear): candidates to cover a failing device. */
+export function NearbyDevices({ nodeId, healthById }: { nodeId: string; healthById?: ReadonlyMap<string, ItsHealth> }) {
+  const query = useQuery({
+    queryKey: itsQueryKeys.nearby(nodeId),
+    queryFn: () => fetchItsNearbyDevices(nodeId),
+    staleTime: 60_000,
+    retry: false,
+  });
+  if (query.isPending) {
+    return <p className="livemap-ai-text muted">Đang tìm thiết bị lân cận…</p>;
+  }
+  if (query.isError) {
+    return <p className="livemap-ai-text muted">Không tra cứu được thiết bị lân cận.</p>;
+  }
+  if (query.data.assets.length === 0) {
+    return <p className="livemap-ai-text muted">Không có thiết bị nào trong bán kính {NEARBY_RADIUS_M} m.</p>;
+  }
+  return (
+    <ul className="livemap-nearby" data-testid={`nearby-${nodeId}`}>
+      {query.data.assets.map((asset) => {
+        const health = healthById?.get(asset.id);
+        return (
+          <li key={asset.id}>
+            <span className="mono">{asset.id}</span>
+            <span className="livemap-nearby-distance mono">{Math.round(asset.distance_m)} m</span>
+            {health ? <StatusBadge tone={healthTone(health)}>{HEALTH_LABEL[health]}</StatusBadge> : null}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+export function NodePopup({
+  node,
+  incidents,
+  healthById,
+}: {
+  node: MapNode;
+  incidents: ItsIncident[];
+  healthById?: ReadonlyMap<string, ItsHealth>;
+}) {
   const incident = node.incident ? incidents.find((item) => item.incident_id === node.incident?.incidentId) : undefined;
   const attributes = [
     ['Model', node.attributes.model],
@@ -221,6 +262,16 @@ export function NodePopup({ node, incidents }: { node: MapNode; incidents: ItsIn
             <span>Agent đánh giá (truy vết topology)</span>
           </div>
           <AgentAssessment nodeId={node.id} />
+        </section>
+      ) : null}
+
+      {node.kind !== 'cabinet' && ASSESSED_HEALTH.has(node.health) ? (
+        <section className="livemap-ai" data-role="nearby" aria-label="Thiết bị lân cận">
+          <div className="livemap-ai-head">
+            <MapPin size={14} aria-hidden="true" />
+            <span>Thiết bị lân cận (≤ {NEARBY_RADIUS_M} m)</span>
+          </div>
+          <NearbyDevices nodeId={node.id} healthById={healthById} />
         </section>
       ) : null}
 

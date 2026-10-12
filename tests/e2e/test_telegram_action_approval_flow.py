@@ -101,6 +101,7 @@ class FakeTelegramTransport:
         *,
         reply_markup: dict[str, Any] | None = None,
         reply_to_message_id: str | None = None,
+        parse_mode: str | None = None,
     ) -> TelegramDeliveryReceipt:
         if self.send_hook:
             res = await self.send_hook("send_message", chat_id, text, reply_markup=reply_markup)
@@ -124,6 +125,7 @@ class FakeTelegramTransport:
         text: str,
         *,
         reply_markup: dict[str, Any] | None = None,
+        parse_mode: str | None = None,
     ) -> TelegramDeliveryReceipt:
         if self.edit_hook:
             res = await self.edit_hook("edit_message", chat_id, message_id, text, reply_markup=reply_markup)

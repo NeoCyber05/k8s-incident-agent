@@ -5,10 +5,12 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from pydantic import Field
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+AsyncSession = Any
+async_sessionmaker = Any
 
 from aiops_its.agent.tools.base import AgentTool, ToolResult
 from aiops_its.agent.tools.its.base import StrictArgs
+from aiops_its.platform_kernel.mongo import open_db
 from aiops_its.its.incident_views import (
     IncidentNotFoundError,
     IncidentWithoutTopologyError,
@@ -43,7 +45,7 @@ class ListItsIncidentsTool(_ItsIncidentTool):
     args_schema = ListItsIncidentsArgs
 
     async def execute(self, **kwargs: Any) -> ToolResult:
-        async with self.session_factory() as db:
+        async with open_db(self.session_factory) as db:
             incidents = await list_topology_incidents(db, status=kwargs["status"], limit=kwargs["limit"])
         if not incidents:
             return ToolResult(status="empty", summary=f"No {kwargs['status']} ITS incidents.", data={"incidents": []})
@@ -65,7 +67,7 @@ class InspectItsIncidentTool(_ItsIncidentTool):
     async def execute(self, **kwargs: Any) -> ToolResult:
         incident_id: str = kwargs["incident_id"]
         try:
-            async with self.session_factory() as db:
+            async with open_db(self.session_factory) as db:
                 view = await get_incident_topology(db, incident_id)
         except IncidentNotFoundError:
             return ToolResult(status="error", summary=f"Incident {incident_id} not found.", error="IncidentNotFound")

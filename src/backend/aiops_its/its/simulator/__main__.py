@@ -11,7 +11,10 @@ import uvicorn
 
 from aiops_its.its.collector.exporter import FieldMetricsCollector, build_registry
 from aiops_its.its.collector.sources import SimulatorSource
+from aiops_its.its.collector.telemetry_sink import telemetry_sink_from_env
 from aiops_its.its.simulator.app import SimulatorRuntime, create_simulator_app
+from aiops_its.its.simulator.control import SimulatorControl
+from aiops_its.its.simulator.control_store import ControlStore, control_store_path_from_env
 from aiops_its.its.simulator.engine import FieldSimulator
 from aiops_its.its.inventory.sync import InventorySync
 from aiops_its.its.simulator.scenarios import (
@@ -64,8 +67,13 @@ def main(argv: list[str] | None = None) -> None:
         source=source,
         tick_seconds=args.tick_seconds,
         inventory=inventory,
+        telemetry_sink=telemetry_sink_from_env(os.environ),
     )
-    uvicorn.run(create_simulator_app(runtime), host=args.host, port=args.port, log_level="warning")
+    control_store = ControlStore(control_store_path_from_env(os.environ))
+    control = SimulatorControl(control_store, runtime, topology=topology)
+    uvicorn.run(
+        create_simulator_app(runtime, control=control), host=args.host, port=args.port, log_level="warning"
+    )
 
 
 if __name__ == "__main__":

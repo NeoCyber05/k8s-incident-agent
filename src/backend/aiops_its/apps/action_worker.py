@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 
+from pymongo.asynchronous.database import AsyncDatabase
+
 from aiops_its.actions.executors.its import FIELD_ACTION_BY_NAME
 from aiops_its.actions.runner_client import ActionRunnerClient
 from aiops_its.actions.worker import ActionWorker, ObservedChangeVerifier, RoutingVerifier
 from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.database import get_session_factory
+from aiops_its.platform_kernel.mongo import get_mongo_database
 from aiops_its.platform_kernel.observability import get_logger
 from aiops_its.telegram_chat.action_integration import TelegramActionTransitionRecorder
 
@@ -29,12 +31,13 @@ def build_verifier() -> RoutingVerifier:
     return RoutingVerifier(routes, default=ObservedChangeVerifier())
 
 
-async def run_forever(poll_seconds: float = 1.0) -> None:
+async def run_forever(poll_seconds: float = 1.0, db: AsyncDatabase | None = None) -> None:
+    mongo_db = db if db is not None else get_mongo_database()
     worker = ActionWorker(
-        get_session_factory(),
         runner=ActionRunnerClient(settings.ACTION_RUNNER_URL, settings.ACTION_RUNNER_TOKEN),
         transition_recorder=TelegramActionTransitionRecorder(),
         verifier=build_verifier(),
+        db=mongo_db,
     )
     while True:
         try:

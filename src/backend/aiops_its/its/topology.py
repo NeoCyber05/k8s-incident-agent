@@ -489,14 +489,15 @@ def parse_topology(document: Any) -> Topology:
     return Topology(nodes, device_types)
 
 
-def load_topology(path: str | Path) -> Topology:
+def load_topology(path: str | Path, *, profile: str | None = None) -> Topology:
     topology_path = Path(path)
     try:
         with topology_path.open("r", encoding="utf-8") as stream:
             document = yaml.safe_load(stream) or {}
     except (OSError, yaml.YAMLError) as exc:
         raise TopologyConfigurationError(f"Invalid ITS topology {topology_path}: {exc}") from exc
-    return parse_topology(document)
+    from aiops_its.its.fleet import expand_fleet
+    return parse_topology(expand_fleet(document, profile))
 
 
 def default_topology_path() -> Path:

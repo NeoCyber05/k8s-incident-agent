@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import json
 from typing import Any, Mapping
+
+import numpy as np
 
 from .config import GalaConfig
 from .models import (
@@ -21,7 +24,9 @@ from .models import (
     TraceSpan,
 )
 from .snapshot import derived_evidence_item
+from aiops_its.agent.tools.runbooks import SearchRunbooksTool
 from aiops_its.rca.evidence import EvidenceItem
+from aiops_its.rca.miner import DrainPatternMiner
 
 
 @dataclass(frozen=True)
@@ -88,9 +93,6 @@ def build_diagnostic_bundle(
 
     if candidate_obj:
         supp_ids.update(candidate_obj.evidence_ids)
-
-    # Always include the canonical localization evidence for the candidate service
-    supp_ids.add(f"ev-gala-localization-{service.service_name}")
 
     # 3. Intersect [tau - delta, tau + delta] with snapshot window
     delta_s = cfg.diagnostic_delta_seconds
@@ -274,3 +276,212 @@ def bundle_to_evidence(
         payload,
         parameters=parameters,
     )
+
+
+async def build_shared_diagnostic_bundle(
+    snapshot: IncidentSnapshot,
+    top_candidates: Sequence[FusionCandidate],
+    *,
+    graph: DependencyGraph | None = None,
+    config: GalaConfig | None = None,
+    runbooks_tool: Any | None = None,
+    out_runbook_items: list[EvidenceItem] | None = None,
+) -> DiagnosticBundle:
+    """Build a consolidated diagnostic bundle covering the Top-3 candidates for 1-shot synthesis.
+
+    Includes:
+    - Metrics: Series around tau for candidates.
+    - Logs: Drain-mined templates (SPIKE / NEW_PATTERN / error) plus 3-5 normal lines as counter-evidence.
+    - Traces: Error spans and P95 latency spans for candidate services.
+    - Runbooks: SOP documentation looked up via SearchRunbooksTool.
+    """
+    cfg = config or GalaConfig()
+    dep_graph = graph or DependencyGraph()
+    candidates = list(top_candidates)[:3]
+    if not candidates:
+        raise ValueError("top_candidates must contain at least 1 candidate")
+
+    primary_candidate = candidates[0]
+    primary_service = primary_candidate.service
+    candidate_services = [c.service for c in candidates]
+    candidate_services_set = set(candidate_services)
+
+    delta_s = cfg.diagnostic_delta_seconds
+    if snapshot.tau is not None:
+        target_start = snapshot.tau - timedelta(seconds=delta_s)
+        target_end = snapshot.tau + timedelta(seconds=delta_s)
+    else:
+        target_start = snapshot.window_start
+        target_end = snapshot.window_end
+
+    actual_start = max(target_start, snapshot.window_start)
+    actual_end = min(target_end, snapshot.window_end)
+    window_clipped = (actual_start > target_start) or (actual_end < target_end)
+
+    window = {
+        "start": actual_start.isoformat(),
+        "end": actual_end.isoformat(),
+    }
+
+    supp_ids: set[str] = set()
+    counter_ids: set[str] = set()
+    for c in candidates:
+        supp_ids.update(c.evidence_ids)
+
+    # 1. Metrics for Top-3 candidates
+    selected_metrics: list[MetricSeries] = []
+    for s in snapshot.metrics:
+        if s.service in candidate_services_set:
+            pts = tuple(
+                p for p in s.points
+                if actual_start <= p.timestamp <= actual_end
+            )
+            if pts:
+                selected_metrics.append(
+                    MetricSeries(
+                        series_id=s.series_id,
+                        service=s.service,
+                        metric_name=s.metric_name,
+                        labels=s.labels,
+                        points=pts,
+                        evidence_id=s.evidence_id,
+                    )
+                )
+                supp_ids.add(s.evidence_id)
+
+    # 2. Logs via DrainPatternMiner
+    miner = DrainPatternMiner()
+    selected_logs: list[LogRecord] = []
+    counter_logs: list[LogRecord] = []
+
+    for svc in candidate_services:
+        svc_logs = [
+            l for l in snapshot.logs
+            if l.service == svc and actual_start <= l.timestamp <= actual_end
+        ]
+        err_logs = [l for l in svc_logs if _is_error_log(l)]
+        norm_logs = [l for l in svc_logs if not _is_error_log(l)]
+
+        seen_patterns: set[str] = set()
+        for l in err_logs:
+            tpl = miner.mine(l.message)
+            if tpl not in seen_patterns:
+                seen_patterns.add(tpl)
+                selected_logs.append(l)
+                supp_ids.add(l.evidence_id)
+
+        if len(seen_patterns) < 5:
+            for l in err_logs[:5]:
+                if l not in selected_logs:
+                    selected_logs.append(l)
+                    supp_ids.add(l.evidence_id)
+
+        for l in norm_logs[:5]:
+            counter_logs.append(l)
+            counter_ids.add(l.evidence_id)
+
+    # 3. Traces: Error spans & P95 latency spans
+    selected_spans: list[TraceSpan] = []
+    for svc in candidate_services:
+        svc_spans = [
+            s for s in snapshot.traces
+            if s.service == svc and actual_start <= s.started_at <= actual_end
+        ]
+        if not svc_spans:
+            continue
+        durations = np.array([s.duration_ms for s in svc_spans], dtype=float)
+        p95_thr = float(np.percentile(durations, 95)) if len(durations) > 0 else 0.0
+
+        for s in svc_spans:
+            if s.error or s.duration_ms >= p95_thr:
+                selected_spans.append(s)
+                supp_ids.add(s.evidence_id)
+
+    # 4. Dependency edges
+    selected_edges: list[EdgeObservation] = []
+    for edge in (dep_graph.traversable_edges or dep_graph.edges):
+        if edge.caller in candidate_services_set or edge.callee in candidate_services_set:
+            selected_edges.append(edge)
+            supp_ids.update(edge.evidence_ids)
+
+    # 5. Search Runbooks for candidates
+    rb_items: list[EvidenceItem] = []
+    try:
+        tool = runbooks_tool or SearchRunbooksTool()
+        for svc in candidate_services:
+            res = await tool.execute(query=f"{svc.service_name} incident error", service=svc.service_name, max_results=2)
+            if res.status == "success" and res.evidence_items:
+                rb_items.extend(res.evidence_items)
+    except Exception:
+        pass
+
+    if out_runbook_items is not None:
+        out_runbook_items.extend(rb_items)
+
+    runbook_evidence_ids = {it.id for it in rb_items}
+
+    # Filter out fake ids
+    clean_supp = {eid for eid in supp_ids if not eid.startswith("ev-gala-localization-")}
+    clean_counter = {eid for eid in counter_ids if not eid.startswith("ev-gala-localization-")}
+    all_evidence = sorted(clean_supp | clean_counter | runbook_evidence_ids | set(snapshot.base_evidence_ids))
+
+    cause_paths: tuple[ServiceKey, ...] = ()
+    blast_radius_paths: tuple[ServiceKey, ...] = ()
+    if cfg.graph_depth > 0:
+        try:
+            cause_paths = dep_graph.cause_neighbors(primary_service, depth=cfg.graph_depth)
+        except Exception:
+            cause_paths = ()
+        try:
+            blast_radius_paths = dep_graph.blast_radius(primary_service, depth=cfg.graph_depth)
+        except Exception:
+            blast_radius_paths = ()
+
+    missing_info: list[str] = []
+    if not selected_metrics:
+        missing_info.append("missing:metrics")
+    if not selected_logs:
+        missing_info.append("missing:logs")
+    if not selected_spans:
+        missing_info.append("missing:traces")
+    for src in snapshot.unavailable_sources:
+        missing_info.append(f"unavailable_source:{src}")
+
+    bundle_id = f"diag-shared-{primary_service.service_name}-{int(actual_start.timestamp())}"
+    sample_payload = {
+        "services": [s.service_name for s in candidate_services],
+        "logs": len(selected_logs),
+        "traces": len(selected_spans),
+        "metrics": len(selected_metrics),
+        "edges": len(selected_edges),
+    }
+    estimated_tokens = max(150, len(json.dumps(sample_payload)) * 4)
+
+    return DiagnosticBundle(
+        service=primary_service,
+        bundle_id=bundle_id,
+        window=window,
+        metrics=tuple(selected_metrics),
+        logs=tuple(selected_logs + counter_logs),
+        trace_spans=tuple(selected_spans),
+        edges=tuple(selected_edges),
+        cause_paths=cause_paths,
+        blast_radius_paths=blast_radius_paths,
+        supporting_evidence_ids=tuple(sorted(clean_supp)),
+        counter_evidence_ids=tuple(sorted(clean_counter)),
+        evidence_ids=tuple(all_evidence),
+        missing_information=tuple(missing_info),
+        unavailable_sources=snapshot.unavailable_sources,
+        window_clipped=window_clipped,
+        omitted_counts={"logs": 0, "trace_spans": 0, "metrics": 0},
+        prompt_token_estimate=estimated_tokens,
+    )
+
+
+__all__ = [
+    "DiagnosticBundle",
+    "DiagnosticContext",
+    "build_diagnostic_bundle",
+    "build_shared_diagnostic_bundle",
+    "bundle_to_evidence",
+]

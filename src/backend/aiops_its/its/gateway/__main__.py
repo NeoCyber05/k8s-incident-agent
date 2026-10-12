@@ -17,6 +17,7 @@ import uvicorn
 import yaml
 
 from aiops_its.its.collector.exporter import FieldMetricsCollector, build_registry
+from aiops_its.its.collector.telemetry_sink import telemetry_sink_from_env
 from aiops_its.its.gateway.app import GatewayRuntime, WorkOrderStore, create_gateway_app
 from aiops_its.its.gateway.mqtt_bridge import MqttBridge
 from aiops_its.its.gateway.rtsp_probe import RtspProber
@@ -92,6 +93,7 @@ def main(argv: list[str] | None = None) -> None:
         inventory=inventory,
         work_orders=WorkOrderStore(args.work_orders),
         poll_seconds=args.poll_seconds,
+        telemetry_sink=telemetry_sink_from_env(os.environ),
     )
     config = uvicorn.Config(create_gateway_app(runtime), host=args.host, port=args.port, log_level="warning")
     _run(uvicorn.Server(config).serve())

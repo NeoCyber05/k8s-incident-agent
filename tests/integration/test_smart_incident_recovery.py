@@ -19,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import pytest
+from tests.mongo_seed import seed, fetch
 
 from aiops_its.actions.domain import ActionProposalSource, ActionRequest, ActionRisk, TargetRef
 from aiops_its.actions.executors.base import ExecutorResult
@@ -52,7 +53,7 @@ async def test_new_firing_event_after_proof_prevents_closure(postgres_work_queue
     fingerprint = f"fp-{uuid4().hex[:8]}"
 
     async with session_factory() as session:
-        session.add(
+        await seed(session, 
             IncidentCaseModel(
                 id=inc_id,
                 correlation_key="corr-race",
@@ -64,7 +65,7 @@ async def test_new_firing_event_after_proof_prevents_closure(postgres_work_queue
                 updated_at=now - timedelta(minutes=10),
             )
         )
-        session.add(
+        await seed(session, 
             AlertRecordModel(
                 id=alert_id,
                 fingerprint=fingerprint,
@@ -81,7 +82,7 @@ async def test_new_firing_event_after_proof_prevents_closure(postgres_work_queue
                 content_hash=f"hash-{uuid4().hex[:8]}",
             )
         )
-        session.add(
+        await seed(session, 
             IncidentAlertModel(
                 incident_id=inc_id,
                 alert_id=alert_id,
@@ -93,7 +94,7 @@ async def test_new_firing_event_after_proof_prevents_closure(postgres_work_queue
                 last_seen_at=now,
             )
         )
-        session.add(
+        await seed(session, 
             SmartMonitorStateModel(
                 id=str(uuid4()),
                 **SMART_IDENTITY,
@@ -127,7 +128,7 @@ async def test_new_firing_event_after_proof_prevents_closure(postgres_work_queue
 
     # --- 3. a NEW alert fires again for this incident, in between proof and commit ---
     async with session_factory() as session:
-        row = await session.get(AlertRecordModel, alert_id)
+        row = await fetch(session, AlertRecordModel, alert_id)
         row.status = AlertStatus.FIRING.value
         await session.commit()
 
@@ -139,7 +140,7 @@ async def test_new_firing_event_after_proof_prevents_closure(postgres_work_queue
 
     assert closed is False
     async with session_factory() as session:
-        rechecked = await session.get(IncidentCaseModel, inc_id)
+        rechecked = await fetch(session, IncidentCaseModel, inc_id)
         # Reopened, not left dangling in RECOVERY_PENDING with a dead claim.
         assert rechecked.status == IncidentStatus.OPEN.value
 
@@ -154,7 +155,7 @@ async def test_stale_state_revision_after_proof_prevents_closure(postgres_work_q
     fingerprint = f"fp-{uuid4().hex[:8]}"
 
     async with session_factory() as session:
-        session.add(
+        await seed(session, 
             IncidentCaseModel(
                 id=inc_id,
                 correlation_key="corr-revision-race",
@@ -166,7 +167,7 @@ async def test_stale_state_revision_after_proof_prevents_closure(postgres_work_q
                 updated_at=now - timedelta(minutes=10),
             )
         )
-        session.add(
+        await seed(session, 
             AlertRecordModel(
                 id=alert_id,
                 fingerprint=fingerprint,
@@ -183,7 +184,7 @@ async def test_stale_state_revision_after_proof_prevents_closure(postgres_work_q
                 content_hash=f"hash-{uuid4().hex[:8]}",
             )
         )
-        session.add(
+        await seed(session, 
             IncidentAlertModel(
                 incident_id=inc_id,
                 alert_id=alert_id,
@@ -195,7 +196,7 @@ async def test_stale_state_revision_after_proof_prevents_closure(postgres_work_q
                 last_seen_at=now,
             )
         )
-        session.add(
+        await seed(session, 
             SmartMonitorStateModel(
                 id=str(uuid4()),
                 **SMART_IDENTITY,
@@ -241,7 +242,7 @@ async def test_stale_state_revision_after_proof_prevents_closure(postgres_work_q
 
     assert closed is False
     async with session_factory() as session:
-        rechecked = await session.get(IncidentCaseModel, inc_id)
+        rechecked = await fetch(session, IncidentCaseModel, inc_id)
         assert rechecked.status == IncidentStatus.RECOVERY_PENDING.value
 
 

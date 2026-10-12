@@ -48,9 +48,9 @@ def test_telegram_message_formatting():
 
     msg = format_telegram_message(alert, report, ui_base_url="http://localhost:3000")
 
-    assert "FIRING — HighErrorRate" in msg
-    assert "sample-service / development" in msg
-    assert "Severity: critical" in msg
-    assert "Database connection pool exhaustion (92%)" in msg
+    assert "FIRING · HighErrorRate" in msg
+    assert "<code>sample-service</code> · development" in msg
+    assert "<b>Severity:</b> CRITICAL" in msg
+    assert "Database connection pool exhaustion <b>(92%)</b>" in msg
     assert "1. Inspect active and waiting database connections" in msg
     assert "http://localhost:3000/alerts/alert-tg-1" in msg

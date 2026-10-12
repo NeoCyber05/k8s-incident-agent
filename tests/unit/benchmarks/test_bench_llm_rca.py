@@ -38,7 +38,7 @@ class MeteredFake:
 
 @pytest.fixture(scope="module")
 def topology():
-    return load_topology(default_topology_path())
+    return load_topology(default_topology_path(), profile='small')
 
 
 def rca(answer=ANSWER):

@@ -4,6 +4,7 @@ import { NavLink } from 'react-router-dom';
 import { navigationGroups } from './navigation';
 import { useAlertOverview } from '../features/alerts/api';
 import { StatusBadge } from '../components/StatusBadge';
+import { NavAttentionDot } from '../features/attention/NavAttentionDot';
 
 interface AppSidebarProps { isCollapsed: boolean; showCollapseControl: boolean; onToggleCollapsed: () => void; }
 
@@ -23,7 +24,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({ isCollapsed, showCollaps
           <h2 id={`sidebar-group-${group.key}`}>{group.label}</h2>
           {group.items.map((item) => {
             const Icon = item.icon;
-            return <NavLink className={({ isActive }) => `sidebar-nav-link${isActive ? ' is-active' : ''}`} end={item.end} key={item.to} to={item.to} aria-label={item.label}><Icon size={17} aria-hidden="true" /><span>{item.label}</span></NavLink>;
+            return <NavLink className={({ isActive }) => `sidebar-nav-link${isActive ? ' is-active' : ''}`} end={item.end} key={item.to} to={item.to} aria-label={item.label}><Icon size={17} aria-hidden="true" /><span>{item.label}</span>{item.attention ? <NavAttentionDot scope={item.attention} /> : null}</NavLink>;
           })}
         </section>
       ))}

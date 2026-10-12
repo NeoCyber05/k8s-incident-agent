@@ -1,5 +1,6 @@
 export type AlertStatus = 'FIRING' | 'RESOLVED';
 export type Severity = 'critical' | 'warning' | 'info';
+import type { LlmExecutionSnapshot } from '../features/llm/types';
 
 export interface Alert {
   id: string;
@@ -17,12 +18,37 @@ export interface Alert {
   version: number;
 }
 
+export interface CausalLink {
+  from_node: string;
+  to_node: string;
+  mechanism: string;
+  evidence_ids: string[];
+}
+
 export interface RootCause {
   rank: number;
   title: string;
   explanation: string;
   confidence: number;
   evidence_ids: string[];
+  service?: string | null;
+  causal_chain?: CausalLink[];
+}
+
+export type HypothesisStatus = 'VALIDATED' | 'INCONCLUSIVE' | 'INVALIDATED';
+
+export interface Hypothesis {
+  id: string;
+  parent_id?: string | null;
+  title: string;
+  service?: string | null;
+  status: HypothesisStatus;
+  confidence: number;
+  rationale: string;
+  supporting_evidence_ids: string[];
+  counter_evidence_ids: string[];
+  missing_information: string[];
+  root_cause_rank?: number | null;
 }
 
 export interface SuggestedAction {
@@ -94,6 +120,7 @@ export interface RcaReport {
   agent_thoughts?: string[];
   tool_calls?: ToolCall[];
   trace_events?: TraceEvent[];
+  hypotheses?: Hypothesis[];
   created_at: string;
 }
 
@@ -103,6 +130,7 @@ export interface RcaRun {
   state: 'QUEUED' | 'COLLECTING_CONTEXT' | 'ANALYZING' | 'COMPLETED' | 'FAILED' | 'INSUFFICIENT_DATA';
   provider?: string;
   model?: string;
+  llm_execution?: LlmExecutionSnapshot | null;
   started_at: string;
   completed_at?: string;
   error_code?: string;
@@ -270,6 +298,7 @@ export interface LabSuite {
   name: string;
   description: string;
   scenario_count: number;
+  domain?: LabDomain;
 }
 
 export interface LabScenarioMetadata {
@@ -284,6 +313,35 @@ export interface LabScenarioMetadata {
   phase: string;
 }
 
+export type LabDomain = 'cloud' | 'iot';
+export type LabRuntimeKind = 'aiopslab' | 'its_simulator';
+export type LabTargetKind = 'application' | 'cabinet' | 'uplink' | 'device' | 'collector';
+
+export interface LabTargetRef {
+  kind: LabTargetKind;
+  node_id?: string | null;
+  device_type?: string | null;
+  site_id?: string | null;
+  metric?: string | null;
+}
+
+export interface LabScenarioExplanation {
+  context: string;
+  normal_behavior: string;
+  injected_change: string;
+  expected_sequence: string[];
+  evidence_to_watch: string[];
+  recovery_steps: string[];
+  success_criteria: string[];
+}
+
+export interface LabPredictionRef {
+  monitor_id?: string | null;
+  algorithm: 'robust_linear' | 'predict_linear';
+  limit: number;
+  horizon_seconds: number;
+}
+
 export interface LabScenario {
   suite_id: string;
   scenario_id: string;
@@ -292,6 +350,62 @@ export interface LabScenario {
   signal_family: string;
   log_type?: string | null;
   application_id?: string | null;
+  domain?: LabDomain;
+  runtime_kind?: LabRuntimeKind;
+  target_ref?: LabTargetRef | null;
+  explanation?: LabScenarioExplanation | null;
+  expected_alert_names?: string[];
+  simulator_scenario?: string | null;
+  prediction_ref?: LabPredictionRef | null;
+}
+
+export interface LabCheckResult {
+  key: string;
+  met: boolean;
+  message: string;
+}
+
+export interface LabReadinessResult {
+  ready: boolean;
+  checks: LabCheckResult[];
+}
+
+export interface LabObservedSample {
+  key: string;
+  value: number | null;
+  observed_at: string | null;
+  source: string;
+  normal: boolean | null;
+}
+
+export interface LabObservationSnapshot {
+  captured_at: string;
+  samples: LabObservedSample[];
+  complete: boolean;
+  normal: boolean;
+}
+
+export interface LabRuntimeReceipt {
+  run_id: string;
+  generation: string;
+  phase: string;
+  mutation_attempted: boolean;
+  mutation_confirmed: boolean;
+  recovery_confirmed: boolean;
+  fault_started_at: string | null;
+  recovered_at: string | null;
+  sim_seconds: number | null;
+  failure_code: string | null;
+}
+
+export type LabProgressStatus = 'pending' | 'observed' | 'failed' | 'insufficient_data';
+
+export interface LabProgressEvent {
+  key: string;
+  status: LabProgressStatus;
+  at: string | null;
+  explanation: string;
+  evidence_refs: string[];
 }
 
 export interface LabApplication {
@@ -417,12 +531,59 @@ export interface LabReadiness {
   code: string | null;
 }
 
+/** Response shape for GET /api/v1/lab/readiness?domain=&suite_id=&scenario_id=. */
+export interface LabScenarioReadiness {
+  ready: boolean;
+  checks: LabCheckResult[];
+}
+
+export interface LabRunObservations {
+  baseline: LabObservationSnapshot | null;
+  current: LabObservationSnapshot | null;
+  recovery: LabObservationSnapshot[];
+}
+
+export interface LabPredictionEvidence {
+  algorithm: string;
+  monitor_id?: string | null;
+  config_version?: string | null;
+  model_version?: string | null;
+  entity_id: string;
+  evaluated_at: string;
+  data_status?: string | null;
+  quality_reason?: string | null;
+  observed?: number | null;
+  limit: number;
+  slope_per_second?: number | null;
+  central_eta_seconds?: number | null;
+  bound_eta_seconds?: number | null;
+  prediction_at_horizon?: number | null;
+  prediction_lower?: number | null;
+  prediction_upper?: number | null;
+  hindcast_origin_count?: number | null;
+  hindcast_error_q90?: number | null;
+  evidence_ref?: string | null;
+}
+
 export interface LabRun {
   run_id: string;
   suite_id: string;
   scenario_id: string;
+  domain?: LabDomain;
+  runtime_kind?: LabRuntimeKind;
+  target_kind?: LabTargetKind | null;
+  target_id?: string | null;
+  // Cloud-only legacy identity; always a non-empty string for cloud runs
+  // today, but nullable server-side for IoT runs (see lab/models.py).
   application_id: string;
   namespace: string;
+  affected_node_ids?: string[];
+  expected_alert_names?: string[];
+  scope_key?: string;
+  idempotency_key?: string | null;
+  revision?: number;
+  hold_for_demo?: boolean;
+  demo_hold_seconds?: number;
   telemetry_source: string;
   environment: string;
   execution_mode: string;
@@ -430,10 +591,20 @@ export interface LabRun {
   recovery_status: string;
   failure_code?: string | null;
   alert_id?: string | null;
+  linked_alert_ids?: string[];
   rca_run_id?: string | null;
   manual_investigation?: boolean;
   manual_hold_seconds?: number;
   recovery_requested?: boolean;
+  baseline_observation?: LabObservationSnapshot | null;
+  current_observation?: LabObservationSnapshot | null;
+  recovery_observations?: LabObservationSnapshot[];
+  progress_events?: LabProgressEvent[];
+  /** Typed, browser-safe additions on top of the legacy fields above. */
+  progress?: LabProgressEvent[];
+  observations?: LabRunObservations;
+  prediction_evidence?: LabPredictionEvidence | null;
+  actual_limit_crossed_at?: string | null;
   created_at: string;
   updated_at: string;
   transitions: { state: string; at: string }[];
@@ -449,6 +620,9 @@ export interface StartLabRunRequest {
   scenario_id: string;
   environment?: string;
   manual_investigation?: boolean;
+  idempotency_key?: string;
+  hold_for_demo?: boolean;
+  demo_hold_seconds?: number;
 }
 
 export interface TargetEndpoint {

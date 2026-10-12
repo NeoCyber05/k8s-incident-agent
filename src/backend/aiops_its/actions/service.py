@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any, Iterable, Mapping
+from typing import Any, Iterable, Mapping, Union
 
-from sqlalchemy.ext.asyncio import AsyncSession
+from pymongo.asynchronous.database import AsyncDatabase
+AsyncSession = Any
 
 from aiops_its.actions.domain import (
     ActionFailureCode,
@@ -30,7 +31,7 @@ class PreconditionGateway:
 class ActionService:
     def __init__(
         self,
-        session: AsyncSession,
+        session: Union[AsyncSession, AsyncDatabase],
         *,
         registry: ActionRegistry | None = None,
         policy: ActionPolicy | None = None,

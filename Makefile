@@ -1,4 +1,4 @@
-.PHONY: help install test test-unit test-integration test-e2e test-web up down logs verify demo benchmark-aiopslab benchmark-its benchmark-its-smoke
+.PHONY: help install test test-unit test-integration test-e2e test-web mongo-up test-mongo up down logs verify demo benchmark-aiopslab benchmark-its benchmark-its-smoke benchmark-iot
 
 help:
 	@echo "AIOps Development Commands:"
@@ -24,6 +24,12 @@ test-integration:
 
 test-e2e:
 	uv run pytest tests/e2e -q
+
+mongo-up:
+	docker compose -f infra/local/compose.yaml up -d --wait mongodb
+
+test-mongo:
+	REQUIRE_MONGO=1 uv run pytest -m mongo -q
 
 test-web:
 	pnpm --dir src/web test --run
@@ -56,3 +62,6 @@ benchmark-its:
 
 benchmark-its-smoke:
 	uv run python scripts/run_its_benchmark.py --suite smoke
+
+benchmark-iot:
+	uv run python scripts/run_its_benchmark.py --suite iot

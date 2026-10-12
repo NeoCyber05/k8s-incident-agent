@@ -105,6 +105,10 @@ class SeriesStore:
 
     def prometheus_vector(self, query: str) -> list[dict[str, Any]]:
         """Answer ``{__name__=~"a|b",site="x"}`` selectors; anything else is an empty vector."""
+        query = query.strip()
+        timestamp_query = query.startswith("timestamp(") and query.endswith(")")
+        if timestamp_query:
+            query = query[len("timestamp("):-1].strip()
         if not query.lstrip().startswith("{"):
             return []
         names_match = _NAMES_RE.search(query)
@@ -117,7 +121,8 @@ class SeriesStore:
                 continue
             if site is not None and sample.labels.get("site") != site:
                 continue
-            result.append({"metric": {"__name__": sample.name, **sample.labels}, "value": [self.now, repr(sample.value)]})
+            value = self.now if timestamp_query else sample.value
+            result.append({"metric": {"__name__": sample.name, **sample.labels}, "value": [self.now, repr(value)]})
         return result
 
     def transport(self) -> httpx.MockTransport:

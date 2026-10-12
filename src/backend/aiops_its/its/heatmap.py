@@ -7,11 +7,8 @@ from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from aiops_its.alerts.persistence import AlertRecordModel
 from aiops_its.its.topology import Topology
+from aiops_its.platform_kernel.mongo import get_mongo_database
 
 MAX_ALERT_ROWS = 5000
 
@@ -43,13 +40,15 @@ def aggregate_failures(topology: Topology, alert_labels: Iterable[Mapping[str, A
     return points
 
 
-async def failure_heatmap(session: AsyncSession, topology: Topology, *, hours: int) -> dict[str, Any]:
+async def failure_heatmap(db: Any, topology: Topology, *, hours: int) -> dict[str, Any]:
     """Failure heatmap points for ITS nodes over the trailing ``hours`` window."""
     since = datetime.now(timezone.utc) - timedelta(hours=hours)
-    rows = await session.scalars(
-        select(AlertRecordModel.labels)
-        .where(AlertRecordModel.starts_at >= since)
-        .order_by(AlertRecordModel.starts_at.desc())
-        .limit(MAX_ALERT_ROWS)
-    )
-    return {"window_hours": hours, "points": aggregate_failures(topology, rows.all())}
+
+    mongo_db = db if hasattr(db, "alerts") else get_mongo_database()
+    cursor = mongo_db.alerts.find(
+        {"starts_at": {"$gte": since}},
+        {"labels": 1},
+    ).sort("starts_at", -1).limit(MAX_ALERT_ROWS)
+
+    labels_list = [d.get("labels", {}) async for d in cursor]
+    return {"window_hours": hours, "points": aggregate_failures(topology, labels_list)}

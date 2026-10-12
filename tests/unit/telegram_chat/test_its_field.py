@@ -49,6 +49,11 @@ def callbacks(reply_markup):
         ("nav:itsask:FIBER-NTS-01", CallbackKind.ITS),
         ("nav:its:../etc", CallbackKind.UNKNOWN),
         ("nav:its:", CallbackKind.UNKNOWN),
+        ("inc:fix:12345678-1234-5678-1234-567812345678", CallbackKind.INCIDENT_QUICK),
+        ("inc:advise:12345678-1234-5678-1234-567812345678", CallbackKind.INCIDENT_QUICK),
+        ("inc:rca:12345678-1234-5678-1234-567812345678", CallbackKind.INCIDENT_QUICK),
+        ("inc:drop:12345678-1234-5678-1234-567812345678", CallbackKind.UNKNOWN),
+        ("inc:fix:not-a-uuid", CallbackKind.UNKNOWN),
     ],
 )
 def test_its_callbacks_are_classified(data, kind):
@@ -63,7 +68,7 @@ def test_command_center_shows_its_button_only_when_enabled():
 async def test_overview_lists_sites_and_failing_nodes():
     view = await views(power_outage()).overview()
 
-    assert "Ngã Tư Sở" in view.text and "0/3 thiết bị hoạt động" in view.text
+    assert "Ngã Tư Sở" in view.text and "0/12 thiết bị hoạt động" in view.text
     assert "Ngã Tư Vọng" in view.text
     # Infrastructure first: the cabinet explains its devices.
     assert view.text.index("CB-01") < view.text.index("CAM-01")

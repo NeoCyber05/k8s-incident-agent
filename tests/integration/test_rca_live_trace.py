@@ -1,19 +1,12 @@
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from aiops_its.platform_kernel import live_events
-from aiops_its.platform_kernel.database import Base
 from aiops_its.rca.live_trace import LiveTraceWriter, RcaTraceRepository
 from aiops_its.rca.trace import TraceEventDraft, TraceEventKind, TraceEventStatus, TraceRecorder
 
 
 @pytest.fixture
-async def factory():
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    yield async_sessionmaker(engine, expire_on_commit=False)
-    await engine.dispose()
+def factory(mongo_session_factory):
+    return mongo_session_factory
 
 
 def draft(phase: str) -> TraceEventDraft:
@@ -21,9 +14,7 @@ def draft(phase: str) -> TraceEventDraft:
 
 
 @pytest.mark.asyncio
-async def test_each_recorded_step_is_persisted_and_published_immediately(factory):
-    published = []
-    live_events.set_local_dispatch(lambda event, payload: published.append((event, payload["sequence"])))
+async def test_each_recorded_step_is_persisted_and_published_immediately(factory, mongo_db):
     writer = LiveTraceWriter(factory, run_id="run-1", alert_id="alert-1")
     await writer.reset()
     recorder = TraceRecorder(on_record=writer.enqueue)
@@ -35,8 +26,10 @@ async def test_each_recorded_step_is_persisted_and_published_immediately(factory
     async with factory() as session:
         stored = await RcaTraceRepository(session).list_for_run("run-1")
     assert [event["phase"] for event in stored] == ["collect_context", "rank_root_causes"]
-    assert published == [("rca.trace", 1), ("rca.trace", 2)]
-    live_events.set_local_dispatch(None)
+    # On MongoDB live UI events go through the outbox that the change-stream relay tails.
+    outbox = await mongo_db.outbox_events.find({"topic": "live.rca.trace"}).sort("created_at", 1).to_list(None)
+    assert [doc["payload"]["sequence"] for doc in outbox] == [1, 2]
+    assert {doc["payload"]["run_id"] for doc in outbox} == {"run-1"}
 
 
 @pytest.mark.asyncio
@@ -67,26 +60,20 @@ async def test_writer_failure_never_breaks_the_rca_run(factory):
     await broken.drain()  # must not raise
 
 
-def test_trace_endpoint_returns_live_steps_in_order(tmp_path):
-    import asyncio
-    from fastapi.testclient import TestClient
+@pytest.mark.asyncio
+async def test_trace_endpoint_returns_live_steps_in_order(mongo_db):
+    import httpx
     from aiops_its.apps.api import create_app
 
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+    writer = LiveTraceWriter(mongo_db, run_id="run-9", alert_id="alert-9")
+    recorder = TraceRecorder(on_record=writer.enqueue)
+    recorder.record(draft("collect_context"))
+    recorder.record(draft("analyze"))
+    await writer.drain()
 
-    async def seed():
-        async with engine.begin() as connection:
-            await connection.run_sync(Base.metadata.create_all)
-        writer = LiveTraceWriter(factory, run_id="run-9", alert_id="alert-9")
-        recorder = TraceRecorder(on_record=writer.enqueue)
-        recorder.record(draft("collect_context"))
-        recorder.record(draft("analyze"))
-        await writer.drain()
-
-    asyncio.run(seed())
-    with TestClient(create_app(session_factory=factory)) as client:
-        response = client.get("/api/v1/rca-runs/run-9/trace")
+    app = create_app(db=mongo_db)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get("/api/v1/rca-runs/run-9/trace")
 
     assert response.status_code == 200
     assert [item["phase"] for item in response.json()["items"]] == ["collect_context", "analyze"]

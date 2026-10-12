@@ -14,7 +14,8 @@ def setup_tracing(
     service_name: str, environment: str, *, span_processor: SpanProcessor | None = None
 ) -> trace.Tracer:
     provider = TracerProvider(
-        resource=Resource.create({"service.name": service_name, "deployment.environment": environment})
+        resource=Resource.create({"service.name": service_name, "deployment.environment": environment,
+                                  "service.namespace": "development", "cloud.application": "aiops-its-local"})
     )
     if span_processor is None:
         endpoint = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT")

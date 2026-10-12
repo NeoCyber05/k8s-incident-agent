@@ -16,7 +16,7 @@ from aiops_its.its.topology import default_topology_path, load_topology
 
 @pytest.fixture(scope="module")
 def topology():
-    return load_topology(default_topology_path())
+    return load_topology(default_topology_path(), profile='small')
 
 
 @pytest.fixture(scope="module")

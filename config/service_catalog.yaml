@@ -12,6 +12,7 @@ applications:
         namespaces: [development]
     services:
       sample-service:
+        cloud: {job: sample-service, instance: 'sample-service:8000'}
         aliases: [sample-service, sample]
         kind: http
         workloads:
@@ -36,6 +37,7 @@ applications:
           request_error_rate: [http_requests_5xx_rate]
           request_latency: [http_request_p95_latency]
       aiops-its-api:
+        cloud: {job: aiops-its-api, instance: 'aiops-its-api:8000'}
         aliases: [aiops-its-api, backend, api]
         kind: http
         workloads:
@@ -63,6 +65,28 @@ applications:
                   templates: [error_logs, timeout_logs]
                   priority: 10
 
+      rca-worker:
+        kind: worker
+        cloud: {optional: true, job: aiops-its-rca-worker, instance: 'aiops-its-rca-worker:9101', display_name: RCA Worker}
+      notification-worker:
+        kind: worker
+        cloud: {optional: true, job: aiops-its-notification-worker, instance: 'aiops-its-notification-worker:9102'}
+      telegram-worker:
+        kind: worker
+        cloud: {optional: true, job: aiops-its-telegram-worker, instance: 'aiops-its-telegram-chat-worker:9103'}
+      smart-alert-worker:
+        kind: worker
+        cloud: {optional: true, job: its-smart-alerting, instance: 'its-smart-alert-worker:9107'}
+      its-simulator:
+        kind: field_gateway
+        cloud: {optional: true, job: its-devices, instance: 'its-simulator:9105'}
+      postgres: {kind: database}
+      mongo: {kind: database}
+      prometheus: {kind: telemetry}
+      alertmanager: {kind: telemetry}
+      loki: {kind: telemetry}
+      tempo: {kind: telemetry}
+      alloy: {kind: collector}
   # AIOpsLab application descriptors. Service names are discovered at runtime
   # from the namespace, so no application-specific graph code is required.
   hotel-reservation:

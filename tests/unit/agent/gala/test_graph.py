@@ -8,12 +8,10 @@ import pytest
 from aiops_its.agent.gala.bundles import build_diagnostic_bundle
 from aiops_its.agent.gala.config import GalaConfig
 from aiops_its.agent.gala.graph import (
-    run_graph_guided_investigation,
     synthesize_result,
 )
 from aiops_its.agent.gala.models import (
     DependencyGraph,
-    DiagnosticBundle,
     EdgeObservation,
     FusionCandidate,
     IncidentSnapshot,
@@ -23,7 +21,6 @@ from aiops_its.agent.gala.models import (
 )
 from aiops_its.rca.providers import (
     FakeStructuredProvider,
-    StructuredCompletion,
     StructuredLlmProvider,
 )
 from aiops_its.rca.schemas import RcaAnalysisResult
@@ -38,15 +35,15 @@ def _key(name: str) -> ServiceKey:
     )
 
 
-def _cand(name: str, rank: int, score: float = 0.5) -> FusionCandidate:
+def _cand(name: str, rank: int, score: float = 0.5, confidence: float = 0.5) -> FusionCandidate:
     return FusionCandidate(
         service=_key(name),
         rank=rank,
         score=score,
         modality_agreement=1.0,
         mean_percentile=1.0,
-        evidence_ids=(f"ev-gala-localization-{name}",),
-        confidence=0.5,
+        evidence_ids=(f"ev-metric-{name}",),
+        confidence=confidence,
     )
 
 
@@ -97,22 +94,6 @@ def _graph() -> DependencyGraph:
     )
 
 
-def _top3_sharing_geo() -> tuple[FusionCandidate, ...]:
-    return (
-        _cand("frontend", 1),
-        _cand("search", 2),
-        _cand("profile", 3),
-    )
-
-
-def _bundles():
-    snap = _snapshot()
-    g = _graph()
-    def get_bundle(service: ServiceKey) -> DiagnosticBundle:
-        return build_diagnostic_bundle(snap, service, graph=g)
-    return get_bundle
-
-
 def _memory() -> InvestigationMemory:
     return InvestigationMemory(
         findings=(
@@ -121,7 +102,7 @@ def _memory() -> InvestigationMemory:
                 confidence=0.8,
                 evidence_summary="Geo database exhausted connections",
                 causal_hypothesis="Connection pool exhausted on database",
-                supporting_evidence_ids=("ev-gala-localization-geo",),
+                supporting_evidence_ids=("ev-geo-db-conn-1",),
                 counter_evidence_ids=(),
                 missing_information=(),
                 next_neighbor_ids=(),
@@ -129,7 +110,7 @@ def _memory() -> InvestigationMemory:
             ),
         ),
         evaluated_services=(_key("geo"),),
-        evidence_ids=("ev-gala-localization-geo",),
+        evidence_ids=("ev-geo-db-conn-1",),
         quality_flags=(),
         input_tokens=100,
         output_tokens=50,
@@ -142,22 +123,6 @@ class AlwaysInvalidCitationProvider(FakeStructuredProvider):
 
 
 @pytest.mark.asyncio
-async def test_branches_share_global_evaluation_memory() -> None:
-    # 3 branches investigating frontend, search, profile all point to "geo"
-    # When branches investigate neighbors, "geo" should only be evaluated ONCE.
-    provider = FakeStructuredProvider(confidence=0.2)  # < 0.6 so it explores neighbors
-    memory = await run_graph_guided_investigation(
-        _top3_sharing_geo(),
-        _graph(),
-        _bundles(),
-        provider,
-        GalaConfig(agent_concurrency=3, max_investigated_nodes=12),
-    )
-    assert provider.services.count("geo") == 1
-    assert len(memory.findings) <= 12
-
-
-@pytest.mark.asyncio
 async def test_unknown_citation_retries_then_uses_deterministic_fallback() -> None:
     bundle = build_diagnostic_bundle(_snapshot(), _key("geo"))
     result = await synthesize_result(
@@ -167,21 +132,142 @@ async def test_unknown_citation_retries_then_uses_deterministic_fallback() -> No
         GalaConfig(synthesis_attempts=2),
     )
     assert len(result.root_causes) >= 1
-    assert result.root_causes[0].evidence_ids == ["ev-gala-localization-geo"]
+    assert len(result.root_causes[0].evidence_ids) >= 1
+    assert all(not eid.startswith("ev-gala-localization-") for eid in result.root_causes[0].evidence_ids)
     assert len(result.summary) <= 500
 
 
-@pytest.mark.asyncio
-async def test_high_confidence_stops_branch_investigation() -> None:
-    # Provider returns confidence 0.85 (>= 0.6 pruning threshold)
-    provider = FakeStructuredProvider(confidence=0.85)
-    memory = await run_graph_guided_investigation(
-        (_cand("frontend", 1),),
-        _graph(),
-        _bundles(),
-        provider,
-        GalaConfig(),
+def test_citation_gate_rejects_fake_id() -> None:
+    from aiops_its.agent.gala.graph import validate_strict_citations, DirectSynthesisOutput, DirectRootCause
+
+    cands = (_cand("geo", 1),)
+    allowed = {"ev-valid-metric-1"}
+
+    # 1. Fake evidence ID
+    out_fake = DirectSynthesisOutput(
+        summary="Test",
+        root_causes=[
+            DirectRootCause(
+                rank=1,
+                service="geo",
+                title="Fault in geo",
+                explanation="Geo has high latency",
+                confidence=0.8,
+                evidence_ids=["ev-fake-id-not-in-bundle"],
+            )
+        ],
     )
-    # Since confidence >= 0.6, it shouldn't explore "geo"
-    assert "geo" not in provider.services
-    assert len(memory.findings) == 1
+    valid, err = validate_strict_citations(out_fake, allowed, cands)
+    assert not valid
+    assert "not in allowed evidence" in str(err)
+
+    # 2. Runbook evidence cited in root cause
+    out_runbook = DirectSynthesisOutput(
+        summary="Test",
+        root_causes=[
+            DirectRootCause(
+                rank=1,
+                service="geo",
+                title="Fault in geo",
+                explanation="Geo has high latency",
+                confidence=0.8,
+                evidence_ids=["ev-runbook-restart-pod"],
+            )
+        ],
+    )
+    valid, err = validate_strict_citations(out_runbook, allowed | {"ev-runbook-restart-pod"}, cands, runbook_evidence_ids={"ev-runbook-restart-pod"})
+    assert not valid
+    assert "runbook evidence" in str(err)
+
+    # 3. Root cause service not in Top-3 candidates
+    out_wrong_service = DirectSynthesisOutput(
+        summary="Test",
+        root_causes=[
+            DirectRootCause(
+                rank=1,
+                service="unknown-service",
+                title="Fault in unknown",
+                explanation="Unknown failure",
+                confidence=0.8,
+                evidence_ids=["ev-valid-metric-1"],
+            )
+        ],
+    )
+    valid, err = validate_strict_citations(out_wrong_service, allowed, cands)
+    assert not valid
+    assert "not in Top-3" in str(err)
+
+
+def test_fallback_deterministic() -> None:
+    from aiops_its.agent.gala.graph import create_deterministic_fallback
+
+    bundle = build_diagnostic_bundle(_snapshot(), _key("geo"))
+    cand = FusionCandidate(
+        service=_key("geo"),
+        rank=1,
+        score=0.67,
+        modality_agreement=1.0,
+        mean_percentile=1.0,
+        confidence=0.67,  # Algorithmic confidence
+        evidence_ids=("ev-geo-metric-cpu",),
+    )
+    fallback = create_deterministic_fallback(bundle, [cand], allowed_evidence={"ev-geo-metric-cpu"})
+    assert fallback.overall_confidence == 0.67
+    assert fallback.root_causes[0].confidence == 0.67
+    assert fallback.root_causes[0].evidence_ids == ["ev-geo-metric-cpu"]
+    assert all(not eid.startswith("ev-gala-localization-") for eid in fallback.root_causes[0].evidence_ids)
+    assert all(not eid.startswith("ev-runbook") for eid in fallback.root_causes[0].evidence_ids)
+
+
+class _FixedSynthesisProvider:
+    def __init__(self, output) -> None:
+        self.output = output
+
+    async def complete_structured(self, *, messages, response_model, temperature, timeout_seconds):
+        from aiops_its.rca.providers import StructuredCompletion
+
+        return StructuredCompletion(value=self.output, input_tokens=1, output_tokens=1)
+
+
+@pytest.mark.asyncio
+async def test_agent_found_neighbor_root_cause_outside_top_k_is_accepted() -> None:
+    from aiops_its.agent.gala.models import SynthesisOutput
+
+    # geo was reached by an agent from candidate frontend; it is not itself a top-k candidate.
+    bundle = build_diagnostic_bundle(_snapshot(), _key("frontend"))
+    output = SynthesisOutput(
+        summary="geo connection pool exhausted",
+        root_cause_services=["geo"],
+        confidence=0.8,
+        supporting_evidence_ids=["ev-geo-db-conn-1"],
+    )
+    result = await synthesize_result(
+        _memory(),
+        bundle,
+        _FixedSynthesisProvider(output),
+        GalaConfig(),
+        top_candidates=(_cand("frontend", 1),),
+    )
+    assert not any("Deterministic fallback" in step for step in result.reasoning_steps)
+    assert result.root_causes[0].title == "Root cause in service geo"
+
+
+def test_citation_gate_accepts_extra_root_services() -> None:
+    from aiops_its.agent.gala.graph import validate_strict_citations, DirectSynthesisOutput, DirectRootCause
+
+    out = DirectSynthesisOutput(
+        summary="Test",
+        root_causes=[
+            DirectRootCause(
+                rank=1,
+                service="geo",
+                title="Fault in geo",
+                explanation="Geo pool exhausted",
+                confidence=0.8,
+                evidence_ids=["ev-valid-metric-1"],
+            )
+        ],
+    )
+    cands = (_cand("frontend", 1),)
+    assert validate_strict_citations(out, {"ev-valid-metric-1"}, cands)[0] is False
+    assert validate_strict_citations(out, {"ev-valid-metric-1"}, cands, extra_root_services={"geo"})[0] is True

@@ -64,6 +64,7 @@ class MetricSpec:
     critical: float
     sim_normal: tuple[float, float] | None = None
     sim_fault: tuple[float, float] | None = None
+    meaning: Literal["device_health", "environment"] = "device_health"
 
     def _worse(self, value: float, limit: float) -> bool:
         return value > limit if self.direction == "above" else value < limit
@@ -83,6 +84,7 @@ class MetricSpec:
             "direction": self.direction,
             "warning": self.warning,
             "critical": self.critical,
+            "meaning": self.meaning,
         }
         sim = {}
         if self.sim_normal is not None:
@@ -150,6 +152,9 @@ def _metric(code: str, raw: Any) -> MetricSpec:
         raise TopologyConfigurationError(f"{where}: direction must be 'above' or 'below'")
     warning = _number(raw.get("warning"), f"{where}.warning")
     critical = _number(raw.get("critical"), f"{where}.critical")
+    meaning = raw.get("meaning", "device_health")
+    if meaning not in ("device_health", "environment"):
+        raise TopologyConfigurationError(f"{where}.meaning must be device_health or environment")
     if (direction == "above" and warning > critical) or (direction == "below" and warning < critical):
         raise TopologyConfigurationError(f"{where}: warning must not be worse than critical")
     sim = raw.get("sim") or {}
@@ -164,6 +169,7 @@ def _metric(code: str, raw: Any) -> MetricSpec:
         critical=critical,
         sim_normal=_range(sim.get("normal"), f"{where}.sim.normal"),
         sim_fault=_range(sim.get("fault"), f"{where}.sim.fault"),
+        meaning=meaning,
     )
 
 

@@ -2,13 +2,11 @@ from __future__ import annotations
 
 import httpx
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from aiops_its.actions.domain import ActionProposalSource, TargetRef
 from aiops_its.actions.service import ActionService, PreconditionGateway
 from aiops_its.apps.api import create_app
 from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.database import Base
 
 import aiops_its.actions.models  # noqa: F401
 
@@ -31,12 +29,9 @@ def operator_headers():
 
 
 @pytest.fixture
-async def client_and_request(monkeypatch):
+async def client_and_request(mongo_session_factory, monkeypatch):
     monkeypatch.setattr(settings, "ACTIONS_OPERATOR_TOKEN", TOKEN)
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+    factory = mongo_session_factory
     async with factory() as session:
         service = ActionService(session, precondition_gateway=FixedPreconditions())
         request = await service.propose(
@@ -51,7 +46,6 @@ async def client_and_request(monkeypatch):
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         yield client, request
-    await engine.dispose()
 
 
 @pytest.mark.asyncio

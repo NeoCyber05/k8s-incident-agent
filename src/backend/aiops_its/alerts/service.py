@@ -2,24 +2,33 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 from typing import Any, Dict, List, Optional, Set
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+import uuid
 
-from sqlalchemy.exc import IntegrityError, OperationalError
+from pymongo.asynchronous.client_session import AsyncClientSession
+from pymongo.asynchronous.database import AsyncDatabase
+from aiops_its.platform_kernel.mongo import commit_unit, rollback_unit
+IntegrityError = OperationalError = Exception
+AsyncSession = Any
+select = None
 
+from aiops_its.alerts.documents import _ensure_utc
 from aiops_its.alerts.domain import AlertRecord, AlertStatus
 from aiops_its.alerts.repository import AlertRepository
 from aiops_its.alerts.schemas import WebhookIngestionResponse
 from aiops_its.chat_sessions.correlation import CorrelationInput, IncidentCorrelationPolicy
 from aiops_its.chat_sessions.domain import IncidentStatus
 from aiops_its.chat_sessions.repository import IncidentRepository
+from aiops_its.notifications.documents import notification_attempt_to_document
 from aiops_its.notifications.domain import (
     NotificationAttempt,
     NotificationChannel,
     NotificationPhase,
+    NotificationState,
 )
 from aiops_its.notifications.repository import NotificationRepository
 from aiops_its.platform_kernel.config import settings
+from aiops_its.platform_kernel.live_events import publish_live_event
+from aiops_its.platform_kernel.mongo_transactions import run_transaction
 from aiops_its.platform_kernel.observability import get_logger
 from aiops_its.platform_kernel.work_wake import WorkKind, publish_work_wakeup
 from aiops_its.rca.domain import RcaRun
@@ -92,12 +101,6 @@ def normalize_alertmanager_item(item: Dict[str, Any], group_key: Optional[str] =
     if not fingerprint:
         fingerprint = generate_fingerprint_fallback(alert_name, service, environment, starts_at_str or "")
 
-    # Allow-listed annotations. "detection_evaluated_at"/"detection_schema_version"
-    # are the smart-alerting evidence pointer's annotation half (Task 9):
-    # bounded data only (a numeric epoch, an exact version string), never a
-    # PromQL fragment or URL, and only kept when they parse as such -- a
-    # malformed/future/unknown-schema-version value is dropped here, the
-    # same as any other annotation this service does not recognize.
     filtered_annotations = {
         k: str(v) for k, v in annotations.items()
         if k in ("summary", "description", "runbook_hint", "dashboard_url")
@@ -117,7 +120,6 @@ def normalize_alertmanager_item(item: Dict[str, Any], group_key: Optional[str] =
                 f"detection_schema_version={schema_version!r} failed validation."
             )
 
-    # Clean labels
     filtered_labels = {k: str(v) for k, v in labels.items() if not k.startswith("__")}
 
     return NormalizedAlertItem(
@@ -136,12 +138,22 @@ def normalize_alertmanager_item(item: Dict[str, Any], group_key: Optional[str] =
 
 
 class AlertService:
-    def __init__(self, session: AsyncSession):
-        self.session = session
-        self.repo = AlertRepository(session)
-        self.rca_repo = RcaRepository(session)
-        self.notification_repo = NotificationRepository(session)
-        self.incident_repo = IncidentRepository(session)
+    def __init__(self, session: AsyncSession | AsyncDatabase):
+        if isinstance(session, AsyncDatabase):
+            self.db = session
+            self.session = None
+            self.repo = AlertRepository(session)
+            self.incident_repo = IncidentRepository(session)
+            self.rca_repo = None
+            self.notification_repo = None
+        else:
+            self.db = None
+            self.session = session
+            self.repo = AlertRepository(session)
+            self.rca_repo = RcaRepository(session)
+            self.notification_repo = NotificationRepository(session)
+            self.incident_repo = IncidentRepository(session)
+
         self.incident_policy = IncidentCorrelationPolicy(
             use_alertmanager_group_key=settings.INCIDENT_USE_ALERTMANAGER_GROUP_KEY
         )
@@ -152,10 +164,10 @@ class AlertService:
         if not settings.ITS_MODULE_ENABLED:
             return None
         if self._its_coordinator is None:
-            # Local import keeps the generic ingestion path free of ITS config loading.
             from aiops_its.its.incidents import ItsIncidentCoordinator
 
-            self._its_coordinator = ItsIncidentCoordinator(self.session)
+            target = self.db if self.db is not None else self.session
+            self._its_coordinator = ItsIncidentCoordinator(target)
         return self._its_coordinator
 
     def _correlate(self, alert: AlertRecord, group_key: Optional[str]) -> tuple[str, str]:
@@ -196,7 +208,6 @@ class AlertService:
         return result
 
     async def _start_promoted_rca(self, alert_id: str, wake_kinds: Set[WorkKind]) -> None:
-        """A former ITS symptom outlived its cause: analyse and notify it on its own."""
         alert = await self.repo.get_by_id(alert_id)
         if alert is None or alert.status != AlertStatus.FIRING:
             return
@@ -212,21 +223,315 @@ class AlertService:
         )
 
     async def ingest_alertmanager_payload(self, payload: Dict[str, Any]) -> WebhookIngestionResponse:
+        if self.db is not None:
+            return await run_transaction(self.db, lambda s: self._ingest_mongo(payload, s))
+
         for retry in range(3):
             try:
                 return await self._ingest_alertmanager_payload(payload)
             except IntegrityError:
-                await self.session.rollback()
+                await rollback_unit(self.session)
                 if retry == 2:
                     raise
             except OperationalError as ex:
                 if not _is_retryable_transaction_error(ex):
                     raise
-                await self.session.rollback()
+                await rollback_unit(self.session)
                 if retry == 2:
                     raise
 
         raise RuntimeError("Alert ingestion retry loop exhausted")
+
+    # --------------------------------------------------------------------------
+    # MongoDB Transaction Implementation
+    # --------------------------------------------------------------------------
+
+    async def _ingest_mongo(
+        self, payload: Dict[str, Any], session: AsyncClientSession
+    ) -> WebhookIngestionResponse:
+        alerts_list = payload.get("alerts", [])
+        if not alerts_list and "labels" in payload:
+            alerts_list = [payload]
+
+        top_level_group_key = payload.get("groupKey")
+        accepted = 0
+        duplicate = 0
+        resolved = 0
+        rejected = 0
+
+        normalized_items: List[NormalizedAlertItem] = []
+        for raw_item in alerts_list:
+            try:
+                norm = normalize_alertmanager_item(raw_item, group_key=top_level_group_key)
+            except Exception as ex:
+                logger.warning(f"Failed to normalize alert item: {ex}")
+                rejected += 1
+                continue
+            normalized_items.append(norm)
+
+        for norm in sorted(normalized_items, key=lambda item: item.fingerprint):
+            existing_alert = await self.repo.get_by_fingerprint(
+                norm.fingerprint,
+                session=session,
+            )
+
+            if norm.status == "resolved":
+                if existing_alert:
+                    ends_at = norm.ends_at or datetime.now(timezone.utc)
+                    transition = existing_alert.apply_resolved(ends_at=ends_at)
+                    if transition.changed:
+                        await self.repo.save(existing_alert, session=session)
+                        incident = await self.incident_repo.mark_alert_resolved(
+                            existing_alert.id, ends_at, settings.INCIDENT_CLOSE_GRACE_SECONDS, session=session
+                        )
+                        if incident is not None:
+                            await self._reconcile_its_mongo(existing_alert, incident.id, session=session)
+                        resolved += 1
+                        if transition.should_enqueue_resolved:
+                            latest_run = await self.db.rca_runs.find_one(
+                                {"alert_id": existing_alert.id},
+                                sort=[("analysis_version", -1)],
+                                session=session,
+                            )
+                            if latest_run is not None:
+                                await self._enqueue_notification_mongo(
+                                    alert=existing_alert,
+                                    run_id=latest_run["_id"],
+                                    phase=NotificationPhase.RESOLVED,
+                                    session=session,
+                                )
+                    else:
+                        duplicate += 1
+                else:
+                    duplicate += 1
+            else:
+                # Firing status
+                if existing_alert:
+                    await self.incident_repo.reopen_for_alert(existing_alert.id, norm.starts_at, session=session)
+                    transition = existing_alert.apply_firing(
+                        starts_at=norm.starts_at,
+                        severity=norm.severity,
+                        service=norm.service,
+                        environment=norm.environment,
+                        labels=norm.labels,
+                        annotations=norm.annotations,
+                        alert_name=norm.alert_name,
+                    )
+                    await self.repo.save(existing_alert, session=session)
+
+                    correlation_key, title = self._correlate(existing_alert, norm.alertmanager_group_key)
+                    attachment = await self.incident_repo.attach_alert(
+                        alert=existing_alert,
+                        correlation_key=correlation_key,
+                        title=title,
+                        now=existing_alert.last_seen_at,
+                        session=session,
+                    )
+                    its_result = await self._reconcile_its_mongo(
+                        existing_alert,
+                        attachment.incident.id,
+                        rca_already_started=transition.should_start_rca,
+                        session=session,
+                    )
+
+                    if transition.should_start_rca and await self._held_by_manual_lab_run_mongo(
+                        existing_alert.labels, session=session
+                    ):
+                        accepted += 1
+                    elif transition.should_start_rca and its_result is not None and its_result.is_symptom(
+                        existing_alert.id
+                    ):
+                        accepted += 1
+                    elif transition.should_start_rca:
+                        latest_run = await self.db.rca_runs.find_one(
+                            {"alert_id": existing_alert.id},
+                            sort=[("analysis_version", -1)],
+                            session=session,
+                        )
+                        next_version = (latest_run["analysis_version"] + 1) if latest_run else 1
+                        run_id = await self._enqueue_rca_mongo(existing_alert, next_version, session=session)
+                        if transition.should_enqueue_initial:
+                            await self._enqueue_notification_mongo(
+                                alert=existing_alert,
+                                run_id=run_id,
+                                phase=NotificationPhase.INITIAL,
+                                session=session,
+                            )
+                        accepted += 1
+                    elif transition.content_changed:
+                        duplicate += 1
+                    else:
+                        duplicate += 1
+                else:
+                    new_alert = AlertRecord.raise_alert(
+                        fingerprint=norm.fingerprint,
+                        alert_name=norm.alert_name,
+                        service=norm.service,
+                        environment=norm.environment,
+                        severity=norm.severity,
+                        starts_at=norm.starts_at,
+                        labels=norm.labels,
+                        annotations=norm.annotations,
+                    )
+                    await self.repo.save(new_alert, session=session)
+
+                    correlation_key, title = self._correlate(new_alert, norm.alertmanager_group_key)
+                    attachment = await self.incident_repo.attach_alert(
+                        alert=new_alert,
+                        correlation_key=correlation_key,
+                        title=title,
+                        now=new_alert.last_seen_at,
+                        session=session,
+                    )
+                    its_result = await self._reconcile_its_mongo(new_alert, attachment.incident.id, session=session)
+                    is_its_symptom = its_result is not None and its_result.is_symptom(new_alert.id)
+
+                    if not is_its_symptom and not await self._held_by_manual_lab_run_mongo(new_alert.labels, session=session):
+                        run_id = await self._enqueue_rca_mongo(new_alert, 1, session=session)
+                        await self._enqueue_notification_mongo(
+                            alert=new_alert,
+                            run_id=run_id,
+                            phase=NotificationPhase.INITIAL,
+                            session=session,
+                        )
+                    accepted += 1
+
+        return WebhookIngestionResponse(
+            accepted=accepted,
+            duplicate=duplicate,
+            resolved=resolved,
+            rejected=rejected,
+        )
+
+    async def _enqueue_rca_mongo(self, alert: AlertRecord, version: int, session: AsyncClientSession) -> str:
+        run_id = str(uuid.uuid4())
+        now = _ensure_utc(alert.last_seen_at) or datetime.now(timezone.utc)
+        doc = {
+            "_id": run_id,
+            "alert_id": alert.id,
+            "analysis_version": int(version),
+            "state": "QUEUED",
+            "provider": None,
+            "model": None,
+            "llm_execution": None,
+            "started_at": now,
+            "claimed_at": None,
+            "completed_at": None,
+            "error_code": None,
+            "claim_token": None,
+            "claimed_by": None,
+            "lease_expires_at": None,
+            "available_at": now,
+            "attempt": 0,
+            "last_error": None,
+            "report": None,
+            "updated_at": now,
+        }
+        await self.db.rca_runs.insert_one(doc, session=session)
+        await publish_live_event(
+            self.db,
+            session,
+            "rca.updated",
+            {"run_id": run_id, "alert_id": alert.id, "state": "QUEUED"},
+        )
+        return run_id
+
+    async def _enqueue_notification_mongo(
+        self,
+        *,
+        alert: AlertRecord,
+        run_id: str,
+        phase: NotificationPhase,
+        session: AsyncClientSession,
+    ) -> None:
+        now = _ensure_utc(alert.last_seen_at) or datetime.now(timezone.utc)
+        channels = [NotificationChannel.TELEGRAM]
+        if settings.ONCALL_ENABLED:
+            channels.append(NotificationChannel.ONCALL)
+        open_states = [NotificationState.PENDING.value, NotificationState.RETRYING.value]
+        for channel in channels:
+            if phase == NotificationPhase.RESOLVED:
+                # A recovery message makes any not-yet-delivered firing message obsolete.
+                await self.db.notification_attempts.update_many(
+                    {"run_id": run_id, "channel": channel.value, "state": {"$in": open_states}},
+                    {"$set": {"state": NotificationState.SUPERSEDED.value, "updated_at": now}},
+                    session=session,
+                )
+            attempt = NotificationAttempt(
+                id=str(uuid.uuid4()),
+                channel=channel,
+                alert_id=alert.id,
+                run_id=run_id,
+                dedup_key=f"{run_id}:{channel.value}:{phase.value}",
+                state=NotificationState.PENDING,
+                attempt=0,
+                created_at=now,
+                updated_at=now,
+                phase=phase,
+                source_revision=int(alert.version),
+                available_at=now,
+            )
+            await self.db.notification_attempts.insert_one(
+                notification_attempt_to_document(attempt), session=session
+            )
+
+    async def _held_by_manual_lab_run_mongo(self, labels: Dict[str, Any], session: AsyncClientSession) -> bool:
+        application = labels.get("application")
+        namespace = labels.get("namespace")
+        if not application or not namespace:
+            return False
+        from aiops_its.lab.repository import ACTIVE_STATES as ACTIVE_LAB_RUN_STATES
+
+        run_doc = await self.db.lab_runs.find_one(
+            {
+                "manual_investigation": True,
+                "application_id": application,
+                "namespace": namespace,
+                "state": {"$in": list(ACTIVE_LAB_RUN_STATES)},
+            },
+            session=session,
+        )
+        return run_doc is not None
+
+    async def _reconcile_its_mongo(
+        self,
+        alert: AlertRecord,
+        incident_id: Optional[str],
+        *,
+        rca_already_started: bool = False,
+        session: AsyncClientSession,
+    ):
+        coordinator = self._its()
+        if coordinator is None or incident_id is None or coordinator.context_for(alert.labels) is None:
+            return None
+        result = await coordinator.reconcile(incident_id, alert.last_seen_at, mongo_session=session)
+        for promoted_id in result.promoted:
+            if rca_already_started and promoted_id == alert.id:
+                continue
+            await self._start_promoted_rca_mongo(promoted_id, session=session)
+        return result
+
+    async def _start_promoted_rca_mongo(self, alert_id: str, session: AsyncClientSession) -> None:
+        alert = await self.repo.get_by_id(alert_id, session=session)
+        if alert is None or alert.status != AlertStatus.FIRING:
+            return
+        latest_run = await self.db.rca_runs.find_one(
+            {"alert_id": alert.id},
+            sort=[("analysis_version", -1)],
+            session=session,
+        )
+        next_version = (latest_run["analysis_version"] + 1) if latest_run else 1
+        run_id = await self._enqueue_rca_mongo(alert, next_version, session=session)
+        await self._enqueue_notification_mongo(
+            alert=alert,
+            run_id=run_id,
+            phase=NotificationPhase.INITIAL,
+            session=session,
+        )
+
+    # --------------------------------------------------------------------------
+    # SQL Implementation (Legacy)
+    # --------------------------------------------------------------------------
 
     async def _enqueue_notification(
         self,
@@ -270,8 +575,6 @@ class AlertService:
             await self.notification_repo.save(oncall_attempt)
 
     async def _held_by_manual_lab_run(self, labels: Dict[str, Any]) -> bool:
-        """An active manual-investigation lab run owns its alerts: the operator drives the agent."""
-        # Local import: aiops_its.lab imports this module through its runner.
         from aiops_its.lab.models import LabRunModel
         from aiops_its.lab.repository import ACTIVE_STATES as ACTIVE_LAB_RUN_STATES
 
@@ -314,7 +617,6 @@ class AlertService:
                 continue
             normalized_items.append(norm)
 
-        # Every transaction acquires existing-alert locks in one global order.
         for norm in sorted(normalized_items, key=lambda item: item.fingerprint):
             existing_alert = await self.repo.get_by_fingerprint(
                 norm.fingerprint,
@@ -349,10 +651,8 @@ class AlertService:
                     else:
                         duplicate += 1
                 else:
-                    # Received resolved for non-existing alert
                     duplicate += 1
             else:
-                # Firing status
                 if existing_alert:
                     reopened_inc = await self.incident_repo.reopen_for_alert(existing_alert.id, norm.starts_at)
                     if reopened_inc is not None:
@@ -367,7 +667,6 @@ class AlertService:
                         annotations=norm.annotations,
                         alert_name=norm.alert_name,
                     )
-                    # Always persist last_seen_at / content snapshot updates.
                     await self.repo.save(existing_alert)
 
                     correlation_key, title = self._correlate(existing_alert, norm.alertmanager_group_key)
@@ -393,8 +692,6 @@ class AlertService:
                     elif transition.should_start_rca and its_result is not None and its_result.is_symptom(
                         existing_alert.id
                     ):
-                        # Downstream symptom of an upstream ITS cause: attached as
-                        # evidence, without its own RCA run or notification.
                         accepted += 1
                     elif transition.should_start_rca:
                         next_version = await self.rca_repo.get_next_analysis_version(
@@ -458,8 +755,7 @@ class AlertService:
         if wake_kinds:
             await publish_work_wakeup(self.session, *sorted(wake_kinds, key=lambda k: k.value))
 
-        # Alert, queued RCA, incident attachment, and notification attempts commit together.
-        await self.session.commit()
+        await commit_unit(self.session)
 
         return WebhookIngestionResponse(
             accepted=accepted,

@@ -264,6 +264,9 @@ class ChatSession:
     claim_token: str | None = None
     claimed_by: str | None = None
     lease_expires_at: datetime | None = None
+    llm_selection: dict[str, Any] | None = None
+    llm_selection_revision: int = 0
+    llm_title_execution: dict[str, Any] | None = None
 
     @property
     def created_by(self) -> ChatActor:
@@ -426,6 +429,7 @@ class ChatRun:
     completed_at: datetime | None = None
     last_error_code: str | None = None
     error_message: str | None = None
+    llm_execution: dict[str, Any] | None = None
 
     @property
     def error_code(self) -> str | None:

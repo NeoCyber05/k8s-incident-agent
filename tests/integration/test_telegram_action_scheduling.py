@@ -4,7 +4,8 @@ from datetime import datetime, timezone
 import uuid
 
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from tests.mongo_seed import seed, flush
+from aiops_its.platform_kernel.mongo import commit_unit
 
 from aiops_its.actions.domain import ActionProposalSource, ActionState, TargetRef
 from aiops_its.actions.repository import ActionRepository
@@ -25,7 +26,6 @@ from aiops_its.chat_sessions.persistence import (
     IncidentCaseModel,
 )
 from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.database import Base
 from aiops_its.telegram_chat.action_integration import (
     TelegramActionTransitionRecorder,
     build_runtime_action_service,
@@ -48,14 +48,10 @@ TARGET = TargetRef(
 
 
 @pytest.fixture
-async def session_factory(monkeypatch):
+async def session_factory(mongo_session_factory, monkeypatch):
     monkeypatch.setattr(settings, "TELEGRAM_ALLOWED_CHAT_IDS", "2001,2002")
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+    factory = mongo_session_factory
     yield factory
-    await engine.dispose()
 
 
 @pytest.fixture
@@ -84,9 +80,9 @@ async def test_telegram_session_proposal_schedules_card_in_same_transaction(sess
         target_id="payments/api",
         adhoc_session_id=session_id,
     )
-    session.add(chat_session)
-    session.add(target)
-    await session.commit()
+    await seed(session, chat_session)
+    await seed(session, target)
+    await flush(session)
 
     service = build_runtime_action_service(session)
     request = await service.propose(
@@ -133,10 +129,10 @@ async def test_incident_session_proposal_schedules_card_with_reply_anchor(sessio
         external_message_id="7777",
         binding_kind=BindingKind.ALERT_NOTIFICATION.value,
     )
-    session.add(incident)
-    session.add(chat_session)
-    session.add(binding)
-    await session.commit()
+    await seed(session, incident)
+    await seed(session, chat_session)
+    await seed(session, binding)
+    await flush(session)
 
     service = build_runtime_action_service(session)
     # Propose with incident_id correlation
@@ -186,8 +182,8 @@ async def test_disallowed_chat_is_ignored(session, monkeypatch):
         target_id="payments/api",
         adhoc_session_id=session_id,
     )
-    session.add(target)
-    await session.commit()
+    await seed(session, target)
+    await flush(session)
 
     service = build_runtime_action_service(session)
     request = await service.propose(
@@ -230,8 +226,8 @@ async def test_subsequent_transitions_advance_desired_lock_version_and_reset_del
         target_id="payments/api",
         adhoc_session_id=session_id,
     )
-    session.add(target)
-    await session.commit()
+    await seed(session, target)
+    await flush(session)
 
     service = build_runtime_action_service(session)
     request = await service.propose(
@@ -252,7 +248,7 @@ async def test_subsequent_transitions_advance_desired_lock_version_and_reset_del
     # Simulate delivery
     card.rendered_action_lock_version = 1
     card.delivery_state = "DELIVERED"
-    await session.commit()
+    await flush(session)
 
     # Approve action -> lock_version becomes 2
     approved = await service.approve(
@@ -279,8 +275,8 @@ async def test_idempotent_replay_can_repair_missing_card(session):
         target_id="payments/api",
         adhoc_session_id=session_id,
     )
-    session.add(target)
-    await session.commit()
+    await seed(session, target)
+    await flush(session)
 
     # 1. Propose with default ActionService (Noop recorder) so no card is created
     noop_service = ActionService(session)

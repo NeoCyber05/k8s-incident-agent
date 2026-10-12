@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from aiops_its.lab.application_catalog import TelemetrySourceCatalog
+if TYPE_CHECKING:
+    from aiops_its.lab.application_catalog import TelemetrySourceCatalog
 
 
 class PrometheusQueryError(RuntimeError):

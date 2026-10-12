@@ -1,11 +1,16 @@
 # Quản lý thiết bị ITS (inventory)
 
 Topology ITS (nút giao, uplink, tủ, switch, thiết bị) và catalog loại thiết bị
-được lưu trong Postgres (bảng `its_inventory`). `config/its_topology.yaml` chỉ
-còn là dữ liệu seed: khi DB chưa có bản ghi, hệ thống dùng file này (revision 0);
-lần ghi đầu tiên sẽ lưu toàn bộ vào DB.
+được lưu trong MongoDB (document `its_inventory/current`); chi tiết mô hình dữ liệu,
+concurrency và API geo đi kèm xem [ITS inventory và geospatial trên MongoDB](its-inventory-geo-mongodb.md).
+`config/its_topology.yaml` chỉ còn là dữ liệu seed: khi chưa có bản ghi nào, hệ thống
+dùng file này (revision 0); lần ghi đầu tiên sẽ lưu toàn bộ vào MongoDB.
 
-Mọi process nhận thay đổi trong tối đa ~5 giây (simulator: ~10 giây).
+Mọi process nhận thay đổi trong tối đa ~5 giây (simulator: ~10 giây), với điều kiện
+process đó có `MONGODB_URI`/`MONGODB_DATABASE` để kết nối MongoDB (compose đã cấu hình
+sẵn hai biến này cho `aiops-its-api` và các worker ITS). Thiếu `MONGODB_URI`, process sẽ
+thử kết nối `localhost:27017`, refresh thất bại sau 5s mỗi lần và âm thầm phục vụ lại
+topology YAML trong repo.
 
 ## Cấu hình
 

@@ -10,6 +10,21 @@ const { fetchAlerts } = vi.hoisted(() => ({
 
 vi.mock('../api/client', () => ({ fetchAlerts }));
 
+const jsonResponse = (body: unknown) =>
+  Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+
+function stubIncidentApis(incidents: unknown[] = [], its: unknown[] = []) {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith('/api/v1/its/incidents')) return jsonResponse({ incidents: its });
+      if (url.startsWith('/api/v1/incidents')) return jsonResponse({ items: incidents, next_cursor: null, total: incidents.length });
+      return jsonResponse({});
+    }),
+  );
+}
+
 describe('AppLayout', () => {
   const renderLayout = () => {
     const queryClient = new QueryClient({
@@ -34,6 +49,8 @@ describe('AppLayout', () => {
       removeEventListener: vi.fn(),
     }));
     localStorage.clear();
+    sessionStorage.clear();
+    stubIncidentApis();
     fetchAlerts.mockResolvedValue({ items: [], total: 3 });
   });
 
@@ -57,8 +74,9 @@ describe('AppLayout', () => {
     expect(screen.getByRole('link', { name: /tổng quan/i })).toHaveAttribute('href', '/dashboard');
     expect(screen.getByRole('link', { name: /sự cố/i })).toHaveAttribute('href', '/');
     expect(screen.getByRole('link', { name: /mô phỏng/i })).toHaveAttribute('href', '/lab');
-    expect(screen.getByRole('link', { name: /integrations/i })).toHaveAttribute('href', '/integrations');
+    expect(screen.queryByRole('link', { name: /integrations/i })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: /trợ lý ai/i })).toHaveAttribute('href', '/assistant');
+    expect(screen.getByRole('link', { name: 'Provider' })).toHaveAttribute('href', '/settings/ai');
 
     const opGroup = within(navigation).getByRole('region', { name: 'Vận hành' });
     const opLinks = within(opGroup).getAllByRole('link');
@@ -66,6 +84,7 @@ describe('AppLayout', () => {
       'Sự cố',
       'Tổng quan',
       'Bản đồ ITS',
+      'Dịch vụ Cloud',
       'Thiết bị ITS',
       'Mục tiêu vận hành',
       'Trợ lý AI',
@@ -202,5 +221,38 @@ describe('AppLayout', () => {
     expect(labNav).toHaveAttribute('href', '/lab');
 
     expect(screen.getByText(/telemetry trực tiếp/i)).toBeInTheDocument();
+  });
+
+  it('marks ITS and service navigation with attention dots and shows the incident bubble', async () => {
+    const openIncident = (id: string) => ({
+      id,
+      title: `Incident ${id}`,
+      status: 'OPEN',
+      current_severity: 'warning',
+      primary_subject: { kind: 'application', id: null, display_name: id },
+      alert_count: 1,
+      opened_at: '2026-10-11T08:00:00Z',
+      last_operational_activity_at: '2026-10-11T08:00:00Z',
+      activity_time_estimated: false,
+      session_id: null,
+      correlation_rule_label: 'fingerprint',
+    });
+    stubIncidentApis(
+      [openIncident('cab'), openIncident('svc')],
+      [{ incident_id: 'cab', title: 'ITS cab', status: 'OPEN', opened_at: null, sites: [], root_nodes: [], roots: [], symptom_count: 0, root_alerts: [], blast_radius: null, updated_at: null, predictive: true }],
+    );
+
+    renderLayout();
+
+    const navigation = screen.getByRole('navigation', { name: 'Điều hướng chính' });
+    const incidentsLink = within(navigation).getByRole('link', { name: 'Sự cố' });
+    expect(await within(incidentsLink).findByRole('img', { name: '1 sự cố, 1 cảnh báo sớm' })).toBeInTheDocument();
+    expect(within(within(navigation).getByRole('link', { name: 'Bản đồ ITS' })).getByRole('img', { name: '1 sự cố, 1 cảnh báo sớm' })).toBeInTheDocument();
+    expect(within(within(navigation).getByRole('link', { name: 'Dịch vụ Cloud' })).getByRole('img', { name: '1 sự cố' })).toBeInTheDocument();
+    expect(within(within(navigation).getByRole('link', { name: 'Thiết bị ITS' })).getByRole('img', { name: '1 cảnh báo sớm' })).toBeInTheDocument();
+    expect(within(within(navigation).getByRole('link', { name: 'Mục tiêu vận hành' })).getByRole('img', { name: '1 sự cố' })).toBeInTheDocument();
+    expect(within(within(navigation).getByRole('link', { name: 'Tổng quan' })).queryByRole('img')).not.toBeInTheDocument();
+
+    expect(screen.getByRole('button', { name: '1 sự cố, 1 cảnh báo sớm. Mở danh sách sự cố' })).toHaveAttribute('data-tone', 'real');
   });
 });

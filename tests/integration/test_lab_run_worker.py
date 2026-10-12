@@ -1,7 +1,8 @@
 from datetime import datetime, timezone
 
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from tests.mongo_seed import flush
+from aiops_its.platform_kernel.mongo import commit_unit
 
 from aiops_its.alerts.domain import AlertRecord
 from aiops_its.alerts.repository import AlertRepository
@@ -9,7 +10,6 @@ from aiops_its.lab.models import LabRun, LabRunState, RecoveryStatus
 from aiops_its.lab.repository import LabRunRepository
 from aiops_its.lab.worker import LabRunWorker
 from aiops_its.lab.runtime_client import AIOpsLabRuntimeError
-from aiops_its.platform_kernel.database import Base
 from aiops_its.rca.domain import RcaRun, RcaState
 from aiops_its.rca.repository import RcaRepository
 
@@ -63,13 +63,9 @@ def make_run() -> LabRun:
 
 
 @pytest.fixture
-async def factory():
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+async def factory(mongo_session_factory):
+    session_factory = mongo_session_factory
     yield session_factory
-    await engine.dispose()
 
 
 @pytest.mark.asyncio
@@ -98,7 +94,7 @@ async def test_worker_observes_real_alert_and_rca_then_recovers(factory) -> None
         await AlertRepository(session).save(alert)
         rca = RcaRun.create(alert_id=alert.id, analysis_version=1)
         await RcaRepository(session).save_run(rca)
-        await session.commit()
+        await flush(session)
 
     await worker.process(run.id)
     await worker.process(run.id)
@@ -112,7 +108,7 @@ async def test_worker_observes_real_alert_and_rca_then_recovers(factory) -> None
         alert = await AlertRepository(session).get_by_id(current.alert_id)
         alert.apply_resolved(datetime.now(timezone.utc))
         await AlertRepository(session).save(alert)
-        await session.commit()
+        await flush(session)
 
     await worker.process(run.id)
     await worker.process(run.id)
@@ -209,7 +205,7 @@ async def _raise_matching_alert(factory) -> None:
                     "telemetry_source": "aiopslab-cluster"},
         )
         await AlertRepository(session).save(alert)
-        await session.commit()
+        await flush(session)
 
 
 @pytest.mark.asyncio

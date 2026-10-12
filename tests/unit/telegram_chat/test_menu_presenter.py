@@ -111,12 +111,12 @@ def test_command_center_with_selected_target():
     assert view.reply_markup == {
         "inline_keyboard": [
             [
-                {"text": "Mục tiêu", "callback_data": "menu:targets"},
-                {"text": "Sự cố · 2", "callback_data": "menu:incidents"},
+                {"text": "🚨 Sự cố · 2", "callback_data": "menu:incidents"},
+                {"text": "⏳ Chờ duyệt · 3", "callback_data": "menu:pending"},
             ],
             [
-                {"text": "Chờ duyệt · 3", "callback_data": "menu:pending"},
-                {"text": "Phiên mới", "callback_data": "menu:new"},
+                {"text": "🎯 Mục tiêu", "callback_data": "menu:targets"},
+                {"text": "🆕 Phiên mới", "callback_data": "menu:new"},
             ],
         ]
     }
@@ -130,12 +130,12 @@ def test_command_center_without_target():
     assert view.reply_markup == {
         "inline_keyboard": [
             [
-                {"text": "Mục tiêu", "callback_data": "menu:targets"},
-                {"text": "Sự cố · 0", "callback_data": "menu:incidents"},
+                {"text": "🚨 Sự cố · 0", "callback_data": "menu:incidents"},
+                {"text": "⏳ Chờ duyệt · 0", "callback_data": "menu:pending"},
             ],
             [
-                {"text": "Chờ duyệt · 0", "callback_data": "menu:pending"},
-                {"text": "Phiên mới", "callback_data": "menu:new"},
+                {"text": "🎯 Mục tiêu", "callback_data": "menu:targets"},
+                {"text": "🆕 Phiên mới", "callback_data": "menu:new"},
             ],
         ]
     }

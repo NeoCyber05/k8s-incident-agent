@@ -19,6 +19,27 @@ vi.mock('../dashboard/api', () => ({
   fetchTelemetryQueryRange: vi.fn().mockResolvedValue({ result: [] }),
 }));
 
+vi.mock('@xyflow/react', async () => {
+  const actual = await vi.importActual<any>('@xyflow/react');
+  return {
+    ...actual,
+    ReactFlow: ({ nodes, onNodeClick, children }: any) => (
+      <div>
+        {nodes
+          .filter((node: any) => node.selectable !== false)
+          .map((node: any) => (
+            <button key={node.id} type="button" data-testid={`node-${node.id}`} onClick={() => onNodeClick({}, node)}>
+              {node.id}
+            </button>
+          ))}
+        {children}
+      </div>
+    ),
+    Background: () => null,
+    Panel: ({ children }: any) => <div>{children}</div>,
+  };
+});
+
 vi.mock('../assistant/sessionApi', () => ({
   fetchSessionEvents: vi.fn().mockResolvedValue([]),
   streamSession: vi.fn().mockResolvedValue(undefined),
@@ -142,13 +163,16 @@ describe('AlertDetailPage incident profile', () => {
     renderDetail();
 
     expect(await screen.findByRole('heading', { name: 'AIOpsLabHighCpu' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: /Bối cảnh/ }));
+    const context = screen.getByRole('region', { name: 'Bối cảnh sự cố' });
+
     expect(screen.getByText('Mô phỏng · AIOpsLAB')).toBeInTheDocument();
-    expect(screen.getByText('Tóm tắt cảnh báo')).toBeInTheDocument();
-    expect(screen.getByText('Ad service CPU usage and gRPC response latency rise sharply.')).toBeInTheDocument();
-    expect(screen.getByText('Runbook gợi ý')).toBeInTheDocument();
-    expect(screen.getByText('inspect_benchmark_high_cpu')).toBeInTheDocument();
-    expect(screen.getByText('Bắt đầu')).toBeInTheDocument();
-    expect(screen.getByText('Tiếp nhận')).toBeInTheDocument();
+    expect(within(context).getByText('Tóm tắt cảnh báo')).toBeInTheDocument();
+    expect(within(context).getByText('Ad service CPU usage and gRPC response latency rise sharply.')).toBeInTheDocument();
+    expect(within(context).getByText('Runbook gợi ý')).toBeInTheDocument();
+    expect(within(context).getByText('inspect_benchmark_high_cpu')).toBeInTheDocument();
+    expect(within(context).getByText('Bắt đầu')).toBeInTheDocument();
+    expect(within(context).getByText('Tiếp nhận')).toBeInTheDocument();
 
     expect(screen.queryByText('Prometheus labels')).not.toBeInTheDocument();
     expect(screen.queryByText(/benchmark_suite=/)).not.toBeInTheDocument();
@@ -164,7 +188,7 @@ describe('AlertDetailPage incident profile', () => {
     expect(within(breadcrumb).getByRole('link', { name: 'Sự cố' })).toHaveAttribute('href', '/');
   });
 
-  it('reads breadcrumb, context, Agent activity, conclusions, then actions', async () => {
+  it('opens on the incident chat and keeps the RCA report and context one tab away', async () => {
     fetchAlertDetail.mockResolvedValue({
       ...baseAlert,
       latest_rca: completedRca,
@@ -172,23 +196,45 @@ describe('AlertDetailPage incident profile', () => {
     renderDetail();
 
     await screen.findByRole('heading', { name: 'AIOpsLabHighCpu' });
+    expect(screen.getByText('Có kết luận')).toBeInTheDocument();
+    expect(screen.getByText('Hoàn tất sau 60 giây')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /Trao đổi/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('region', { name: 'Thảo luận sự cố' })).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Sơ đồ điều tra' })).toBeInTheDocument();
 
-    const breadcrumb = screen.getByRole('navigation', { name: 'Đường dẫn' });
-    const context = screen.getByRole('region', { name: 'Bối cảnh sự cố' });
+    fireEvent.click(screen.getByRole('tab', { name: /Báo cáo RCA/ }));
     const activity = screen.getByRole('region', { name: 'Hoạt động Agent' });
     const conclusions = screen.getByRole('region', { name: 'Kết luận' });
     const actions = screen.getByRole('region', { name: 'Hành động đề xuất' });
-
-    expect(breadcrumb.compareDocumentPosition(context) & FOLLOWS).toBeTruthy();
-    expect(context.compareDocumentPosition(activity) & FOLLOWS).toBeTruthy();
     expect(activity.compareDocumentPosition(conclusions) & FOLLOWS).toBeTruthy();
     expect(conclusions.compareDocumentPosition(actions) & FOLLOWS).toBeTruthy();
-
-    expect(within(context).getAllByText('adservice').length).toBeGreaterThan(0);
-    expect(within(context).getByText(/jaeger/i)).toBeInTheDocument();
     expect(within(activity).getByTestId('trace-event')).toBeInTheDocument();
     expect(within(conclusions).getByText('Connection pool exhaustion')).toBeInTheDocument();
     expect(within(actions).getByText('Restart the connection pool')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: /Bối cảnh/ }));
+    const context = screen.getByRole('region', { name: 'Bối cảnh sự cố' });
+    expect(within(context).getAllByText('adservice').length).toBeGreaterThan(0);
+    expect(within(context).getByText(/jaeger/i)).toBeInTheDocument();
+  });
+
+  it('sends a hypothesis question from the canvas drawer into the incident chat', async () => {
+    fetchAlertDetail.mockResolvedValue({
+      ...baseAlert,
+      latest_rca: completedRca,
+    });
+    renderDetail();
+
+    await screen.findByRole('heading', { name: 'AIOpsLabHighCpu' });
+    fireEvent.click(screen.getByRole('tab', { name: /Báo cáo RCA/ }));
+    fireEvent.click(screen.getByTestId('node-hyp:hyp-rc-1'));
+    const drawer = screen.getByRole('dialog', { name: /Giả thuyết/ });
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Hỏi Agent về giả thuyết này' }));
+
+    expect(screen.getByRole('tab', { name: /Trao đổi/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('textbox', { name: 'Tin nhắn / Yêu cầu điều tra' })).toHaveValue(
+      'Vì sao giả thuyết "Connection pool exhaustion" được xác nhận? Chứng cứ nào quan trọng nhất?',
+    );
   });
 
   it('shows a loading state panel while the incident is fetching', () => {

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { LiveMapPage } from './LiveMapPage';
@@ -7,7 +7,10 @@ import { NodePopup } from './NodePopup';
 import {
   ItsModuleDisabledError,
   fetchItsActiveIncidents,
+  fetchItsCorridors,
   fetchItsFieldState,
+  fetchItsHeatmap,
+  fetchItsNearbyDevices,
   fetchItsNodeAssessment,
   fetchItsTopology,
 } from './api';
@@ -21,6 +24,7 @@ import {
   topologyFixture,
 } from './fixtures';
 import type { FieldMapProps } from './FieldMap';
+import type { ItsNearbyResponse } from './types';
 
 vi.mock('./api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./api')>();
@@ -29,7 +33,10 @@ vi.mock('./api', async (importOriginal) => {
     fetchItsTopology: vi.fn(),
     fetchItsFieldState: vi.fn(),
     fetchItsActiveIncidents: vi.fn(),
+    fetchItsCorridors: vi.fn(),
+    fetchItsHeatmap: vi.fn(),
     fetchItsNodeAssessment: vi.fn(),
+    fetchItsNearbyDevices: vi.fn(),
   };
 });
 
@@ -67,8 +74,92 @@ describe('LiveMapPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(fetchItsTopology).mockResolvedValue({ nodes: topologyFixture });
-    vi.mocked(fetchItsFieldState).mockResolvedValue(powerOutageState);
+    vi.mocked(fetchItsFieldState).mockResolvedValue({ ...powerOutageState, observed_at: new Date().toISOString() });
     vi.mocked(fetchItsActiveIncidents).mockResolvedValue({ incidents: [powerOutageIncident] });
+    vi.mocked(fetchItsCorridors).mockResolvedValue({ corridors: [] });
+    vi.mocked(fetchItsHeatmap).mockResolvedValue({ window_hours: 168, points: [] });
+  });
+
+  it('bounds search rows at 50 and reaches tail devices with load more and exact search', async () => {
+    const seed = topologyFixture.find(n => n.kind === 'device')!;
+    const city = Array.from({ length: 120 }, (_, i) => ({ ...seed, id: `CITY-${i}` }));
+    vi.mocked(fetchItsTopology).mockResolvedValue({ nodes: [...topologyFixture.filter(n => n.kind !== 'device'), ...city] });
+    renderPage();
+    const search = await screen.findByRole('searchbox', { name: 'Tìm thiết bị hoặc nút giao' });
+    fireEvent.change(search, { target: { value: 'CITY-' } });
+    const results = screen.getByRole('region', { name: 'Kết quả tìm kiếm' });
+    expect(results.querySelectorAll('.livemap-result')).toHaveLength(50);
+    fireEvent.click(within(results).getByRole('button', { name: /Xem thêm/ }));
+    expect(results.querySelectorAll('.livemap-result')).toHaveLength(100);
+    fireEvent.change(search, { target: { value: 'CITY-119' } });
+    expect(within(results).getByRole('button', { name: /CITY-119/ })).toBeInTheDocument();
+  });
+
+  it('derives camera, other-device and simulated-site labels from actual inventory', async () => {
+    vi.mocked(fetchItsTopology).mockResolvedValue({ nodes: topologyFixture.map(node => node.kind === 'site' ? { ...node, attributes: { ...node.attributes, telemetry_source: 'simulator' } } : node) });
+    renderPage();
+    const cameraLabel = await screen.findByText('Camera', { selector: '.livemap-summary dt' });
+    expect(cameraLabel.parentElement).toHaveTextContent('3');
+    const otherLabel = screen.getByText('Thiết bị khác', { selector: '.livemap-summary dt' });
+    expect(otherLabel.parentElement).toHaveTextContent('1');
+    expect(screen.getByText(/2 điểm mô phỏng/)).toBeInTheDocument();
+  });
+
+  it('counts sites with default simulator source alongside explicit simulated sites', async () => {
+    vi.mocked(fetchItsTopology).mockResolvedValue({ nodes: topologyFixture.map(node => node.kind === 'site' ? { ...node, attributes: {} } : node) });
+    renderPage();
+    expect(await screen.findByText(/2 điểm mô phỏng/)).toBeInTheDocument();
+  });
+
+  it('expires health, scores and forecasts after a successful observation followed by a failed poll', async () => {
+    const start = Date.now();
+    let now = start;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    vi.mocked(fetchItsFieldState)
+      .mockResolvedValueOnce({ ...forecastState, observed_at: new Date(start).toISOString() })
+      .mockRejectedValue(new Error('poll failed'));
+    try {
+      renderPage();
+      expect(await screen.findByText('marker-CAM-03')).toHaveAttribute('data-health', 'degraded');
+      fireEvent.click(screen.getByRole('tab', { name: /Dự báo/ }));
+      expect(await screen.findByTestId('forecast-row-CB-02-overheat')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: /Làm mới/ }));
+      expect(await screen.findByText(/Không tải được telemetry/)).toBeInTheDocument();
+      now = start + 31_000;
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 1100)); });
+      expect(screen.getByText('marker-CAM-03')).toHaveAttribute('data-health', 'unknown');
+      expect(screen.queryByTestId('forecast-row-CB-02-overheat')).not.toBeInTheDocument();
+      expect(screen.getByText('Thiết bị hoạt động').closest('dl')).toHaveTextContent('0/4');
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('mounts only the first 50 network links and forecasts, then exposes the rest', async () => {
+    const uplink = topologyFixture.find(node => node.kind === 'uplink')!;
+    const camera = topologyFixture.find(node => node.id === 'CAM-03')!;
+    const forecast = forecastState.nodes['CAM-03'].forecasts![0];
+    vi.mocked(fetchItsTopology).mockResolvedValue({ nodes: [
+      ...topologyFixture,
+      ...Array.from({ length: 120 }, (_, i) => ({ ...uplink, id: `LINK-${i}` })),
+      ...Array.from({ length: 120 }, (_, i) => ({ ...camera, id: `FORECAST-${i}` })),
+    ] });
+    vi.mocked(fetchItsFieldState).mockResolvedValue({ observed_at: new Date().toISOString(), available: true, nodes: Object.fromEntries(Array.from({ length: 120 }, (_, i) => [`FORECAST-${i}`, { health: 'degraded', reasons: [], metrics: {}, forecasts: [forecast] }])) });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Lớp hiển thị' }));
+    expect(document.querySelectorAll('.livemap-links li')).toHaveLength(0);
+    fireEvent.click(screen.getByText(/Mạng truyền dẫn/));
+    expect(document.querySelectorAll('.livemap-links li')).toHaveLength(50);
+    fireEvent.click(screen.getByRole('button', { name: /Xem thêm.*mạng/i }));
+    expect(document.querySelectorAll('.livemap-links li')).toHaveLength(100);
+    fireEvent.click(screen.getByRole('button', { name: 'Đóng lớp hiển thị' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Lớp hiển thị' }));
+    expect(document.querySelectorAll('.livemap-links li')).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Đóng lớp hiển thị' }));
+    fireEvent.click(screen.getByRole('tab', { name: /Dự báo/ }));
+    expect(document.querySelectorAll('.livemap-forecasts li')).toHaveLength(50);
+    fireEvent.click(screen.getByRole('button', { name: /Xem thêm.*dự báo/i }));
+    expect(document.querySelectorAll('.livemap-forecasts li')).toHaveLength(100);
   });
 
   it('renders live summary, markers and the blast zone', async () => {
@@ -80,14 +171,86 @@ describe('LiveMapPage', () => {
     expect(screen.getByText('marker-CAM-01')).toHaveAttribute('data-health', 'offline');
   });
 
-  it('describes the page in terms of generic devices', async () => {
+  it('finds a device by ID and its junction without requiring accents', async () => {
     renderPage();
-    expect(await screen.findByText(/thiết bị tại các nút giao/)).toBeInTheDocument();
-    expect(screen.queryByText(/camera và cảm biến/)).not.toBeInTheDocument();
+    const search = await screen.findByRole('searchbox', { name: 'Tìm thiết bị hoặc nút giao' });
+    fireEvent.change(search, { target: { value: 'cam-03' } });
+    const results = screen.getByRole('region', { name: 'Kết quả tìm kiếm' });
+    expect(within(results).getByRole('button', { name: /CAM-03/ })).toBeInTheDocument();
+    expect(within(results).queryByRole('button', { name: /CAM-01/ })).not.toBeInTheDocument();
+    fireEvent.change(search, { target: { value: 'nga tu so' } });
+    expect(within(results).getByRole('button', { name: /CAM-01/ })).toBeInTheDocument();
+    expect(within(results).queryByRole('button', { name: /CAM-03/ })).not.toBeInTheDocument();
+  });
+
+  it('keeps junctions, incidents and forecasts accessible after collapsing the panel', async () => {
+    renderPage();
+    const collapse = await screen.findByRole('button', { name: 'Thu gọn bảng bản đồ' });
+    fireEvent.click(collapse);
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Mở bảng bản đồ' }));
+    fireEvent.click(screen.getByRole('tab', { name: /Sự cố/ }));
+    expect(await screen.findByTestId('its-incident-inc-1')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: /Nút giao/ }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Lọc trạng thái' }), { target: { value: 'offline' } });
+    expect(screen.getByRole('button', { name: /Ngã Tư Sở.*thiết bị hoạt động/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Ngã Tư Vọng.*thiết bị hoạt động/ })).not.toBeInTheDocument();
+  });
+
+  it('clears a blocking health filter when locating a device and closes the phone sheet', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    try {
+      renderPage();
+      const search = await screen.findByRole('searchbox', { name: 'Tìm thiết bị hoặc nút giao' });
+      fireEvent.change(screen.getByRole('combobox', { name: 'Lọc trạng thái' }), { target: { value: 'degraded' } });
+      fireEvent.change(search, { target: { value: 'CAM-03' } });
+      const results = screen.getByRole('region', { name: 'Kết quả tìm kiếm' });
+      fireEvent.click(within(results).getByRole('button', { name: /CAM-03/ }));
+      expect(screen.getByRole('button', { name: 'Mở bảng bản đồ' })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Mở bảng bản đồ' }));
+      expect(screen.getByRole('combobox', { name: 'Lọc trạng thái' })).toHaveValue('all');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each(['site', 'incident'])('reveals target layers and resets health filtering when focusing a %s', async (target) => {
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Lớp hiển thị' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Camera' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Tủ kỹ thuật' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Lọc trạng thái' }), { target: { value: 'offline' } });
+    if (target === 'site') {
+      fireEvent.click(screen.getByRole('button', { name: /Ngã Tư Sở.*thiết bị hoạt động/ }));
+    } else {
+      fireEvent.click(screen.getByRole('tab', { name: /Sự cố/ }));
+      fireEvent.click(within(await screen.findByTestId('its-incident-inc-1')).getByRole('button', { name: 'Định vị' }));
+    }
+    expect(screen.getByRole('combobox', { name: 'Lọc trạng thái' })).toHaveValue('all');
+    expect(screen.getByRole('button', { name: 'Camera' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Tủ kỹ thuật' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('restores keyboard focus after closing transient panels', async () => {
+    renderPage();
+    const collapse = await screen.findByRole('button', { name: 'Thu gọn bảng bản đồ' });
+    collapse.focus();
+    fireEvent.click(collapse);
+    const open = screen.getByRole('button', { name: 'Mở bảng bản đồ' });
+    expect(open).toHaveFocus();
+    fireEvent.click(open);
+    expect(screen.getByRole('searchbox', { name: 'Tìm thiết bị hoặc nút giao' })).toHaveFocus();
+    const layers = screen.getByRole('button', { name: 'Lớp hiển thị' });
+    fireEvent.click(layers);
+    const close = screen.getByRole('button', { name: 'Đóng lớp hiển thị' });
+    close.focus();
+    fireEvent.click(close);
+    expect(layers).toHaveFocus();
   });
 
   it('lists the incident with root cause, impact and AI summary', async () => {
     renderPage();
+    fireEvent.click(await screen.findByRole('tab', { name: /Sự cố/ }));
     const card = await screen.findByTestId('its-incident-inc-1');
     expect(within(card).getByText('ITSCabinetPowerFailure · CB-01')).toBeInTheDocument();
     expect(within(card).getByText('3 thiết bị · 3 cảnh báo gộp')).toBeInTheDocument();
@@ -100,6 +263,7 @@ describe('LiveMapPage', () => {
       incidents: [{ ...powerOutageIncident, predictive: true }],
     });
     renderPage();
+    fireEvent.click(await screen.findByRole('tab', { name: /Sự cố/ }));
     const card = await screen.findByTestId('its-incident-inc-1');
     expect(within(card).getByText('Cảnh báo sớm')).toBeInTheDocument();
   });
@@ -107,6 +271,7 @@ describe('LiveMapPage', () => {
   it('toggles map layers', async () => {
     renderPage();
     await screen.findByText('marker-CAM-01');
+    fireEvent.click(screen.getByRole('button', { name: 'Lớp hiển thị' }));
     fireEvent.click(screen.getByRole('button', { name: 'Camera' }));
     expect(screen.queryByText('marker-CAM-01')).not.toBeInTheDocument();
     expect(screen.getByText('marker-IOT-01')).toBeInTheDocument();
@@ -118,6 +283,7 @@ describe('LiveMapPage', () => {
       incidents: [{ ...powerOutageIncident, status: 'RECOVERY_PENDING', close_after: '2026-09-28T08:10:00Z' }],
     });
     renderPage();
+    fireEvent.click(await screen.findByRole('tab', { name: /Sự cố/ }));
     const card = await screen.findByTestId('its-incident-inc-1');
     expect(within(card).getByText('Đã phục hồi')).toBeInTheDocument();
     expect(within(card).getByText(/Mọi cảnh báo đã hết/)).toBeInTheDocument();
@@ -130,12 +296,14 @@ describe('LiveMapPage', () => {
 
   it('lists forecasts soonest first and says when there are none', async () => {
     renderPage();
+    fireEvent.click(await screen.findByRole('tab', { name: /Dự báo/ }));
     expect(await screen.findByText(/Không thiết bị nào có xu hướng tiến tới ngưỡng lỗi/)).toBeInTheDocument();
   });
 
   it('shows predicted failures in the forecast panel', async () => {
-    vi.mocked(fetchItsFieldState).mockResolvedValue(forecastState);
+    vi.mocked(fetchItsFieldState).mockResolvedValue({ ...forecastState, observed_at: new Date().toISOString() });
     renderPage();
+    fireEvent.click(await screen.findByRole('tab', { name: /Dự báo/ }));
     const panel = await screen.findByRole('region', { name: 'Dự báo sự cố' });
     const rows = await within(panel).findAllByRole('button');
     expect(rows.map((row) => row.getAttribute('data-testid'))).toEqual([
@@ -149,13 +317,14 @@ describe('LiveMapPage', () => {
   it('shows a calm empty state when there are no incidents', async () => {
     vi.mocked(fetchItsActiveIncidents).mockResolvedValue({ incidents: [] });
     renderPage();
+    fireEvent.click(await screen.findByRole('tab', { name: /Sự cố/ }));
     expect(await screen.findByText(/Không có sự cố ITS đang mở/)).toBeInTheDocument();
   });
 
   it('warns when live telemetry is unavailable', async () => {
     vi.mocked(fetchItsFieldState).mockResolvedValue({ observed_at: '2026-09-28T08:00:00Z', available: false, nodes: {} });
     renderPage();
-    expect(await screen.findByText(/Không truy vấn được telemetry trực tiếp/)).toBeInTheDocument();
+    expect(await screen.findByText(/Telemetry không còn mới hoặc không khả dụng/)).toBeInTheDocument();
   });
 
   it('explains how to enable the module when the API is disabled', async () => {
@@ -165,6 +334,14 @@ describe('LiveMapPage', () => {
     expect(fetchItsFieldState).not.toHaveBeenCalled();
   });
 });
+
+const nearbyCam01: ItsNearbyResponse = {
+  node_id: 'CAM-01',
+  radius_m: 300,
+  assets: [
+    { id: 'CAM-02', kind: 'device', site_id: 'nga-tu-so', display_name: null, device_type: 'camera', lat: 21.0028, lon: 105.8203, distance_m: 120.2 },
+  ],
+};
 
 describe('NodePopup', () => {
   const model = buildMapModel(topologyFixture, powerOutageState, [powerOutageIncident]);
@@ -179,6 +356,7 @@ describe('NodePopup', () => {
 
   beforeEach(() => {
     vi.mocked(fetchItsNodeAssessment).mockReset().mockResolvedValue(powerOutageAssessment);
+    vi.mocked(fetchItsNearbyDevices).mockReset().mockResolvedValue(nearbyCam01);
   });
 
   it("shows the agent's Patient-0 verdict for a symptom device", async () => {
@@ -257,5 +435,27 @@ describe('NodePopup', () => {
     renderPopup('CAM-01', [pending]);
     expect(screen.getByText('Nằm trong vùng ảnh hưởng')).toBeInTheDocument();
     expect(screen.getByText(/AI đang thu thập bằng chứng/)).toBeInTheDocument();
+  });
+
+  it('lists nearby devices with distance and live health for a failing device', async () => {
+    const healthById = new Map(model.nodes.map((node) => [node.id, node.health] as const));
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <NodePopup node={model.nodes.find((node) => node.id === 'CAM-01')!} incidents={[powerOutageIncident]} healthById={healthById} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const nearby = await screen.findByTestId('nearby-CAM-01');
+    expect(fetchItsNearbyDevices).toHaveBeenCalledWith('CAM-01');
+    expect(nearby).toHaveTextContent('CAM-02');
+    expect(nearby).toHaveTextContent('120 m');
+    expect(within(nearby).getByText('Mất kết nối')).toBeInTheDocument();
+  });
+
+  it('does not look up nearby devices for infrastructure nodes', () => {
+    renderPopup('CB-01');
+    expect(screen.queryByLabelText('Thiết bị lân cận')).not.toBeInTheDocument();
+    expect(fetchItsNearbyDevices).not.toHaveBeenCalled();
   });
 });

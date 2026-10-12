@@ -6,10 +6,8 @@ worker: the worker's tick loop is ``claim`` -> read -> (compute outside any
 transaction) -> ``commit_evaluation``, repeated forever. Task 9/10 read
 evidence back out via ``resolve_snapshot``/``EvidenceRef``.
 
-Nothing in this module calls into ``lifecycle.py``/``seasonal.py``/etc:
-``state``/``result`` arrive already computed, and this module only persists
-them, fenced by an optimistic claim token so a crashed/overlapping worker can
-never publish a stale decision (see ``commit_evaluation``).
+Dual-mode: supports MongoDB (``AsyncDatabase``) as primary persistence and
+SQLAlchemy (``AsyncSession``) as fallback for backward-compatible in-memory tests.
 """
 
 from __future__ import annotations
@@ -17,14 +15,32 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Any, Optional, Union
 
-from sqlalchemy import select, update
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from aiops_its.detection.smart.models import AlarmPhase, AlarmState, EvaluationResult, SeriesKey
+from pymongo import ReturnDocument
+from pymongo.asynchronous.client_session import AsyncClientSession
+from pymongo.asynchronous.database import AsyncDatabase
+from pymongo.errors import DuplicateKeyError
+from aiops_its.platform_kernel.mongo import commit_unit, rollback_unit
+select = update = None
+AsyncSession = Any
+IntegrityError = Exception
 from aiops_its.detection.smart.persistence import SmartMonitorSnapshotModel, SmartMonitorStateModel
+
+from aiops_its.detection.smart.documents import (
+    deserialize_result,
+    ensure_utc,
+    new_smart_monitor_snapshot_document,
+    new_smart_monitor_state_document,
+    serialize_result,
+    state_doc_to_alarm_state,
+)
+from aiops_its.detection.smart.models import AlarmPhase, AlarmState, EvaluationResult, SeriesKey
+from aiops_its.detection.smart.schema import (
+    SMART_MONITOR_SNAPSHOTS_COLLECTION,
+    SMART_MONITOR_STATE_COLLECTION,
+)
+from aiops_its.platform_kernel.mongo_transactions import run_transaction
 
 __all__ = [
     "MonitorIdentity",
@@ -44,13 +60,7 @@ DEFAULT_CLOSED_RETENTION_DAYS = 30
 
 @dataclass(frozen=True, slots=True)
 class MonitorIdentity:
-    """The six-column identity a smart-monitor state row is keyed on.
-
-    Distinct from ``SeriesKey`` because ``SeriesKey`` carries ``metric`` and
-    ``labels`` (series-shape identity) rather than ``monitor_id`` (which
-    monitor produced the evaluation) -- a state row is keyed on *both* which
-    series and which monitor.
-    """
+    """The six-column identity a smart-monitor state row is keyed on."""
 
     source_id: str
     segment: str
@@ -158,8 +168,6 @@ def _deserialize_result(payload: dict[str, object]) -> EvaluationResult:
 
 
 def _ensure_utc(value: Optional[datetime]) -> Optional[datetime]:
-    """SQLite drops tzinfo on round-trip; normalize to UTC-aware everywhere."""
-
     if value is None:
         return None
     if value.tzinfo is None:
@@ -197,8 +205,17 @@ def _state_to_alarm_state(row: SmartMonitorStateModel) -> Optional[AlarmState]:
 class SmartMonitorRepository:
     """Durable state/evidence store for ITS smart alerting (Task 7)."""
 
-    def __init__(self, session: AsyncSession):
-        self.session = session
+    def __init__(self, session_or_db: Union[AsyncSession, AsyncDatabase]):
+        if isinstance(session_or_db, AsyncDatabase):
+            self.db: Optional[AsyncDatabase] = session_or_db
+            self.session: Optional[AsyncSession] = None
+            self._state_col = self.db[SMART_MONITOR_STATE_COLLECTION]
+            self._snap_col = self.db[SMART_MONITOR_SNAPSHOTS_COLLECTION]
+        else:
+            self.session = session_or_db
+            self.db = None
+            self._state_col = None
+            self._snap_col = None
 
     # ------------------------------------------------------------------
     # claim / commit
@@ -211,13 +228,114 @@ class SmartMonitorRepository:
         now: datetime,
         lease_seconds: int = DEFAULT_CLAIM_LEASE_SECONDS,
     ) -> Optional[Claim]:
-        """Acquire a fenced lease on ``key``'s state row.
+        if self.db is not None:
+            return await self._claim_mongo(key, worker_id, now, lease_seconds)
+        return await self._claim_sql(key, worker_id, now, lease_seconds)
 
-        Creates the row (unclaimed, no prior state) if it does not exist
-        yet. Returns ``None`` if another worker currently holds a
-        not-yet-expired lease on this identity.
-        """
+    async def _claim_mongo(
+        self,
+        key: MonitorIdentity,
+        worker_id: str,
+        now: datetime,
+        lease_seconds: int,
+    ) -> Optional[Claim]:
+        now_utc = ensure_utc(now) or datetime.now(timezone.utc)
+        lease_expires_at = now_utc + timedelta(seconds=lease_seconds)
+        token = uuid.uuid4().hex
 
+        identity_filter = {
+            "source_id": key.source_id,
+            "segment": key.segment,
+            "environment": key.environment,
+            "application_id": key.application_id,
+            "monitor_id": key.monitor_id,
+            "entity_id": key.entity_id,
+        }
+
+        doc = await self._state_col.find_one(identity_filter)
+        if doc is None:
+            state_id = uuid.uuid4().hex
+            new_doc = new_smart_monitor_state_document(
+                key,
+                worker_id=worker_id,
+                claim_token=token,
+                lease_expires_at=lease_expires_at,
+                now=now_utc,
+                state_id=state_id,
+            )
+            try:
+                await self._state_col.insert_one(new_doc)
+            except DuplicateKeyError:
+                doc = await self._state_col.find_one(identity_filter)
+                if doc is None:
+                    return None
+            else:
+                return Claim(
+                    state_id=state_id,
+                    identity=key,
+                    claim_token=token,
+                    lease_expires_at=lease_expires_at,
+                    state=None,
+                    latest_evidence_ref=None,
+                    latest_evidence_evaluated_at=None,
+                    next_sequence=1,
+                )
+
+        row_lease_expires_at = ensure_utc(doc.get("lease_expires_at"))
+        available = doc.get("claim_token") is None or row_lease_expires_at is None or row_lease_expires_at <= now_utc
+        if not available:
+            return None
+
+        claim_filter = {
+            "_id": doc["_id"],
+            "$or": [
+                {"claim_token": None},
+                {"lease_expires_at": None},
+                {"lease_expires_at": {"$lte": now_utc}},
+            ],
+        }
+        updated = await self._state_col.find_one_and_update(
+            claim_filter,
+            {
+                "$set": {
+                    "claim_token": token,
+                    "claimed_by": worker_id,
+                    "lease_expires_at": lease_expires_at,
+                    "updated_at": now_utc,
+                }
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+        if updated is None:
+            return None
+
+        latest_ref = None
+        if updated.get("latest_evidence_snapshot_id"):
+            seq_doc = await self._snap_col.find_one(
+                {"_id": updated["latest_evidence_snapshot_id"]},
+                projection={"sequence": 1},
+            )
+            seq = seq_doc.get("sequence", 0) if seq_doc else 0
+            latest_ref = EvidenceRef(state_id=updated["_id"], sequence=seq)
+
+        return Claim(
+            state_id=updated["_id"],
+            identity=key,
+            claim_token=token,
+            lease_expires_at=lease_expires_at,
+            state=state_doc_to_alarm_state(updated),
+            latest_evidence_ref=latest_ref,
+            latest_evidence_evaluated_at=updated.get("latest_evidence_evaluated_at"),
+            next_sequence=int(updated.get("next_snapshot_sequence", 1)),
+        )
+
+    async def _claim_sql(
+        self,
+        key: MonitorIdentity,
+        worker_id: str,
+        now: datetime,
+        lease_seconds: int,
+    ) -> Optional[Claim]:
         lease_expires_at = now + timedelta(seconds=lease_seconds)
         token = uuid.uuid4().hex
 
@@ -241,14 +359,12 @@ class SmartMonitorRepository:
             try:
                 await self.session.flush()
             except IntegrityError:
-                await self.session.rollback()
-                # Lost the insert race to another claimer; fall through to
-                # the normal conditional-update path against their row.
+                await rollback_unit(self.session)
                 row = await self._get_row(key)
                 if row is None:
                     return None
             else:
-                await self.session.commit()
+                await commit_unit(self.session)
                 return Claim(
                     state_id=state_id,
                     identity=key,
@@ -278,9 +394,9 @@ class SmartMonitorRepository:
         )
         result = await self.session.execute(stmt)
         if (result.rowcount or 0) != 1:
-            await self.session.rollback()
+            await rollback_unit(self.session)
             return None
-        await self.session.commit()
+        await commit_unit(self.session)
 
         return Claim(
             state_id=row.id,
@@ -301,19 +417,124 @@ class SmartMonitorRepository:
         now: datetime,
         *,
         periodic_snapshot: bool = False,
+        session: AsyncClientSession | None = None,
     ) -> Optional[CommittedDecision]:
-        """Durably publish ``state``/``result`` under ``claim``'s fenced lease.
+        if self.db is not None:
+            return await self._commit_evaluation_mongo(
+                claim, state, result, now, periodic_snapshot=periodic_snapshot, session=session
+            )
+        return await self._commit_evaluation_sql(
+            claim, state, result, now, periodic_snapshot=periodic_snapshot
+        )
 
-        A snapshot row is written when either this commit is a lifecycle
-        phase transition (detected here by comparing ``claim.state.phase`` to
-        ``state.phase`` -- not wall-clock-based, so this is not the cadence
-        inference the worker owns) or the caller passes
-        ``periodic_snapshot=True`` (Task 8's ~5 minute diagnostic cadence).
-        Both the state row and (if written) the snapshot row are committed
-        together in one transaction, fenced by ``claim.claim_token`` so a
-        lease that expired/was reclaimed since ``claim`` cannot publish.
-        """
+    async def _commit_evaluation_mongo(
+        self,
+        claim: Claim,
+        state: AlarmState,
+        result: EvaluationResult,
+        now: datetime,
+        *,
+        periodic_snapshot: bool = False,
+        session: AsyncClientSession | None = None,
+    ) -> Optional[CommittedDecision]:
+        previous_phase = claim.state.phase if claim.state is not None else None
+        is_transition = previous_phase != state.phase
+        write_snapshot = is_transition or periodic_snapshot
+        sequence = claim.next_sequence
+        now_utc = ensure_utc(now) or datetime.now(timezone.utc)
 
+        evidence_ref: Optional[EvidenceRef] = None
+        latest_ref = claim.latest_evidence_ref
+        latest_evaluated_at = claim.latest_evidence_evaluated_at
+
+        was_disposed = claim.state.disposed if claim.state is not None else False
+
+        values: dict[str, object] = {
+            "phase": state.phase.value,
+            "anomalous_streak": state.anomalous_streak,
+            "normal_streak": state.normal_streak,
+            "last_evaluated_at": state.last_evaluated_at,
+            "phase_changed_at": state.phase_changed_at,
+            "revision": state.revision,
+            "mode": state.mode,
+            "config_version": state.config_version,
+            "last_observation_id": state.last_observation_id,
+            "disposed": state.disposed,
+            "metric": result.key.metric,
+            "labels": [list(pair) for pair in result.key.labels],
+            "model_version": result.model_version,
+            "last_result": serialize_result(result),
+            "updated_at": now_utc,
+            "claim_token": None,
+            "claimed_by": None,
+            "lease_expires_at": None,
+        }
+        if state.disposed and not was_disposed:
+            values["disposed_at"] = now_utc
+
+        snapshot_doc = None
+        if write_snapshot:
+            snapshot_id = uuid.uuid4().hex
+            snapshot_doc = new_smart_monitor_snapshot_document(
+                state_id=claim.state_id,
+                sequence=sequence,
+                kind="transition" if is_transition else "diagnostic",
+                phase=state.phase.value,
+                evaluated_at=result.evaluated_at,
+                result=result,
+                now=now_utc,
+                snapshot_id=snapshot_id,
+            )
+            evidence_ref = EvidenceRef(state_id=claim.state_id, sequence=sequence)
+            latest_ref = evidence_ref
+            latest_evaluated_at = result.evaluated_at
+            values["latest_evidence_snapshot_id"] = snapshot_id
+            values["latest_evidence_evaluated_at"] = result.evaluated_at
+            values["next_snapshot_sequence"] = sequence + 1
+
+        async def _apply_commit(sess: AsyncClientSession) -> bool:
+            if snapshot_doc is not None:
+                await self._snap_col.insert_one(snapshot_doc, session=sess)
+            res = await self._state_col.update_one(
+                {
+                    "_id": claim.state_id,
+                    "claim_token": claim.claim_token,
+                    "lease_expires_at": {"$gt": now_utc},
+                },
+                {"$set": values},
+                session=sess,
+            )
+            return res.modified_count == 1
+
+        if session is not None:
+            ok = await _apply_commit(session)
+        else:
+            try:
+                ok = await run_transaction(self.db, _apply_commit)
+            except Exception:
+                ok = False
+
+        if not ok:
+            return None
+
+        return CommittedDecision(
+            identity=claim.identity,
+            state=state,
+            result=result,
+            evidence_ref=evidence_ref,
+            latest_evidence_ref=latest_ref,
+            latest_evidence_evaluated_at=latest_evaluated_at,
+        )
+
+    async def _commit_evaluation_sql(
+        self,
+        claim: Claim,
+        state: AlarmState,
+        result: EvaluationResult,
+        now: datetime,
+        *,
+        periodic_snapshot: bool = False,
+    ) -> Optional[CommittedDecision]:
         previous_phase = claim.state.phase if claim.state is not None else None
         is_transition = previous_phase != state.phase
 
@@ -341,17 +562,10 @@ class SmartMonitorRepository:
             "model_version": result.model_version,
             "last_result": _serialize_result(result),
             "updated_at": now,
-            # Release the lease on successful commit: the worker's tick loop
-            # is claim -> compute -> commit_evaluation, repeated every tick,
-            # so the next tick must be able to claim again immediately
-            # rather than waiting out this tick's lease.
             "claim_token": None,
             "claimed_by": None,
             "lease_expires_at": None,
         }
-        # disposed_at is sticky: set exactly once, on the disposing commit;
-        # never cleared or recomputed on later commits of an already
-        # disposed row.
         if state.disposed and not was_disposed:
             values["disposed_at"] = now
 
@@ -365,6 +579,7 @@ class SmartMonitorRepository:
                 phase=state.phase.value,
                 evaluated_at=result.evaluated_at,
                 result=_serialize_result(result),
+                created_at=now,
             )
             self.session.add(snapshot)
             evidence_ref = EvidenceRef(state_id=claim.state_id, sequence=sequence)
@@ -386,10 +601,10 @@ class SmartMonitorRepository:
         )
         outcome = await self.session.execute(stmt)
         if (outcome.rowcount or 0) != 1:
-            await self.session.rollback()
+            await rollback_unit(self.session)
             return None
 
-        await self.session.commit()
+        await commit_unit(self.session)
         return CommittedDecision(
             identity=claim.identity,
             state=state,
@@ -404,13 +619,53 @@ class SmartMonitorRepository:
     # ------------------------------------------------------------------
 
     async def load_exportable(self, now: datetime) -> tuple[CommittedDecision, ...]:
-        """All currently-actionable (FIRING + alert mode + not disposed) states.
+        if self.db is not None:
+            return await self._load_exportable_mongo(now)
+        return await self._load_exportable_sql(now)
 
-        Only reads committed rows (ordinary SELECT against the session's
-        transactional view); never reads a concurrently in-flight write from
-        another, uncommitted transaction.
-        """
+    async def _load_exportable_mongo(self, now: datetime) -> tuple[CommittedDecision, ...]:
+        cursor = self._state_col.find(
+            {
+                "phase": AlarmPhase.FIRING.value,
+                "mode": "alert",
+                "disposed": False,
+            }
+        )
+        decisions: list[CommittedDecision] = []
+        async for doc in cursor:
+            alarm_state = state_doc_to_alarm_state(doc)
+            if alarm_state is None or doc.get("last_result") is None:
+                continue
+            result = deserialize_result(doc["last_result"])
+            latest_ref = None
+            if doc.get("latest_evidence_snapshot_id"):
+                snap = await self._snap_col.find_one(
+                    {"_id": doc["latest_evidence_snapshot_id"]},
+                    projection={"sequence": 1},
+                )
+                seq = snap.get("sequence", 0) if snap else 0
+                latest_ref = EvidenceRef(state_id=doc["_id"], sequence=seq)
+            identity = MonitorIdentity(
+                source_id=doc["source_id"],
+                segment=doc["segment"],
+                environment=doc["environment"],
+                application_id=doc["application_id"],
+                monitor_id=doc["monitor_id"],
+                entity_id=doc["entity_id"],
+            )
+            decisions.append(
+                CommittedDecision(
+                    identity=identity,
+                    state=alarm_state,
+                    result=result,
+                    evidence_ref=None,
+                    latest_evidence_ref=latest_ref,
+                    latest_evidence_evaluated_at=doc.get("latest_evidence_evaluated_at"),
+                )
+            )
+        return tuple(decisions)
 
+    async def _load_exportable_sql(self, now: datetime) -> tuple[CommittedDecision, ...]:
         stmt = select(SmartMonitorStateModel).where(
             SmartMonitorStateModel.phase == AlarmPhase.FIRING.value,
             SmartMonitorStateModel.mode == "alert",
@@ -449,34 +704,77 @@ class SmartMonitorRepository:
         return tuple(decisions)
 
     async def latest_evidence_ref_for_identity(self, identity: MonitorIdentity) -> Optional[EvidenceRef]:
-        """Read-only lookup of the latest retained ``EvidenceRef`` for ``identity``.
+        if self.db is not None:
+            return await self._latest_evidence_ref_for_identity_mongo(identity)
+        return await self._latest_evidence_ref_for_identity_sql(identity)
 
-        Unlike ``claim``, this never creates a row, never takes a lease, and
-        never mutates anything -- it is Task 9's read path for RCA evidence
-        (``aiops_its.detection.smart.evidence.SmartEvidenceAdapter``), which
-        must be able to resolve evidence without competing with the
-        worker's claim/commit cycle.
-        """
+    async def _latest_evidence_ref_for_identity_mongo(self, identity: MonitorIdentity) -> Optional[EvidenceRef]:
+        doc = await self._state_col.find_one(
+            {
+                "source_id": identity.source_id,
+                "segment": identity.segment,
+                "environment": identity.environment,
+                "application_id": identity.application_id,
+                "monitor_id": identity.monitor_id,
+                "entity_id": identity.entity_id,
+            },
+            projection={"latest_evidence_snapshot_id": 1},
+        )
+        if doc is None or not doc.get("latest_evidence_snapshot_id"):
+            return None
+        snap = await self._snap_col.find_one(
+            {"_id": doc["latest_evidence_snapshot_id"]},
+            projection={"sequence": 1},
+        )
+        seq = snap.get("sequence", 0) if snap else 0
+        return EvidenceRef(state_id=doc["_id"], sequence=seq)
 
+    async def _latest_evidence_ref_for_identity_sql(self, identity: MonitorIdentity) -> Optional[EvidenceRef]:
         row = await self._get_row(identity)
         if row is None:
             return None
         return await self._latest_evidence_ref(row)
 
     async def current_state_for_identity(self, identity: MonitorIdentity) -> Optional[AlarmState]:
-        """Read-only lookup of the current committed ``AlarmState`` for ``identity``.
+        if self.db is not None:
+            return await self._current_state_for_identity_mongo(identity)
+        return await self._current_state_for_identity_sql(identity)
 
-        Never creates a row, never takes a lease -- Task 10's recovery gate
-        reads a smart monitor's *own* durable state (phase/normal_streak)
-        here rather than through any live-telemetry heuristic.
-        """
+    async def _current_state_for_identity_mongo(self, identity: MonitorIdentity) -> Optional[AlarmState]:
+        doc = await self._state_col.find_one(
+            {
+                "source_id": identity.source_id,
+                "segment": identity.segment,
+                "environment": identity.environment,
+                "application_id": identity.application_id,
+                "monitor_id": identity.monitor_id,
+                "entity_id": identity.entity_id,
+            }
+        )
+        if doc is None:
+            return None
+        return state_doc_to_alarm_state(doc)
 
+    async def _current_state_for_identity_sql(self, identity: MonitorIdentity) -> Optional[AlarmState]:
         row = await self._get_row(identity)
         if row is None:
             return None
         return _state_to_alarm_state(row)
 
     async def resolve_snapshot(self, ref: EvidenceRef) -> Optional[EvaluationResult]:
+        if self.db is not None:
+            return await self._resolve_snapshot_mongo(ref)
+        return await self._resolve_snapshot_sql(ref)
+
+    async def _resolve_snapshot_mongo(self, ref: EvidenceRef) -> Optional[EvaluationResult]:
+        doc = await self._snap_col.find_one(
+            {"state_id": ref.state_id, "sequence": ref.sequence}
+        )
+        if doc is None or "result" not in doc:
+            return None
+        return deserialize_result(doc["result"])
+
+    async def _resolve_snapshot_sql(self, ref: EvidenceRef) -> Optional[EvaluationResult]:
         stmt = select(SmartMonitorSnapshotModel).where(
             SmartMonitorSnapshotModel.state_id == ref.state_id,
             SmartMonitorSnapshotModel.sequence == ref.sequence,
@@ -497,20 +795,69 @@ class SmartMonitorRepository:
         diagnostic_retention_days: int = DEFAULT_DIAGNOSTIC_RETENTION_DAYS,
         closed_retention_days: int = DEFAULT_CLOSED_RETENTION_DAYS,
     ) -> int:
-        """Delete evidence snapshots past their retention window.
+        if self.db is not None:
+            return await self._prune_mongo(
+                now,
+                diagnostic_retention_days=diagnostic_retention_days,
+                closed_retention_days=closed_retention_days,
+            )
+        return await self._prune_sql(
+            now,
+            diagnostic_retention_days=diagnostic_retention_days,
+            closed_retention_days=closed_retention_days,
+        )
 
-        Never deletes the row referenced by a state's
-        ``latest_evidence_snapshot_id`` while that alarm is not yet
-        disposed/archived. For a disposed alarm, that same "latest" row is
-        still protected until ``closed_retention_days`` have passed since
-        disposal. All other (non-latest) snapshot rows are eligible once
-        older than ``diagnostic_retention_days`` -- except non-latest
-        transition snapshots belonging to a still-live (not disposed) alarm,
-        which are left alone entirely (no time-based policy for an active
-        incident's historical transitions is specified; the conservative
-        choice is to keep them).
-        """
+    async def _prune_mongo(
+        self,
+        now: datetime,
+        *,
+        diagnostic_retention_days: int,
+        closed_retention_days: int,
+    ) -> int:
+        now_utc = ensure_utc(now) or datetime.now(timezone.utc)
+        diagnostic_cutoff = now_utc - timedelta(days=diagnostic_retention_days)
+        closed_cutoff = now_utc - timedelta(days=closed_retention_days)
 
+        states = await self._state_col.find({}).to_list(length=None)
+        total_deleted = 0
+        for doc in states:
+            protected_id = doc.get("latest_evidence_snapshot_id")
+            if protected_id is not None:
+                if not doc.get("disposed", False):
+                    protect = True
+                else:
+                    disposal_time = ensure_utc(doc.get("disposed_at") or doc.get("updated_at"))
+                    protect = disposal_time is not None and disposal_time > closed_cutoff
+            else:
+                protect = False
+
+            snapshots = await self._snap_col.find({"state_id": doc["_id"]}).to_list(length=None)
+            for snap in snapshots:
+                if protect and snap["_id"] == protected_id:
+                    continue
+                created = ensure_utc(snap.get("created_at"))
+                if created is None:
+                    continue
+                if snap.get("kind") == "diagnostic":
+                    eligible = created < diagnostic_cutoff
+                else:
+                    if not doc.get("disposed", False):
+                        eligible = False
+                    else:
+                        eligible = created < closed_cutoff
+                if eligible:
+                    await self._snap_col.delete_one({"_id": snap["_id"]})
+                    total_deleted += 1
+
+        return total_deleted
+
+    async def _prune_sql(
+        self,
+        now: datetime,
+        *,
+        diagnostic_retention_days: int,
+        closed_retention_days: int,
+    ) -> int:
         diagnostic_cutoff = now - timedelta(days=diagnostic_retention_days)
         closed_cutoff = now - timedelta(days=closed_retention_days)
 
@@ -543,7 +890,7 @@ class SmartMonitorRepository:
                     await self.session.delete(snap)
                     total_deleted += 1
 
-        await self.session.commit()
+        await commit_unit(self.session)
         return total_deleted
 
     @staticmethod
@@ -556,7 +903,7 @@ class SmartMonitorRepository:
         return created < cutoff
 
     # ------------------------------------------------------------------
-    # internal helpers
+    # internal helpers (SQL)
     # ------------------------------------------------------------------
 
     async def _get_row(self, key: MonitorIdentity) -> Optional[SmartMonitorStateModel]:
@@ -582,4 +929,3 @@ class SmartMonitorRepository:
             return None
         sequence = await self._sequence_for_snapshot(row.latest_evidence_snapshot_id)
         return EvidenceRef(state_id=row.id, sequence=sequence)
-

@@ -3,7 +3,7 @@ from __future__ import annotations
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from aiops_its.platform_kernel.mongo import commit_unit
 
 from aiops_its.actions.domain import (
     ActionFailureCode,
@@ -21,7 +21,6 @@ from aiops_its.actions.worker import (
     RoutingVerifier,
     VerificationResult,
 )
-from aiops_its.platform_kernel.database import Base
 
 import aiops_its.actions.models  # noqa: F401
 
@@ -39,13 +38,9 @@ class FixedPreconditions(PreconditionGateway):
 
 
 @pytest.fixture
-async def session_factory():
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+async def session_factory(mongo_session_factory):
+    factory = mongo_session_factory
     yield factory
-    await engine.dispose()
 
 
 @pytest.fixture
@@ -82,7 +77,7 @@ async def mutate_persisted_arguments_for_attack(repo: ActionRepository, request_
     model = await repo.session.get(ActionRequestModel, request_id)
     assert model is not None
     model.arguments = {**dict(model.arguments or {}), "replicas": 9}
-    await repo.session.commit()
+    await commit_unit(repo.session)
 
 
 @pytest.mark.asyncio

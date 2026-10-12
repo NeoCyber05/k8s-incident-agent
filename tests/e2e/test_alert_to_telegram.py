@@ -140,8 +140,8 @@ async def test_end_to_end_alert_to_rca_to_telegram(
     assert initial_attempt.phase == NotificationPhase.INITIAL
     assert len(telegram_bot.deliveries) == 1
     assert len(telegram_bot.edits) == 0
-    assert "FIRING — HighErrorRate" in telegram_bot.deliveries[0]["text"]
-    assert "RCA in progress" in telegram_bot.deliveries[0]["text"]
+    assert "FIRING · HighErrorRate" in telegram_bot.deliveries[0]["text"]
+    assert "AI đang phân tích nguyên nhân gốc" in telegram_bot.deliveries[0]["text"]
 
     # 3. RCA Worker claims and completes the run -> enqueues ENRICHMENT attempt
     rca_worker = RcaWorker(
@@ -179,5 +179,5 @@ async def test_end_to_end_alert_to_rca_to_telegram(
     assert len(telegram_bot.deliveries) == 1
     assert len(telegram_bot.edits) == 2
     assert telegram_bot.edits[1]["message_id"] == "tg-msg-1"
-    assert "RESOLVED — HighErrorRate" in telegram_bot.edits[1]["text"]
-    assert "Incident resolved" in telegram_bot.edits[1]["text"]
+    assert "RESOLVED · HighErrorRate" in telegram_bot.edits[1]["text"]
+    assert "Sự cố đã được khắc phục" in telegram_bot.edits[1]["text"]

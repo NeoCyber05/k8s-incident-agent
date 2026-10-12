@@ -6,6 +6,7 @@ from fastapi import FastAPI, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response as PlainResponse
 from opentelemetry import trace
+from opentelemetry.propagate import extract
 from opentelemetry.trace import SpanKind, Status, StatusCode
 from pydantic import BaseModel, Field
 
@@ -70,11 +71,13 @@ def create_app(
             return await call_next(request)
 
         with tracer.start_as_current_span(
-            f"{request.method} {request.url.path}", kind=SpanKind.SERVER
+            f"{request.method} {request.url.path}", kind=SpanKind.SERVER,
+            context=extract(dict(request.headers)),
+            attributes={"cloud.application": "aiops-its-local", "deployment.environment": environment,
+                        "service.namespace": "development"},
         ) as span:
             span.set_attribute("http.method", request.method)
             span.set_attribute("http.route", request.url.path)
-            span.set_attribute("request.id", request_id)
             response = await call_next(request)
             span.set_attribute("http.status_code", response.status_code)
             if response.status_code >= 500:
@@ -144,8 +147,8 @@ def create_app(
     async def do_work(request: Request):
         req_id = getattr(request.state, "request_id", "unknown")
 
-        with tracer.start_as_current_span("db.query", kind=SpanKind.CLIENT) as db_span:
-            db_span.set_attribute("db.system", "postgresql")
+        with tracer.start_as_current_span("db.query", kind=SpanKind.INTERNAL) as db_span:
+            db_span.set_attribute("demo.simulated", True)
 
             if state.current_mode == "high_error":
                 logger.error(

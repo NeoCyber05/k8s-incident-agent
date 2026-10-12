@@ -7,49 +7,51 @@ import { StatePanel } from '../../components/StatePanel';
 import { Toolbar } from '../../components/Toolbar';
 import { fetchDashboardOverview } from './api';
 import { fetchIncidentSummary, incidentKeys } from '../incidents/api';
-import { fetchLabApplications } from '../lab/api';
-import { GoldenSignalsPanel } from './GoldenSignalsPanel';
-import { ServiceMatrixView } from './ServiceMatrixView';
+import {
+  ItsModuleDisabledError,
+  fetchItsActiveIncidents,
+  fetchItsCorridors,
+  fetchItsFieldState,
+  fetchItsTopology,
+  itsQueryKeys,
+} from '../livemap/api';
+import { ItsFieldOverview } from './ItsFieldOverview';
 import { MetricExplorerView } from './MetricExplorerView';
 import { LokiLogExplorerView } from './LokiLogExplorerView';
 import './dashboard.css';
 
 export const DashboardPage: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'promql' | 'logs'>('overview');
+  const [activeTab, setActiveTab] = useState<'its' | 'promql' | 'logs'>('its');
   const [timeRangeMinutes, setTimeRangeMinutes] = useState<number>(15);
   const [refreshInterval, setRefreshInterval] = useState<number>(10000);
-  const [applicationId, setApplicationId] = useState<string>('hotel-reservation');
-
-  const { data: applicationsData } = useQuery({
-    queryKey: ['lab-applications'],
-    queryFn: fetchLabApplications,
-  });
-  const selectedApplication = applicationsData?.items.find(
-    (application) => application.application_id === applicationId,
-  );
+  const [corridorId, setCorridorId] = useState<string>('');
+  const refetchInterval = refreshInterval || false;
 
   const { data: incidentSummary, isPending: incidentsPending, isError: incidentsError, refetch: refetchIncidents } = useQuery({
     queryKey: incidentKeys.summary(),
     queryFn: fetchIncidentSummary,
-    refetchInterval: refreshInterval || false,
+    refetchInterval,
   });
 
   const { data, isPending, isFetching, isError, error, refetch } = useQuery({
-    queryKey: ['dashboard', 'overview', applicationId, selectedApplication?.telemetry_source],
-    queryFn: () =>
-      fetchDashboardOverview({
-        applicationId,
-        sourceId: selectedApplication?.telemetry_source || 'aiopslab-cluster',
-      }),
-    refetchInterval: refreshInterval || false,
+    queryKey: ['dashboard', 'overview'],
+    queryFn: () => fetchDashboardOverview(),
+    refetchInterval,
   });
 
-  const goldenSignals = data?.golden_signals;
-  const targets = data?.targets?.items || [];
-  const services = data?.services || [];
+  const topologyQuery = useQuery({ queryKey: itsQueryKeys.topology, queryFn: fetchItsTopology });
+  const stateQuery = useQuery({ queryKey: itsQueryKeys.state, queryFn: fetchItsFieldState, refetchInterval });
+  const corridorsQuery = useQuery({ queryKey: itsQueryKeys.corridors, queryFn: fetchItsCorridors });
+  const itsIncidentsQuery = useQuery({ queryKey: itsQueryKeys.incidents, queryFn: fetchItsActiveIncidents, refetchInterval });
+
+  const corridors = corridorsQuery.data?.corridors ?? [];
+  const itsQueries = [topologyQuery, stateQuery];
+  const itsDisabled = itsQueries.some((q) => q.error instanceof ItsModuleDisabledError);
+  const itsError = itsQueries.find((q) => q.isError && !(q.error instanceof ItsModuleDisabledError));
+  const predictiveIncidents = itsIncidentsQuery.data?.incidents.filter((incident) => incident.predictive).length;
+
   const alertsSummary = data?.alerts_summary;
   const loki = data?.loki;
-
   const firing = alertsSummary?.firing;
   const critical = alertsSummary?.critical;
   const warning = alertsSummary?.warning;
@@ -58,23 +60,31 @@ export const DashboardPage: React.FC = () => {
   const recoveryPendingIncidents = incidentSummary?.recovery_pending_count;
   const lokiDown = Boolean(loki && loki.status.toUpperCase() !== 'UP');
 
-  const updatedTimeStr = data?.timestamp
-    ? new Date(data.timestamp).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', hour12: false })
+  const observedAt = stateQuery.data?.observed_at ?? data?.timestamp;
+  const updatedTimeStr = observedAt
+    ? new Date(observedAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', hour12: false })
     : null;
+
+  const refreshAll = () => {
+    refetch();
+    refetchIncidents();
+    stateQuery.refetch();
+    itsIncidentsQuery.refetch();
+  };
 
   return (
     <div className="dashboard-page">
       <PageHeader
         eyebrow="Vận hành"
         title="Tổng quan vận hành"
-        description="Sự cố toàn hệ thống; cảnh báo và telemetry theo ứng dụng đang chọn."
+        description="Sự cố, cảnh báo và sức khỏe hạ tầng giao thông trường."
         actions={
           <div className="dashboard-header-actions">
           <span className="dashboard-updated">{updatedTimeStr ? `Dữ liệu lúc ${updatedTimeStr}` : 'Chưa có thời điểm cập nhật'}</span>
           <button
             type="button"
             className="button button-icon"
-            onClick={() => { refetch(); refetchIncidents(); }}
+            onClick={refreshAll}
             disabled={isFetching}
             aria-label="Làm mới tổng quan"
           >
@@ -87,35 +97,17 @@ export const DashboardPage: React.FC = () => {
       <Toolbar>
         <div className="dashboard-toolbar-fields">
           <div className="dashboard-field">
-            <label htmlFor="application-select">Ứng dụng</label>
+            <label htmlFor="corridor-select">Tuyến</label>
             <select
-              id="application-select"
-              aria-label="Ứng dụng"
+              id="corridor-select"
               className="select"
-              value={applicationId}
-              onChange={(event) => setApplicationId(event.target.value)}
+              value={corridorId}
+              onChange={(event) => setCorridorId(event.target.value)}
             >
-              {(applicationsData?.items || []).map((application) => (
-                <option key={application.application_id} value={application.application_id}>
-                  {application.display_name}
-                </option>
+              <option value="">Tất cả tuyến</option>
+              {corridors.map((corridor) => (
+                <option key={corridor.id} value={corridor.id}>{corridor.name}</option>
               ))}
-            </select>
-          </div>
-          <div className="dashboard-field">
-            <label htmlFor="time-range-select">Khoảng thời gian</label>
-            <select
-              id="time-range-select"
-              className="select"
-              value={timeRangeMinutes}
-              onChange={(event) => setTimeRangeMinutes(Number(event.target.value))}
-            >
-              <option value={5}>5 phút gần nhất</option>
-              <option value={15}>15 phút gần nhất</option>
-              <option value={30}>30 phút gần nhất</option>
-              <option value={60}>1 giờ gần nhất</option>
-              <option value={360}>6 giờ gần nhất</option>
-              <option value={1440}>24 giờ gần nhất</option>
             </select>
           </div>
           <div className="dashboard-field">
@@ -145,13 +137,16 @@ export const DashboardPage: React.FC = () => {
                   <div className="dashboard-incident-breakdown">
                     <Link to="/?severity=critical" aria-label={`${criticalIncidents} sự cố mức nghiêm trọng`}><strong>{criticalIncidents}</strong><span>Nghiêm trọng</span></Link>
                     <Link to="/?status=RECOVERY_PENDING" aria-label={`${recoveryPendingIncidents} sự cố chờ khôi phục`}><strong>{recoveryPendingIncidents}</strong><span>Chờ khôi phục</span></Link>
+                    {predictiveIncidents != null && (
+                      <Link to="/map" aria-label={`${predictiveIncidents} sự cố dự báo`}><strong>{predictiveIncidents}</strong><span>Dự báo</span></Link>
+                    )}
                   </div>
                 </>}
               <Link className="dashboard-panel-action" to="/">Mở hàng đợi sự cố <ArrowUpRight size={16} /></Link>
             </section>
 
             <section className="dashboard-alerts" aria-label="Cảnh báo kỹ thuật">
-              <div className="dashboard-surface-heading"><span className="dashboard-overline">Ứng dụng đang chọn</span><h2>Cảnh báo đang phát</h2></div>
+              <div className="dashboard-surface-heading"><span className="dashboard-overline">Toàn hệ thống</span><h2>Cảnh báo đang phát</h2></div>
               {isPending ? <p className="dashboard-availability" role="status">Đang tải cảnh báo…</p> : isError ? <div className="dashboard-availability" role="alert">Không tải được cảnh báo. {(error as Error).message} <button type="button" className="dashboard-inline-action" onClick={() => refetch()}>Thử lại</button></div> : <>
               <div className="dashboard-alert-primary"><strong className={firing == null ? 'is-unavailable' : undefined}>{firing ?? 'Chưa có dữ liệu'}</strong>{firing != null && <span>cảnh báo</span>}</div>
               <p className="dashboard-alert-context">Cảnh báo là tín hiệu kỹ thuật; nhiều cảnh báo có thể liên quan đến một sự cố.</p>
@@ -161,11 +156,11 @@ export const DashboardPage: React.FC = () => {
             </section>
           </div>
 
-      <section className="dashboard-telemetry" aria-label="Tín hiệu telemetry">
+      <section className="dashboard-telemetry" aria-label="Hạ tầng giao thông">
         <div className="dashboard-section-head">
           <div>
-            <div className="dashboard-surface-heading"><span className="dashboard-overline">Ứng dụng đang chọn</span><h2>Tín hiệu hệ thống</h2></div>
-            <p className="subtle">Giá trị hiện tại và diễn biến trong khoảng thời gian đã chọn.</p>
+            <div className="dashboard-surface-heading"><span className="dashboard-overline">Hiện trường</span><h2>Hạ tầng giao thông</h2></div>
+            <p className="subtle">Sức khỏe camera, cảm biến và tủ kỹ thuật theo tuyến; dự báo sự cố từ xu hướng telemetry.</p>
           </div>
         </div>
 
@@ -180,10 +175,10 @@ export const DashboardPage: React.FC = () => {
         <div className="dashboard-nav-tabs" aria-label="Khám phá telemetry">
           <button
             type="button"
-            className={`dashboard-nav-btn ${activeTab === 'overview' ? 'is-active' : ''}`}
-            onClick={() => setActiveTab('overview')}
+            className={`dashboard-nav-btn ${activeTab === 'its' ? 'is-active' : ''}`}
+            onClick={() => setActiveTab('its')}
           >
-            Số liệu & dịch vụ
+            Tổng quan ITS
           </button>
           <button
             type="button"
@@ -202,20 +197,48 @@ export const DashboardPage: React.FC = () => {
         </div>
 
         <div className="dashboard-tab-content">
-          {activeTab === 'overview' && data && (
-            <div className="overview-stack">
-              <GoldenSignalsPanel
-                currentSignals={goldenSignals}
-                timeRangeMinutes={timeRangeMinutes}
-                applicationId={applicationId}
-                sourceId={selectedApplication?.telemetry_source || 'aiopslab-cluster'}
-                refreshInterval={refreshInterval}
+          {activeTab === 'its' && (
+            itsDisabled ? (
+              <StatePanel state="unavailable" title="Module ITS chưa bật" description="Bật module ITS trong cấu hình để giám sát hạ tầng hiện trường." />
+            ) : itsError ? (
+              <div className="dashboard-availability" role="alert">
+                Không tải được dữ liệu hạ tầng. {(itsError.error as Error).message}
+                <button type="button" className="dashboard-inline-action" onClick={() => { topologyQuery.refetch(); stateQuery.refetch(); }}>Thử lại</button>
+              </div>
+            ) : topologyQuery.data && stateQuery.data ? (
+              <ItsFieldOverview
+                topology={topologyQuery.data.nodes}
+                state={stateQuery.data}
+                corridors={corridors}
+                corridorId={corridorId}
+                onSelectCorridor={setCorridorId}
               />
-              <ServiceMatrixView services={services} targets={targets} />
-            </div>
+            ) : (
+              <p className="dashboard-availability" role="status">Đang tải hạ tầng giao thông…</p>
+            )
           )}
 
-          {activeTab === 'promql' && <MetricExplorerView timeRangeMinutes={timeRangeMinutes} />}
+          {activeTab === 'promql' && (
+            <div className="overview-stack">
+              <div className="dashboard-field dashboard-field-inline">
+                <label htmlFor="time-range-select">Khoảng thời gian</label>
+                <select
+                  id="time-range-select"
+                  className="select"
+                  value={timeRangeMinutes}
+                  onChange={(event) => setTimeRangeMinutes(Number(event.target.value))}
+                >
+                  <option value={5}>5 phút gần nhất</option>
+                  <option value={15}>15 phút gần nhất</option>
+                  <option value={30}>30 phút gần nhất</option>
+                  <option value={60}>1 giờ gần nhất</option>
+                  <option value={360}>6 giờ gần nhất</option>
+                  <option value={1440}>24 giờ gần nhất</option>
+                </select>
+              </div>
+              <MetricExplorerView timeRangeMinutes={timeRangeMinutes} />
+            </div>
+          )}
 
           {activeTab === 'logs' && <LokiLogExplorerView activeServices={loki?.active_services || []} />}
         </div>

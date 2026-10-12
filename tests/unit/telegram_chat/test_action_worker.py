@@ -10,6 +10,8 @@ import aiops_its.actions.models
 import aiops_its.chat_sessions.persistence
 import aiops_its.telegram_chat.action_models  # noqa: F401
 import pytest
+from tests.mongo_seed import seed, flush
+from aiops_its.platform_kernel.mongo import commit_unit
 from aiops_its.actions.domain import (
     ActionProposalSource,
     ActionRequest,
@@ -19,11 +21,9 @@ from aiops_its.actions.domain import (
 )
 from aiops_its.actions.repository import ActionRepository
 from aiops_its.notifications.telegram import TelegramClient, TelegramDeliveryReceipt
-from aiops_its.platform_kernel.database import Base
 from aiops_its.telegram_chat.action_models import TelegramActionCardModel
 from aiops_its.telegram_chat.action_repository import TelegramActionCardRepository
 from aiops_its.telegram_chat.action_worker import TelegramActionCardWorker
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 FIXED_NOW = datetime(2026, 9, 22, 10, 0, 0, tzinfo=timezone.utc)
 CHAT_ID = 2001
@@ -36,13 +36,9 @@ TARGET = TargetRef(
 
 
 @pytest.fixture
-async def session_factory():
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
+async def session_factory(mongo_session_factory):
+    factory = mongo_session_factory
     yield factory
-    await engine.dispose()
 
 
 @pytest.fixture
@@ -113,8 +109,8 @@ async def create_action_and_card(
             created_at=now,
             updated_at=now,
         )
-        session.add(card)
-        await session.commit()
+        await seed(session, card)
+        await flush(session)
         return req.id, card.id
 
 
@@ -190,7 +186,7 @@ async def test_stale_claim_token_fencing_prevents_update(session_factory, mock_t
             worker_id="worker-a", lease_seconds=10, now=FIXED_NOW
         )
         assert claim_a is not None
-        await session.commit()
+        await flush(session)
 
     # Time passes, Worker B re-claims the expired card
     t2 = FIXED_NOW + timedelta(seconds=20)
@@ -201,7 +197,7 @@ async def test_stale_claim_token_fencing_prevents_update(session_factory, mock_t
         )
         assert claim_b is not None
         assert claim_b.claim_token != claim_a.claim_token
-        await session.commit()
+        await flush(session)
 
     # Worker A tries to mark delivered with stale claim_token
     async with session_factory() as session:
@@ -393,7 +389,7 @@ async def test_coalescing_when_desired_lock_version_advances_during_io(
             card = await TelegramActionCardRepository(session).get_by_id(card_id)
             assert card is not None
             card.desired_action_lock_version = 2
-            await session.commit()
+            await flush(session)
         return TelegramDeliveryReceipt(message_id="5001", status="SENT")
 
     mock_telegram.send_message.side_effect = simulate_io
@@ -459,7 +455,7 @@ async def test_recover_stale_claims(session_factory, mock_telegram):
         card.claim_token = "stale-token"
         card.lease_expires_at = FIXED_NOW - timedelta(seconds=10)
         card.claimed_by = "dead-worker"
-        await session.commit()
+        await flush(session)
 
     worker = TelegramActionCardWorker(
         session_factory=session_factory,

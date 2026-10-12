@@ -23,16 +23,16 @@ def test_from_settings_copies_algorithm_values_and_weights() -> None:
         GALA_TOP_K=2,
         GALA_PRUNING_THRESHOLD=0.7,
         GALA_GRAPH_DEPTH=4,
-        GALA_MODALITY_WEIGHTS={"baro": 0.2, "fcadl": 0.3, "strix": 0.5},
+        GALA_MODALITY_WEIGHTS={"fcadl": 0.4, "strix": 0.6},
     )
 
     cfg = GalaConfig.from_settings(settings)
-    settings.GALA_MODALITY_WEIGHTS["baro"] = 0.9
+    settings.GALA_MODALITY_WEIGHTS["fcadl"] = 0.9
 
     assert cfg.top_k == 2
     assert cfg.pruning_threshold == 0.7
     assert cfg.graph_depth == 4
-    assert cfg.modality_weights == {"baro": 0.2, "fcadl": 0.3, "strix": 0.5}
+    assert cfg.modality_weights == {"fcadl": 0.4, "strix": 0.6}
     with pytest.raises((ValidationError, TypeError)):
         cfg.top_k = 1  # type: ignore[misc]
 
