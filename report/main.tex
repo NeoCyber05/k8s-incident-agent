@@ -1,0 +1,104 @@
+\documentclass[13pt,a4paper,oneside]{report}
+
+% ==============================================================================
+% CÁC GÓI THƯ VIỆN HỖ TRỢ TIẾNG VIỆT VÀ ĐỊNH DẠNG
+% ==============================================================================
+\usepackage[utf8]{inputenc}
+\usepackage[vietnamese]{babel}
+\usepackage[T5]{fontenc} % Bảng mã font Tiếng Việt chuẩn cho pdflatex
+
+% Định dạng lề trang chuẩn quy định đồ án/khóa luận
+\usepackage[top=2.5cm, bottom=2.5cm, left=3.0cm, right=2.0cm]{geometry}
+
+% Toán học và đồ họa
+\usepackage{amsmath, amssymb, amsfonts}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{multirow}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{xcolor}
+\usepackage{listings}
+
+% Thiết lập liên kết và mục lục
+\usepackage{hyperref}
+\hypersetup{
+    colorlinks=true,
+    linkcolor=black,
+    citecolor=blue,
+    urlcolor=blue
+}
+
+% Cấu hình hiển thị mã nguồn (Code snippet)
+\lstset{
+    basicstyle=\ttfamily\small,
+    breaklines=true,
+    frame=single,
+    numbers=left,
+    numberstyle=\tiny\color{gray},
+    keywordstyle=\color{blue}\bfseries,
+    commentstyle=\color{gray}\itshape,
+    stringstyle=\color{teal},
+    showstringspaces=false
+}
+
+% ==============================================================================
+% THÔNG TIN BÁO CÁO
+% ==============================================================================
+\title{
+    \Large \textbf{BÁO CÁO ĐỒ ÁN / NGHIÊN CỨU KỸ THUẬT} \\[0.5cm]
+    \LARGE \textbf{AIOps-ITS: NỀN TẢNG QUAN SÁT TỰ ĐỘNG, PHÂN TÍCH NGUYÊN NHÂN GỐC RỄ BẰNG LLM VÀ ĐIỀU PHỐI SỰ CỐ CHO HỆ THỐNG GIAO THÔNG THÔNG MINH}
+}
+\author{\textbf{Tác giả:} Sinh viên thực hiện}
+\date{\today}
+
+% ==============================================================================
+% NỘI DUNG CHÍNH
+% ==============================================================================
+\begin{document}
+
+% Trang bìa
+\maketitle
+\thispagestyle{empty}
+% Lời mở đầu và Lời cảm ơn
+\pagenumbering{roman}
+\input{loi_mo_dau}
+
+% Mục lục
+\tableofcontents
+\newpage
+\listoffigures
+\newpage
+\listoftables
+\newpage
+
+% Bắt đầu nội dung các chương
+\pagenumbering{arabic}
+
+\chapter{GIỚI THIỆU TỔNG QUAN}
+\label{chap:tong_quan}
+\input{chapter1_tong_quan}
+
+\chapter{CƠ SỞ LÝ THUYẾT VÀ CÔNG NGHỆ LIÊN QUAN}
+\label{chap:co_so_ly_thuyet}
+\input{chapter2_co_so_ly_thuyet}
+
+\chapter{PHÂN TÍCH VÀ THIẾT KẾ HỆ THỐNG}
+\label{chap:thiet_ke_he_thong}
+\input{chapter3_thiet_ke_he_thong}
+
+\chapter{HIỆN THỰC HÓA VÀ CÀI ĐẶT HỆ THỐNG}
+\label{chap:cai_dat_hien_thuc}
+\input{chapter4_cai_dat_hien_thuc}
+
+\chapter{THỰC NGHIỆM, ĐÁNH GIÁ VÀ HƯỚNG PHÁT TRIỂN}
+\label{chap:thuc_nghiem_danh_gia}
+\input{chapter5_thuc_nghiem_danh_gia}
+
+% Tài liệu tham khảo (mở rộng khi cần)
+% \bibliographystyle{plain}
+% \bibliography{references}
+
+\end{document}

@@ -1,0 +1,124 @@
+% ==============================================================================
+% CHƯƠNG 3: PHÂN TÍCH VÀ THIẾT KẾ HỆ THỐNG
+% ==============================================================================
+
+\section{Phân tích yêu cầu hệ thống}
+
+\subsection{Yêu cầu chức năng (Functional Requirements)}
+Hệ thống \textbf{AIOps-ITS} được thiết kế để đáp ứng các nhóm yêu cầu chức năng cốt lõi sau:
+\begin{enumerate}
+    \item \textbf{Quản lý và thu thập quan sát tập trung:}
+    \begin{itemize}
+        \item Thu thập tự động các chỉ số đo lường (Metrics), nhật ký lỗi (Logs), và vết phân tán (Traces) từ cụm dịch vụ.
+        \item Tiếp nhận và chuẩn hóa dữ liệu ngoại vi từ thiết bị giao thông hiện trường (MQTT Telemetry, trạng thái tủ đèn, luồng camera RTSP).
+    \end{itemize}
+    \item \textbf{Phát hiện và cảnh báo sự cố thông minh:}
+    \begin{itemize}
+        \item Tiếp nhận cảnh báo từ Alertmanager và phân tích độ bất thường của cảm biến IoT.
+        \item Thực hiện gom cụm (Clustering) và khử trùng lặp cảnh báo (Deduplication) để ngăn chặn bão cảnh báo.
+    \end{itemize}
+    \item \textbf{Động cơ suy luận nguyên nhân gốc rễ (GALA+ RCA):}
+    \begin{itemize}
+        \item Xây dựng đồ thị tô-pô phụ thuộc động (Dynamic Dependency Graph) của hệ thống.
+        \item Định vị nút khởi phát sự cố (Patient-0 Identification).
+        \item Kết hợp LLM để tóm tắt sự cố, chỉ ra lỗi kỹ thuật chi tiết và đề xuất giải pháp khắc phục.
+    \end{itemize}
+    \item \textbf{Điều phối sự cố và Tác nhân tương tác an toàn (ChatOps & Guardrails):}
+    \begin{itemize}
+        \item Hỗ trợ hỏi đáp và tra cứu sự cố bằng ngôn ngữ tự nhiên trên Web Console và Telegram.
+        \item Kiểm soát mọi hành động thay đổi trạng thái hạ tầng thông qua quy trình phê duyệt 2 bước (Human-in-the-loop Approval Gate với Single-use Token và thời gian sống TTL).
+        \item Tự động rollback hoặc bồi hoàn trạng thái nếu thao tác khắc phục không thành công.
+    \end{itemize}
+    \item \textbf{Quản lý môi trường mục tiêu (Operational Target Context):}
+    \begin{itemize}
+        \item Quản lý ngữ cảnh cô lập cho từng cụm mục tiêu (ITS Devices, Kubernetes Namespaces, Microservices Fleet).
+        \item Đảm bảo kiểm tra nghiêm ngặt (Exact-match Target Resolution), ngăn ngừa thao tác nhầm lẫn giữa các môi trường.
+    \end{itemize}
+\end{enumerate}
+
+\subsection{Yêu cầu phi chức năng (Non-Functional Requirements)}
+\begin{itemize}
+    \item \textbf{Tính an toàn và bảo mật (Safety-First / Fail-Closed):} Hệ thống mặc định từ chối các hành động nguy hiểm; các thao tác hạ tầng bắt buộc phải có xác thực chữ ký hoặc token cấp quyền tạm thời.
+    \item \textbf{Hiệu năng và độ trễ:} Thời gian hoàn thành chẩn đoán RCA tự động dưới 60 giây kể từ khi cảnh báo bùng phát; giao diện web phản hồi với độ trễ dưới 200ms.
+    \item \textbf{Khả năng mở rộng (Extensibility):} Dễ dàng bổ sung các loại cảm biến mới hoặc tích hợp thêm các cụm Kubernetes/Cloud bên ngoài mà không cần sửa đổi kiến trúc lõi.
+    \item \textbf{Tính sẵn sàng và khả năng chịu lỗi:} Đảm bảo sự cố tại một dịch vụ mục tiêu không gây ảnh hưởng hay làm dừng hoạt động của bộ điều phối AIOps trung tâm.
+\end{itemize}
+
+\section{Kiến trúc tổng thể hệ thống AIOps-ITS}
+
+Hệ thống được tổ chức thành 4 phân tầng kiến trúc chính:
+\begin{enumerate}
+    \item \textbf{Tầng Hạ tầng & Ứng dụng mục tiêu (Target Infrastructure Layer):} Gồm mạng lưới thiết bị IoT ngoại vi (đèn tín hiệu, camera, cảm biến) và cụm vi dịch vụ thực nghiệm chạy trên Kubernetes/Docker.
+    \item \textbf{Tầng Quan sát tập trung (Observation Plane):} Bao gồm Prometheus, Loki, Tempo, Alloy và MQTT Broker chịu trách nhiệm thu thập, lưu trữ và cung cấp API truy vấn dữ liệu vận hành.
+    \item \textbf{Tầng Xử lý lõi và Động cơ AI (AIOps Core & GALA+ Engine):} Nơi diễn ra các hoạt động lọc cảnh báo, xây dựng đồ thị phụ thuộc, gọi LLM suy luận RCA, và quản lý máy trạng thái sự cố.
+    \item \textbf{Tầng Tương tác và Điều phối (Interaction & Action Plane):} Cung cấp Web Dashboard, Telegram Bot, Action Approval Gate và cơ chế ghi nhận bằng chứng (Evidence Store).
+\end{enumerate}
+
+\begin{figure}[h]
+    \centering
+    % \includegraphics[width=0.85\textwidth]{images/ch3_system_architecture.png}
+    \caption{Sơ đồ kiến trúc tổng thể hệ thống AIOps-ITS}
+    \label{fig:ch3_system_architecture}
+\end{figure}
+
+\section{Thiết kế chi tiết các phân hệ}
+
+\subsection{Phân hệ Quan sát tập trung (Observation Plane)}
+\begin{itemize}
+    \item \textbf{Prometheus Metric Pipeline:} Định nghĩa các quy tắc Recording Rules và Alerting Rules chuẩn hóa (ví dụ: ServiceHighLatency, HighErrorRate, PodCrashLooping, DeviceOffline).
+    \item \textbf{Loki Logging Gateway:} Tiếp nhận luồng log có cấu trúc từ Fluentbit/Alloy; trích xuất nhãn linh hoạt dựa trên dịch vụ và mức độ nghiêm trọng (level: ERROR, WARN).
+    \item \textbf{Field Gateway & MQTT Collector:} Lắng nghe các chủ đề (topics) telemetry từ thiết bị giao thông, chuyển hóa thành định dạng số liệu có cấu trúc đưa vào cơ sở dữ liệu chuỗi thời gian.
+\end{itemize}
+
+\subsection{Động cơ suy luận nguyên nhân gốc rễ GALA+ (Graph + LLM)}
+Quy trình chẩn đoán sự cố trong GALA+ diễn ra theo 3 bước:
+\begin{enumerate}
+    \item \textbf{Xây dựng đồ thị phụ thuộc và lan truyền lỗi (Graph Traversal):}
+    Từ danh sách các dịch vụ đang phát cảnh báo, thuật toán duyệt ngược đồ thị gọi (Reverse Call Graph) để tìm điểm nút đầu tiên xuất hiện dấu hiệu bất thường (Patient-0 Candidate).
+    \item \textbf{Thu thập ngữ cảnh thu hẹp (Targeted Context Extraction):}
+    Thay vì gửi toàn bộ log/metrics khổng lồ vào LLM, hệ thống chỉ trích xuất các mẫu log lỗi và biến động chỉ số tại vùng lân cận của nút Patient-0 trong khung thời gian xảy ra sự cố (T0 - 5m đến T0 + 5m).
+    \item \textbf{Suy luận và Xếp hạng bằng LLM (LLM Root Cause Synthesis):}
+    Mô hình LLM được cung cấp cấu trúc Prompt chuẩn mực chứa: Mô tả topo cục bộ, đoạn log lỗi trích xuất, và các biểu hiện bất thường. LLM sinh ra cấu trúc kết quả gồm: Tên dịch vụ lỗi, loại lỗi kỹ thuật, mức độ tin cậy và đề xuất phương án hành động.
+\end{enumerate}
+
+\begin{figure}[h]
+    \centering
+    % \includegraphics[width=0.8\textwidth]{images/ch3_gala_pipeline.png}
+    \caption{Quy trình phân tích nguyên nhân gốc rễ GALA+}
+    \label{fig:ch3_gala_pipeline}
+\end{figure}
+
+\subsection{Phân hệ Kiểm soát hành động an toàn (Action Control Plane)}
+Để ngăn chặn hoàn toàn rủi ro thao tác sai của AI:
+\begin{itemize}
+    \item \textbf{Cơ chế Proposal-Only:} Mọi công cụ thay đổi trạng thái (Restart, Scale, Patch YAML, Reset thiết bị) chỉ tạo ra một bản đề xuất hành động (Action Proposal), không được phép thực thi trực tiếp.
+    \item \textbf{Single-Use Approval Token & TTL:} Bản đề xuất đi kèm một mã xác thực dùng một lần (Single-Use Token) có thời hạn sống (TTL = 600 giây). Chỉ khi kỹ sư vận hành bấm "Phê duyệt" trên Web hoặc Telegram thì token mới được giải phóng để thực thi.
+    \item \textbf{Target Generation Check:} Trước khi thực thi, hệ thống kiểm tra số thế hệ cấu hình (generation) của dịch vụ. Nếu trạng thái hệ thống đã thay đổi so với thời điểm đề xuất, hành động sẽ bị hủy bỏ ngay lập tức (Aborted).
+\end{itemize}
+
+\subsection{Phân hệ Tương tác đa kênh (Web Console \& Telegram ChatOps)}
+\begin{itemize}
+    \item \textbf{AIOps Web Console:} Cung cấp bản đồ giám sát giao thông trực quan (IoT Live Map), bảng danh sách sự cố thời gian thực, giao diện xem chi tiết đồ thị RCA và lịch sử hành động.
+    \item \textbf{Telegram Command Center:} Gửi thông báo sự cố tức thời đến nhóm trực SRE, đính kèm tóm tắt nguyên nhân bằng tiếng Việt và nút bấm phê duyệt khắc phục tương tác nhanh.
+\end{itemize}
+
+\section{Thiết kế Dữ liệu và Luồng xử lý}
+
+\subsection{Mô hình dữ liệu cốt lõi}
+\begin{itemize}
+    \item \textbf{Entity Incident:} Quản lý vòng đời sự cố (Detected, Analyzing, Resolved, Closed), lưu trữ Patient-0, tóm tắt RCA và danh sách cảnh báo liên quan.
+    \item \textbf{Entity OperationalTarget:} Định danh các mục tiêu quản trị (Microservices namespace, IoT Intersection), lưu trữ cấu hình kết nối và endpoints.
+    \item \textbf{Entity ActionProposal:} Lưu trữ đề xuất khắc phục, token phê duyệt, trạng thái người duyệt (Pending, Approved, Rejected, Executed) và kết quả bồi hoàn.
+\end{itemize}
+
+\subsection{Luồng xử lý sự cố hoàn chỉnh (End-to-End Incident Flow)}
+Luồng tương tác giữa các phân hệ khi sự cố bùng phát được mô tả tuần tự như sau:
+\begin{enumerate}
+    \item Alertmanager hoặc Cảm biến gửi tín hiệu cảnh báo về AIOps Core.
+    \item Bộ lọc sự cố kiểm tra, nhóm các cảnh báo liên quan và khởi tạo một `Incident`.
+    \item Động cơ GALA+ kích hoạt: Xây dựng đồ thị topo, cô lập nút Patient-0 và gọi LLM phân tích.
+    \item Kết quả RCA và bản đề xuất hành động (Action Proposal) được gửi đồng thời lên Web Console và kênh Telegram SRE.
+    \item Kỹ sư vận hành kiểm tra nội dung giải thích, nhấn nút "Phê duyệt (Approve)".
+    \item Action Control Plane xác thực Token, thực thi lệnh khắc phục trên hạ tầng mục tiêu.
+    \item Hệ thống quan sát lại trạng thái (Post-check). Nếu các chỉ số trở về bình thường, sự cố được chuyển sang trạng thái `Resolved`.
+\end{enumerate}
