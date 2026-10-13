@@ -459,6 +459,7 @@ services:
         condition: service_healthy
 
   aiopslab-runtime:
+    profiles: ["lab"]
     build:
       context: ../..
       dockerfile: infra/local/Dockerfile.aiopslab-runtime
@@ -501,8 +502,6 @@ services:
       mongodb:
         condition: service_healthy
       aiops-its-api:
-        condition: service_healthy
-      aiopslab-runtime:
         condition: service_healthy
 
 

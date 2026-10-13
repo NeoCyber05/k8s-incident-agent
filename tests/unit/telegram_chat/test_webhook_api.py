@@ -1,23 +1,25 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
+import httpx
 import pytest
-from tests.mongo_seed import fetch, flush
-from aiops_its.platform_kernel.mongo import commit_unit
-from fastapi.testclient import TestClient
-from sqlalchemy import func, select
 
 from aiops_its.apps.api import create_app
 from aiops_its.platform_kernel.config import settings
-from aiops_its.telegram_chat.persistence import TelegramChatUpdateModel
 
 
 @pytest.fixture
-async def app_and_factory(mongo_session_factory, monkeypatch):
-    factory = mongo_session_factory
+async def app_and_factory(mongo_db, monkeypatch):
     monkeypatch.setattr(settings, "TELEGRAM_WEBHOOK_SECRET", "telegram-secret_123")
     monkeypatch.setattr(settings, "TELEGRAM_ALLOWED_CHAT_IDS", "2001")
     monkeypatch.setattr(settings, "TELEGRAM_ALLOWED_USER_IDS", "3001")
-    yield create_app(factory), factory
+    yield create_app(db=mongo_db), mongo_db
+
+
+async def _stored_update(db, update_id: int) -> SimpleNamespace | None:
+    doc = await db.telegram_chat_updates.find_one({"_id": update_id})
+    return SimpleNamespace(**doc) if doc is not None else None
 
 
 def update_payload(*, update_id: int = 501, chat_id: int = 2001, user_id: int = 3001) -> dict:
@@ -32,11 +34,11 @@ def update_payload(*, update_id: int = 501, chat_id: int = 2001, user_id: int = 
     }
 
 
-def test_webhook_rejects_missing_or_wrong_secret(app_and_factory):
+async def test_webhook_rejects_missing_or_wrong_secret(app_and_factory):
     app, _ = app_and_factory
-    with TestClient(app) as client:
-        assert client.post("/api/v1/telegram/webhook", json=update_payload()).status_code == 401
-        response = client.post(
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        assert (await client.post("/api/v1/telegram/webhook", json=update_payload())).status_code == 401
+        response = await client.post(
             "/api/v1/telegram/webhook",
             headers={"X-Telegram-Bot-Api-Secret-Token": "wrong"},
             json=update_payload(),
@@ -44,20 +46,20 @@ def test_webhook_rejects_missing_or_wrong_secret(app_and_factory):
     assert response.status_code == 401
 
 
-def test_webhook_acknowledges_disallowed_and_unsupported_updates(app_and_factory, monkeypatch):
+async def test_webhook_acknowledges_disallowed_and_unsupported_updates(app_and_factory, monkeypatch):
     app, _ = app_and_factory
     headers = {"X-Telegram-Bot-Api-Secret-Token": "telegram-secret_123"}
-    with TestClient(app) as client:
-        disallowed = client.post(
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        disallowed = await client.post(
             "/api/v1/telegram/webhook", headers=headers, json=update_payload(user_id=9999)
         )
-        edited = client.post(
+        edited = await client.post(
             "/api/v1/telegram/webhook",
             headers=headers,
             json={"update_id": 502, "edited_message": update_payload()["message"]},
         )
         monkeypatch.setattr(settings, "TELEGRAM_ALLOWED_CHAT_IDS", "")
-        denied_by_default = client.post(
+        denied_by_default = await client.post(
             "/api/v1/telegram/webhook", headers=headers, json=update_payload(update_id=503)
         )
 
@@ -66,61 +68,54 @@ def test_webhook_acknowledges_disallowed_and_unsupported_updates(app_and_factory
     assert denied_by_default.json() == {"ok": True, "accepted": False}
 
 
-@pytest.mark.asyncio
 async def test_webhook_enqueues_text_once_and_acknowledges_duplicate(app_and_factory):
-    app, factory = app_and_factory
+    app, db = app_and_factory
     headers = {"X-Telegram-Bot-Api-Secret-Token": "telegram-secret_123"}
-    with TestClient(app) as client:
-        first = client.post("/api/v1/telegram/webhook", headers=headers, json=update_payload())
-        duplicate = client.post("/api/v1/telegram/webhook", headers=headers, json=update_payload())
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        first = await client.post("/api/v1/telegram/webhook", headers=headers, json=update_payload())
+        duplicate = await client.post("/api/v1/telegram/webhook", headers=headers, json=update_payload())
 
-    async with factory() as session:
-        count = await session.scalar(select(func.count()).select_from(TelegramChatUpdateModel))
+    count = await db.telegram_chat_updates.count_documents({})
 
     assert first.json() == {"ok": True, "accepted": True}
     assert duplicate.json() == {"ok": True, "accepted": False}
     assert count == 1
 
 
-@pytest.mark.asyncio
 async def test_webhook_enqueues_reply_to_message_id(app_and_factory):
-    app, factory = app_and_factory
+    app, db = app_and_factory
     headers = {"X-Telegram-Bot-Api-Secret-Token": "telegram-secret_123"}
     payload = update_payload(update_id=505)
     payload["message"]["reply_to_message"] = {"message_id": 99}
 
-    with TestClient(app) as client:
-        res = client.post("/api/v1/telegram/webhook", headers=headers, json=payload)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        res = await client.post("/api/v1/telegram/webhook", headers=headers, json=payload)
 
     assert res.status_code == 200
     assert res.json() == {"ok": True, "accepted": True}
 
-    async with factory() as session:
-        stored = await fetch(session, TelegramChatUpdateModel, 505)
+    stored = await _stored_update(db, 505)
     assert stored is not None
     assert stored.reply_to_message_id == 99
 
 
-@pytest.mark.asyncio
 async def test_webhook_enqueues_callback_query(app_and_factory):
     from datetime import datetime, timezone
     from aiops_its.chat_sessions.domain import BindingKind
     from aiops_its.chat_sessions.repository import SessionRepository
 
-    app, factory = app_and_factory
+    app, db = app_and_factory
     headers = {"X-Telegram-Bot-Api-Secret-Token": "telegram-secret_123"}
     session_id = "12345678-1234-5678-1234-567812345678"
 
-    async with factory() as session:
-        await SessionRepository(session).add_binding(
-            session_id=session_id,
-            chat_id="2001",
-            message_id="88",
-            kind=BindingKind.ALERT_NOTIFICATION,
-            notification_thread_id=None,
-            now=datetime.now(timezone.utc),
-        )
-        await flush(session)
+    await SessionRepository(db).add_binding(
+        session_id=session_id,
+        chat_id="2001",
+        message_id="88",
+        kind=BindingKind.ALERT_NOTIFICATION,
+        notification_thread_id=None,
+        now=datetime.now(timezone.utc),
+    )
 
     payload = {
         "update_id": 506,
@@ -135,14 +130,13 @@ async def test_webhook_enqueues_callback_query(app_and_factory):
         },
     }
 
-    with TestClient(app) as client:
-        res = client.post("/api/v1/telegram/webhook", headers=headers, json=payload)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        res = await client.post("/api/v1/telegram/webhook", headers=headers, json=payload)
 
     assert res.status_code == 200
     assert res.json() == {"ok": True, "accepted": True}
 
-    async with factory() as session:
-        stored = await fetch(session, TelegramChatUpdateModel, 506)
+    stored = await _stored_update(db, 506)
     assert stored is not None
     assert stored.callback_query_id == "cb_query_999"
     assert stored.callback_data == "discuss:12345678-1234-5678-1234-567812345678"
@@ -172,25 +166,22 @@ def callback_payload(
     }
 
 
-@pytest.mark.asyncio
 async def test_webhook_enqueues_well_formed_action_callback_without_loading_action(app_and_factory):
-    app, factory = app_and_factory
+    app, db = app_and_factory
     headers = {"X-Telegram-Bot-Api-Secret-Token": "telegram-secret_123"}
     payload = callback_payload(update_id=601, data="ac:AbCdEfGhIjKlMnOpQrStUv")
 
-    with TestClient(app) as client:
-        response = client.post("/api/v1/telegram/webhook", headers=headers, json=payload)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post("/api/v1/telegram/webhook", headers=headers, json=payload)
 
     assert response.status_code == 200
     assert response.json() == {"ok": True, "accepted": True}
 
-    async with factory() as session:
-        stored = await fetch(session, TelegramChatUpdateModel, 601)
+    stored = await _stored_update(db, 601)
     assert stored is not None
     assert stored.callback_data == "ac:AbCdEfGhIjKlMnOpQrStUv"
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "callback_data",
     [
@@ -204,19 +195,18 @@ async def test_webhook_enqueues_well_formed_action_callback_without_loading_acti
     ],
 )
 async def test_webhook_enqueues_menu_and_navigation_callbacks(app_and_factory, callback_data):
-    app, factory = app_and_factory
+    app, db = app_and_factory
     headers = {"X-Telegram-Bot-Api-Secret-Token": "telegram-secret_123"}
     update_id = 700 + abs(hash(callback_data)) % 1000
     payload = callback_payload(update_id=update_id, data=callback_data)
 
-    with TestClient(app) as client:
-        response = client.post("/api/v1/telegram/webhook", headers=headers, json=payload)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post("/api/v1/telegram/webhook", headers=headers, json=payload)
 
     assert response.status_code == 200
     assert response.json() == {"ok": True, "accepted": True}
 
-    async with factory() as session:
-        stored = await fetch(session, TelegramChatUpdateModel, update_id)
+    stored = await _stored_update(db, update_id)
     assert stored is not None
     assert stored.callback_data == callback_data
 
@@ -240,29 +230,29 @@ async def test_webhook_enqueues_menu_and_navigation_callbacks(app_and_factory, c
         "a" * 65,
     ],
 )
-def test_webhook_rejects_malformed_and_oversized_callbacks(app_and_factory, bad_callback):
+async def test_webhook_rejects_malformed_and_oversized_callbacks(app_and_factory, bad_callback):
     app, _ = app_and_factory
     headers = {"X-Telegram-Bot-Api-Secret-Token": "telegram-secret_123"}
     payload = callback_payload(update_id=801, data=bad_callback)
 
-    with TestClient(app) as client:
-        response = client.post("/api/v1/telegram/webhook", headers=headers, json=payload)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post("/api/v1/telegram/webhook", headers=headers, json=payload)
 
     assert response.status_code == 200
     assert response.json() == {"ok": True, "accepted": False}
 
 
-def test_webhook_rejects_action_callback_for_disallowed_chat_or_user(app_and_factory):
+async def test_webhook_rejects_action_callback_for_disallowed_chat_or_user(app_and_factory):
     app, _ = app_and_factory
     headers = {"X-Telegram-Bot-Api-Secret-Token": "telegram-secret_123"}
 
-    with TestClient(app) as client:
-        disallowed_user = client.post(
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        disallowed_user = await client.post(
             "/api/v1/telegram/webhook",
             headers=headers,
             json=callback_payload(user_id=9999, data="ac:AbCdEfGhIjKlMnOpQrStUv"),
         )
-        disallowed_chat = client.post(
+        disallowed_chat = await client.post(
             "/api/v1/telegram/webhook",
             headers=headers,
             json=callback_payload(chat_id=9999, data="ac:AbCdEfGhIjKlMnOpQrStUv"),
@@ -270,4 +260,3 @@ def test_webhook_rejects_action_callback_for_disallowed_chat_or_user(app_and_fac
 
     assert disallowed_user.json() == {"ok": True, "accepted": False}
     assert disallowed_chat.json() == {"ok": True, "accepted": False}
-

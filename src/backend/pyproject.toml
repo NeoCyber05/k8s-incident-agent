@@ -18,6 +18,7 @@ dependencies = [
     "langgraph>=0.2.0",
     "cryptography>=43.0.0",
     "PyYAML>=6.0",
+    "python-multipart>=0.0.9",
     "kubernetes-asyncio>=31.1.0,<32",
     "fse-baro==0.2.2",
     "numpy>=1.26.0",

@@ -41,6 +41,8 @@ from aiops_its.telegram_chat.authorization import TelegramOperatorAuthorizer
 from aiops_its.telegram_chat.persistence import TelegramChatUpdateModel
 from aiops_its.platform_kernel.mongo import commit_unit, open_db
 
+AsyncSession = Any
+
 logger = logging.getLogger(__name__)
 
 _SECRET_KEY_PATTERN = re.compile(

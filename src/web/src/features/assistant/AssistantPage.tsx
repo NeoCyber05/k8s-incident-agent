@@ -6,7 +6,6 @@ import { AssistantTimeline } from './AssistantTimeline';
 import { AgentActivity } from './AgentActivity';
 import { ChatComposer } from './ChatComposer';
 import { SessionRail } from './SessionRail';
-import { ScopePicker } from './ScopePicker';
 import {
   activateSession,
   archiveSession,
@@ -16,7 +15,6 @@ import {
   fetchSessions,
   SessionApiError,
   streamSession,
-  updateSessionScope,
 } from './sessionApi';
 import { reduceAssistantEvent } from './reduceAssistantEvent';
 import type {
@@ -25,7 +23,7 @@ import type {
   AssistantStreamEvent,
   TimelineItem,
 } from './types';
-import type { ChatSessionSummary, SessionListResponse, SessionScope } from './sessionTypes';
+import type { ChatSessionSummary, SessionListResponse } from './sessionTypes';
 import { toolLabel } from './toolPresentation';
 import { fetchChatModelOptions, updateSessionModel } from '../llm/api';
 import { ModelPicker } from '../llm/ModelPicker';
@@ -72,7 +70,6 @@ export const AssistantPage: React.FC = () => {
   const queryClient = useQueryClient();
 
   const [isRailCollapsed, setIsRailCollapsed] = useState(false);
-  const [draftScope, setDraftScope] = useState<SessionScope>({ type: 'SYSTEM' });
   const [input, setInput] = useState('');
   const [timeline, setTimeline] = useState<TimelineItem[]>([]);
   const [running, setRunning] = useState(false);
@@ -253,22 +250,6 @@ export const AssistantPage: React.FC = () => {
     }
   };
 
-  const handleScopeChange = async (newScope: SessionScope) => {
-    if (activeSession) {
-      if (activeSession.kind === 'ADHOC' && activeSession.status === 'ACTIVE') {
-        try {
-          const updated = await updateSessionScope(activeSession.id, newScope);
-          queryClient.setQueryData(sessionKeys.detail(activeSession.id), updated);
-          queryClient.invalidateQueries({ queryKey: sessionKeys.list({}) });
-        } catch (err) {
-          setError(err instanceof Error ? err.message : 'Không thể cập nhật phạm vi');
-        }
-      }
-    } else {
-      setDraftScope(newScope);
-    }
-  };
-
   const applyEvent = (event: AssistantStreamEvent) => {
     if (
       event.type === 'agent_message' ||
@@ -335,7 +316,7 @@ export const AssistantPage: React.FC = () => {
     let targetSessionId = sessionId;
     if (!targetSessionId) {
       try {
-        const newSession = await createSession(draftScope, draftSelection);
+        const newSession = await createSession({ type: 'SYSTEM' }, draftSelection);
         targetSessionId = newSession.id;
         queryClient.invalidateQueries({ queryKey: sessionKeys.all });
         navigate(`/assistant/${newSession.id}`, { replace: true });
@@ -444,18 +425,11 @@ export const AssistantPage: React.FC = () => {
               <Radar size={17} />
             </span>
             <div>
-              <p className="assistant-eyebrow">
-                {activeSession?.kind === 'INCIDENT' ? 'Sự cố vận hành' : 'Điều tra riêng'}
-              </p>
+              {activeSession?.kind === 'INCIDENT' ? (
+                <p className="assistant-eyebrow">Sự cố vận hành</p>
+              ) : null}
               <h1>{activeSession?.title || 'Phân tích vận hành'}</h1>
             </div>
-          </div>
-          <div className="assistant-header-meta">
-            <ScopePicker
-              value={activeSession?.scope ?? draftScope}
-              onChange={handleScopeChange}
-              disabled={running || Boolean(activeSession && activeSession.kind === 'INCIDENT')}
-            />
           </div>
         </header>
 

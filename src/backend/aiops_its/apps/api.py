@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import FastAPI, Request, status
 from fastapi.encoders import jsonable_encoder
@@ -27,6 +28,7 @@ from aiops_its.platform_kernel.observability import get_logger
 from aiops_its.telegram_chat.api import telegram_chat_router
 from aiops_its.actions.api import actions_router
 from aiops_its.targets.api import targets_router
+from aiops_its.slo.api import slo_router
 from aiops_its.chat_sessions.api import chat_sessions_router
 from aiops_its.chat_sessions.incident_api import incidents_router
 from aiops_its.its.api import its_router
@@ -36,6 +38,7 @@ from aiops_its.its.telemetry.api import telemetry_router
 from aiops_its.logformats.api import log_formats_router
 from aiops_its.logformats.preview import shutdown_preview_pool
 from aiops_its.logformats.registry import registry_holder
+from aiops_its.runbooks.api import runbooks_router
 from aiops_its.platform_kernel.mongo import close_mongo_client, get_mongo_database
 from aiops_its.llm.api import chat_model_router, llm_router
 from aiops_its.chat_sessions.context import SessionContextBuilder
@@ -230,6 +233,7 @@ def create_app(
     app.include_router(telegram_chat_router)
     app.include_router(actions_router)
     app.include_router(targets_router)
+    app.include_router(slo_router)
     app.include_router(chat_sessions_router)
     app.include_router(chat_model_router)
     app.include_router(incidents_router)
@@ -239,6 +243,7 @@ def create_app(
     app.include_router(geo_router)
     app.include_router(llm_router)
     app.include_router(log_formats_router)
+    app.include_router(runbooks_router)
 
     setup_metrics(app, service_name="aiops-its-api")
 

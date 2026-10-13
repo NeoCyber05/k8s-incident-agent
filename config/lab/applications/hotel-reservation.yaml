@@ -51,3 +51,8 @@ signals:
   latency_p95: app:http_request_duration:p95
   saturation: app:container_cpu:ratio
 log_type: application_json
+slo:
+  availability_objective: 0.99
+  latency_objective: 0.95
+  latency_p95_ms: 300
+  compliance_window: 24h

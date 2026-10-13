@@ -1,28 +1,22 @@
+import httpx
 import pytest
-from tests.mongo_seed import fetch, flush
-from aiops_its.platform_kernel.mongo import commit_unit
-from fastapi.testclient import TestClient
-from sqlalchemy import select
 
-from aiops_its.alerts.persistence import AlertRecordModel
 from aiops_its.apps.api import create_app
 from aiops_its.platform_kernel.config import settings
-from aiops_its.rca.persistence import RcaRunModel
-from aiops_its.lab.models import LabRunModel
 from aiops_its.lab.runtime_client import AIOpsLabRuntimeClient, AIOpsLabRuntimeError
 
 
 @pytest.fixture
-async def lab_client_and_factory(mongo_session_factory):
-    factory = mongo_session_factory
-    with TestClient(create_app(factory)) as client:
-        yield client, factory
+async def lab_client_and_factory(mongo_db):
+    app = create_app(db=mongo_db)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        yield client, mongo_db
 
 
-def test_lab_catalog_routes_are_public_and_private_fields_stay_private(lab_client_and_factory) -> None:
+async def test_lab_catalog_routes_are_public_and_private_fields_stay_private(lab_client_and_factory) -> None:
     client, _ = lab_client_and_factory
-    suites = client.get("/api/v1/lab/suites")
-    scenarios = client.get("/api/v1/lab/scenarios", params={"suite_id": "aiopslab"})
+    suites = await client.get("/api/v1/lab/suites")
+    scenarios = await client.get("/api/v1/lab/scenarios", params={"suite_id": "aiopslab"})
 
     assert suites.status_code == 200
     assert suites.json()["items"][0]["suite_id"] == "aiopslab"
@@ -33,10 +27,9 @@ def test_lab_catalog_routes_are_public_and_private_fields_stay_private(lab_clien
     assert "fixture_observations" not in str(payload)
 
 
-@pytest.mark.asyncio
 async def test_start_lab_run_returns_public_receipt_and_persists_queued_lab_run(lab_client_and_factory) -> None:
-    client, factory = lab_client_and_factory
-    response = client.post(
+    client, db = lab_client_and_factory
+    response = await client.post(
         "/api/v1/lab/runs",
         json={
             "suite_id": "aiopslab",
@@ -52,16 +45,13 @@ async def test_start_lab_run_returns_public_receipt_and_persists_queued_lab_run(
     assert body["execution_mode"] == "telemetry"
     assert "expected_root_cause" not in str(body)
 
-    async with factory() as session:
-        alerts = (await session.execute(select(AlertRecordModel))).scalars().all()
-        rca_runs = (await session.execute(select(RcaRunModel))).scalars().all()
-        run = (await session.execute(select(LabRunModel))).scalar_one()
-    assert alerts == []
-    assert rca_runs == []
-    assert run.id == body["run_id"]
-    assert run.state == "QUEUED"
+    assert await db.alerts.count_documents({}) == 0
+    assert await db.rca_runs.count_documents({}) == 0
+    run = await db.lab_runs.find_one({"_id": body["run_id"]})
+    assert run is not None
+    assert run["state"] == "QUEUED"
 
-    status_response = client.get(f"/api/v1/lab/runs/{body['run_id']}")
+    status_response = await client.get(f"/api/v1/lab/runs/{body['run_id']}")
     assert status_response.status_code == 200
     assert status_response.json()["application_id"] == "hotel-reservation"
 
@@ -74,34 +64,35 @@ async def test_start_lab_run_returns_public_receipt_and_persists_queued_lab_run(
         ("post", "/api/v1/demo/simulate"),
     ],
 )
-def test_legacy_demo_routes_are_removed(lab_client_and_factory, method: str, path: str) -> None:
+async def test_legacy_demo_routes_are_removed(lab_client_and_factory, method: str, path: str) -> None:
     client, _ = lab_client_and_factory
-    assert getattr(client, method)(path).status_code == 404
+    response = await getattr(client, method)(path)
+    assert response.status_code == 404
 
 
-def test_unknown_lab_suite_and_scenario_are_404(lab_client_and_factory) -> None:
+async def test_unknown_lab_suite_and_scenario_are_404(lab_client_and_factory) -> None:
     client, _ = lab_client_and_factory
-    assert client.get("/api/v1/lab/scenarios", params={"suite_id": "missing"}).status_code == 404
-    assert client.post(
-        "/api/v1/lab/runs", json={"suite_id": "aiopslab", "scenario_id": "missing"}
+    assert (await client.get("/api/v1/lab/scenarios", params={"suite_id": "missing"})).status_code == 404
+    assert (
+        await client.post("/api/v1/lab/runs", json={"suite_id": "aiopslab", "scenario_id": "missing"})
     ).status_code == 404
 
 
-def test_invalid_lab_run_request_has_explicit_validation_error(lab_client_and_factory) -> None:
+async def test_invalid_lab_run_request_has_explicit_validation_error(lab_client_and_factory) -> None:
     client, _ = lab_client_and_factory
-    response = client.post("/api/v1/lab/runs", json={"suite_id": "aiopslab"})
+    response = await client.post("/api/v1/lab/runs", json={"suite_id": "aiopslab"})
     assert response.status_code == 422
     assert response.json()["invalid_params"]
 
 
-def test_lab_readiness_reports_an_unreachable_runtime(lab_client_and_factory, monkeypatch) -> None:
+async def test_lab_readiness_reports_an_unreachable_runtime(lab_client_and_factory, monkeypatch) -> None:
     async def unavailable(self):
         raise AIOpsLabRuntimeError("runtime is unreachable", code="RUNTIME_UNREACHABLE")
 
     monkeypatch.setattr(AIOpsLabRuntimeClient, "readiness", unavailable)
     client, _ = lab_client_and_factory
 
-    response = client.get("/api/v1/lab/readiness")
+    response = await client.get("/api/v1/lab/readiness")
 
     assert response.status_code == 200
     assert response.json() == {
@@ -113,12 +104,12 @@ def test_lab_readiness_reports_an_unreachable_runtime(lab_client_and_factory, mo
 
 
 @pytest.mark.parametrize("environment", ["prod west", "prod/us", "x" * 65])
-def test_lab_run_rejects_unsafe_or_oversized_environment(
+async def test_lab_run_rejects_unsafe_or_oversized_environment(
     lab_client_and_factory,
     environment: str,
 ) -> None:
     client, _ = lab_client_and_factory
-    response = client.post(
+    response = await client.post(
         "/api/v1/lab/runs",
         json={
             "suite_id": "aiopslab",
@@ -133,7 +124,7 @@ def test_lab_run_rejects_unsafe_or_oversized_environment(
     )
 
 
-def test_app_uses_configured_lab_suite_directory(tmp_path, monkeypatch) -> None:
+async def test_app_uses_configured_lab_suite_directory(tmp_path, monkeypatch) -> None:
     suite_dir = tmp_path / "suites"
     suite_dir.mkdir()
     (suite_dir / "custom.yaml").write_text(
@@ -162,8 +153,9 @@ scenarios:
     )
     monkeypatch.setattr(settings, "LAB_SUITES_PATH", str(suite_dir))
 
-    with TestClient(create_app()) as client:
-        response = client.get("/api/v1/lab/suites")
+    app = create_app()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get("/api/v1/lab/suites")
 
     assert response.status_code == 200
     assert response.json() == {
@@ -178,30 +170,26 @@ scenarios:
     }
 
 
-@pytest.mark.asyncio
 async def test_manual_investigation_run_can_be_listed_and_recovered_by_operator(lab_client_and_factory) -> None:
-    client, factory = lab_client_and_factory
-    started = client.post(
+    client, db = lab_client_and_factory
+    started = await client.post(
         "/api/v1/lab/runs",
         json={"suite_id": "aiopslab", "scenario_id": "misconfig_app_hotel_res", "manual_investigation": True},
     )
     assert started.status_code == 202
     run_id = started.json()["run_id"]
 
-    active = client.get("/api/v1/lab/runs", params={"active": "true"})
+    active = await client.get("/api/v1/lab/runs", params={"active": "true"})
     assert active.status_code == 200
     assert [item["run_id"] for item in active.json()["items"]] == [run_id]
     assert active.json()["items"][0]["manual_investigation"] is True
 
-    premature = client.post(f"/api/v1/lab/runs/{run_id}/recover")
+    premature = await client.post(f"/api/v1/lab/runs/{run_id}/recover")
     assert premature.status_code == 409
 
-    async with factory() as session:
-        model = await fetch(session, LabRunModel, run_id)
-        model.state = "AWAITING_MANUAL_RECOVERY"
-        await flush(session)
+    await db.lab_runs.update_one({"_id": run_id}, {"$set": {"state": "AWAITING_MANUAL_RECOVERY"}})
 
-    recovered = client.post(f"/api/v1/lab/runs/{run_id}/recover")
+    recovered = await client.post(f"/api/v1/lab/runs/{run_id}/recover")
     assert recovered.status_code == 202
     assert recovered.json()["recovery_requested"] is True
-    assert client.post("/api/v1/lab/runs/missing/recover").status_code == 404
+    assert (await client.post("/api/v1/lab/runs/missing/recover")).status_code == 404

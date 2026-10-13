@@ -11,14 +11,12 @@ from __future__ import annotations
 
 from typing import Any
 
+import httpx
 import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy import select
 
 from aiops_its.apps.api import create_app
 from aiops_its.lab.api import StartLabRunRequest
 from aiops_its.lab.domain import CheckResult
-from aiops_its.lab.models import LabRunModel
 from aiops_its.lab.runtime_client import AIOpsLabRuntimeClient, AIOpsLabRuntimeError
 from aiops_its.platform_kernel.config import settings
 from aiops_its.telemetry.prometheus import PrometheusClient
@@ -36,10 +34,10 @@ def test_ui_request_cannot_choose_runtime_url() -> None:
 
 
 @pytest.fixture
-async def lab_client_and_factory(mongo_session_factory):
-    factory = mongo_session_factory
-    with TestClient(create_app(factory)) as client:
-        yield client, factory
+async def lab_client_and_factory(mongo_db):
+    app = create_app(db=mongo_db)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        yield client, mongo_db
 
 
 async def _always_ready_http_check(*args: Any, **kwargs: Any) -> CheckResult:
@@ -69,7 +67,7 @@ def _targets_payload(*, its_devices_up: bool = True, rca_worker_up: bool = True)
 # ---------------------------------------------------------------------------
 
 
-def test_iot_readiness_is_runnable_even_when_the_cloud_runtime_and_kubernetes_are_down(
+async def test_iot_readiness_is_runnable_even_when_the_cloud_runtime_and_kubernetes_are_down(
     lab_client_and_factory, monkeypatch
 ) -> None:
     async def cloud_runtime_down(self):
@@ -80,10 +78,10 @@ def test_iot_readiness_is_runnable_even_when_the_cloud_runtime_and_kubernetes_ar
     monkeypatch.setattr(PrometheusClient, "targets", _make_targets(_targets_payload()))
 
     client, _ = lab_client_and_factory
-    response = client.get(
+    response = (await client.get(
         "/api/v1/lab/readiness",
         params={"domain": "iot", "suite_id": "iot-demo", "scenario_id": "camera_stream_hang"},
-    )
+    ))
 
     assert response.status_code == 200
     body = response.json()
@@ -97,7 +95,7 @@ def test_iot_readiness_is_runnable_even_when_the_cloud_runtime_and_kubernetes_ar
     assert not any(check["key"] in {"aiopslab_runtime_reachable", "kubernetes_reachable"} for check in body["checks"])
 
 
-def test_iot_readiness_reports_missing_or_capability_mismatched_target(
+async def test_iot_readiness_reports_missing_or_capability_mismatched_target(
     lab_client_and_factory, monkeypatch
 ) -> None:
     monkeypatch.setattr("aiops_its.lab.readiness.resolve_iot_target", lambda scenario, topology: None)
@@ -105,10 +103,10 @@ def test_iot_readiness_reports_missing_or_capability_mismatched_target(
     monkeypatch.setattr(PrometheusClient, "targets", _make_targets(_targets_payload()))
 
     client, _ = lab_client_and_factory
-    response = client.get(
+    response = (await client.get(
         "/api/v1/lab/readiness",
         params={"domain": "iot", "suite_id": "iot-demo", "scenario_id": "camera_stream_hang"},
-    )
+    ))
 
     assert response.status_code == 200
     body = response.json()
@@ -117,16 +115,16 @@ def test_iot_readiness_reports_missing_or_capability_mismatched_target(
     assert target_check["met"] is False
 
 
-def test_iot_readiness_reports_stale_collector_as_unmet(lab_client_and_factory, monkeypatch) -> None:
+async def test_iot_readiness_reports_stale_collector_as_unmet(lab_client_and_factory, monkeypatch) -> None:
     monkeypatch.setattr("aiops_its.lab.readiness._check_http_ready", _always_ready_http_check)
     # its-devices scrape job is absent entirely: the collector cannot be verified up.
     monkeypatch.setattr(PrometheusClient, "targets", _make_targets(_targets_payload(its_devices_up=None)))
 
     client, _ = lab_client_and_factory
-    response = client.get(
+    response = (await client.get(
         "/api/v1/lab/readiness",
         params={"domain": "iot", "suite_id": "iot-demo", "scenario_id": "camera_stream_hang"},
-    )
+    ))
 
     assert response.status_code == 200
     body = response.json()
@@ -135,7 +133,7 @@ def test_iot_readiness_reports_stale_collector_as_unmet(lab_client_and_factory, 
     assert scrape_check["met"] is False
 
 
-def test_iot_readiness_reports_unreachable_real_source_as_unmet(lab_client_and_factory, monkeypatch) -> None:
+async def test_iot_readiness_reports_unreachable_real_source_as_unmet(lab_client_and_factory, monkeypatch) -> None:
     async def alertmanager_unreachable(url, *, key, label):
         if key == "alertmanager_ready":
             return CheckResult(key=key, met=False, message=f"{label} is unreachable")
@@ -145,10 +143,10 @@ def test_iot_readiness_reports_unreachable_real_source_as_unmet(lab_client_and_f
     monkeypatch.setattr(PrometheusClient, "targets", _make_targets(_targets_payload()))
 
     client, _ = lab_client_and_factory
-    response = client.get(
+    response = (await client.get(
         "/api/v1/lab/readiness",
         params={"domain": "iot", "suite_id": "iot-demo", "scenario_id": "collector_gap"},
-    )
+    ))
 
     assert response.status_code == 200
     body = response.json()
@@ -157,44 +155,44 @@ def test_iot_readiness_reports_unreachable_real_source_as_unmet(lab_client_and_f
     assert alertmanager_check["met"] is False
 
 
-def test_readiness_requires_suite_and_scenario_together(lab_client_and_factory) -> None:
+async def test_readiness_requires_suite_and_scenario_together(lab_client_and_factory) -> None:
     client, _ = lab_client_and_factory
-    assert client.get("/api/v1/lab/readiness", params={"suite_id": "iot-demo"}).status_code == 422
-    assert client.get("/api/v1/lab/readiness", params={"scenario_id": "collector_gap"}).status_code == 422
+    assert (await client.get("/api/v1/lab/readiness", params={"suite_id": "iot-demo"})).status_code == 422
+    assert (await client.get("/api/v1/lab/readiness", params={"scenario_id": "collector_gap"})).status_code == 422
 
 
-def test_readiness_rejects_domain_mismatch(lab_client_and_factory) -> None:
+async def test_readiness_rejects_domain_mismatch(lab_client_and_factory) -> None:
     client, _ = lab_client_and_factory
-    response = client.get(
+    response = (await client.get(
         "/api/v1/lab/readiness",
         params={"domain": "cloud", "suite_id": "iot-demo", "scenario_id": "collector_gap"},
-    )
+    ))
     assert response.status_code == 422
 
 
-def test_readiness_never_leaks_simulator_token_or_url(lab_client_and_factory, monkeypatch) -> None:
+async def test_readiness_never_leaks_simulator_token_or_url(lab_client_and_factory, monkeypatch) -> None:
     monkeypatch.setattr("aiops_its.lab.readiness._check_http_ready", _always_ready_http_check)
     monkeypatch.setattr(PrometheusClient, "targets", _make_targets(_targets_payload()))
     monkeypatch.setattr(settings, "ITS_SIMULATOR_URL", "http://super-secret-simulator-host:9106")
 
     client, _ = lab_client_and_factory
-    response = client.get(
+    response = (await client.get(
         "/api/v1/lab/readiness",
         params={"domain": "iot", "suite_id": "iot-demo", "scenario_id": "collector_gap"},
-    )
+    ))
     assert response.status_code == 200
     raw = response.text
     assert "super-secret-simulator-host" not in raw
     assert "token" not in raw.lower()
 
 
-def test_legacy_readiness_response_shape_is_unchanged(lab_client_and_factory, monkeypatch) -> None:
+async def test_legacy_readiness_response_shape_is_unchanged(lab_client_and_factory, monkeypatch) -> None:
     async def unavailable(self):
         raise AIOpsLabRuntimeError("runtime is unreachable", code="RUNTIME_UNREACHABLE")
 
     monkeypatch.setattr(AIOpsLabRuntimeClient, "readiness", unavailable)
     client, _ = lab_client_and_factory
-    response = client.get("/api/v1/lab/readiness")
+    response = (await client.get("/api/v1/lab/readiness"))
     assert response.status_code == 200
     assert response.json() == {
         "ready": False,
@@ -213,24 +211,23 @@ def test_legacy_readiness_response_shape_is_unchanged(lab_client_and_factory, mo
 async def test_start_iot_run_is_queued_and_run_detail_has_typed_progress_and_observations(
     lab_client_and_factory,
 ) -> None:
-    client, factory = lab_client_and_factory
-    response = client.post(
+    client, db = lab_client_and_factory
+    response = (await client.post(
         "/api/v1/lab/runs",
         json={"suite_id": "iot-demo", "scenario_id": "collector_gap", "hold_for_demo": True},
-    )
+    ))
 
     assert response.status_code == 202
     run_id = response.json()["run_id"]
 
-    async with factory() as session:
-        model = (await session.execute(select(LabRunModel))).scalar_one()
-    assert model.id == run_id
-    assert model.domain == "iot"
-    assert model.runtime_kind == "its_simulator"
-    assert model.target_kind == "collector"
-    assert model.hold_for_demo is True
+    model = await db.lab_runs.find_one({"_id": run_id})
+    assert model is not None
+    assert model["domain"] == "iot"
+    assert model["runtime_kind"] == "its_simulator"
+    assert model["target_kind"] == "collector"
+    assert model["hold_for_demo"] is True
 
-    detail = client.get(f"/api/v1/lab/runs/{run_id}")
+    detail = (await client.get(f"/api/v1/lab/runs/{run_id}"))
     assert detail.status_code == 200
     body = detail.json()
     assert body["domain"] == "iot"
@@ -251,39 +248,37 @@ async def test_start_iot_run_is_queued_and_run_detail_has_typed_progress_and_obs
 
 @pytest.mark.asyncio
 async def test_same_idempotency_key_returns_the_same_receipt(lab_client_and_factory) -> None:
-    client, factory = lab_client_and_factory
+    client, db = lab_client_and_factory
     payload = {
         "suite_id": "iot-demo",
         "scenario_id": "collector_gap",
         "idempotency_key": "demo-run-1",
     }
 
-    first = client.post("/api/v1/lab/runs", json=payload)
-    second = client.post("/api/v1/lab/runs", json=payload)
+    first = (await client.post("/api/v1/lab/runs", json=payload))
+    second = (await client.post("/api/v1/lab/runs", json=payload))
 
     assert first.status_code == 202
     assert second.status_code == 202
     assert first.json()["run_id"] == second.json()["run_id"]
 
-    async with factory() as session:
-        rows = (await session.execute(select(LabRunModel))).scalars().all()
-    assert len(rows) == 1
+    assert await db.lab_runs.count_documents({}) == 1
 
 
 @pytest.mark.asyncio
 async def test_reused_idempotency_key_with_a_different_payload_is_409(lab_client_and_factory) -> None:
     client, _ = lab_client_and_factory
-    first = client.post(
+    first = (await client.post(
         "/api/v1/lab/runs",
         json={
             "suite_id": "iot-demo",
             "scenario_id": "collector_gap",
             "idempotency_key": "demo-run-2",
         },
-    )
+    ))
     assert first.status_code == 202
 
-    second = client.post(
+    second = (await client.post(
         "/api/v1/lab/runs",
         json={
             "suite_id": "iot-demo",
@@ -291,7 +286,7 @@ async def test_reused_idempotency_key_with_a_different_payload_is_409(lab_client
             "idempotency_key": "demo-run-2",
             "environment": "staging",
         },
-    )
+    ))
     assert second.status_code == 409
 
 
@@ -300,10 +295,10 @@ async def test_concurrent_iot_runs_without_idempotency_key_conflict_with_a_reaso
     lab_client_and_factory,
 ) -> None:
     client, _ = lab_client_and_factory
-    first = client.post("/api/v1/lab/runs", json={"suite_id": "iot-demo", "scenario_id": "collector_gap"})
+    first = (await client.post("/api/v1/lab/runs", json={"suite_id": "iot-demo", "scenario_id": "collector_gap"}))
     assert first.status_code == 202
 
-    second = client.post("/api/v1/lab/runs", json={"suite_id": "iot-demo", "scenario_id": "collector_gap"})
+    second = (await client.post("/api/v1/lab/runs", json={"suite_id": "iot-demo", "scenario_id": "collector_gap"}))
     assert second.status_code == 409
     assert second.json()["detail"]
 
@@ -313,31 +308,31 @@ async def test_iot_run_with_unresolvable_target_is_rejected(lab_client_and_facto
     monkeypatch.setattr("aiops_its.lab.runner.resolve_iot_target", lambda scenario, topology: None)
 
     client, _ = lab_client_and_factory
-    response = client.post(
+    response = (await client.post(
         "/api/v1/lab/runs", json={"suite_id": "iot-demo", "scenario_id": "camera_stream_hang"}
-    )
+    ))
     assert response.status_code == 422
 
 
 @pytest.mark.asyncio
 async def test_active_runs_can_be_filtered_by_domain(lab_client_and_factory) -> None:
     client, _ = lab_client_and_factory
-    cloud = client.post(
+    cloud = (await client.post(
         "/api/v1/lab/runs",
         json={"suite_id": "aiopslab", "scenario_id": "misconfig_app_hotel_res"},
-    )
-    iot = client.post("/api/v1/lab/runs", json={"suite_id": "iot-demo", "scenario_id": "collector_gap"})
+    ))
+    iot = (await client.post("/api/v1/lab/runs", json={"suite_id": "iot-demo", "scenario_id": "collector_gap"}))
     assert cloud.status_code == 202
     assert iot.status_code == 202
 
-    only_iot = client.get("/api/v1/lab/runs", params={"active": "true", "domain": "iot"})
+    only_iot = (await client.get("/api/v1/lab/runs", params={"active": "true", "domain": "iot"}))
     assert only_iot.status_code == 200
     assert [item["run_id"] for item in only_iot.json()["items"]] == [iot.json()["run_id"]]
 
-    only_cloud = client.get("/api/v1/lab/runs", params={"active": "true", "domain": "cloud"})
+    only_cloud = (await client.get("/api/v1/lab/runs", params={"active": "true", "domain": "cloud"}))
     assert [item["run_id"] for item in only_cloud.json()["items"]] == [cloud.json()["run_id"]]
 
-    both = client.get("/api/v1/lab/runs", params={"active": "true"})
+    both = (await client.get("/api/v1/lab/runs", params={"active": "true"}))
     assert {item["run_id"] for item in both.json()["items"]} == {cloud.json()["run_id"], iot.json()["run_id"]}
 
 
@@ -351,10 +346,10 @@ async def test_fixture_mode_scenario_still_ingests_through_the_alert_pipeline(
     lab_client_and_factory,
 ) -> None:
     client, _ = lab_client_and_factory
-    response = client.post(
+    response = (await client.post(
         "/api/v1/lab/runs",
         json={"suite_id": "aiopslab", "scenario_id": "revoke_auth_mongodb"},
-    )
+    ))
     assert response.status_code == 202
     body = response.json()
     assert body["execution_mode"] == "fixture"

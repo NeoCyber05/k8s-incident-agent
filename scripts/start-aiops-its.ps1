@@ -55,6 +55,12 @@ if ($LASTEXITCODE -ne 0) {
     Write-Error "docker compose up failed."
     exit 1
 }
+# aiopslab-runtime sits behind the "lab" profile; naming it enables that profile.
+docker compose -f $ComposeFile up -d --build aiopslab-runtime
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "docker compose up (aiopslab-runtime) failed."
+    exit 1
+}
 
 # Step 5: Wait for runtime readiness
 Write-Host "Step 5: Waiting for runtime and application fleet readiness..." -ForegroundColor Yellow

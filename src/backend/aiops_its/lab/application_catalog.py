@@ -154,6 +154,15 @@ class CanonicalSignals(FrozenModel):
     saturation: PrometheusMetricName
 
 
+class SloPolicy(FrozenModel):
+    """Per-application objectives evaluated from canonical Prometheus signals."""
+
+    availability_objective: float = Field(default=0.99, gt=0.5, lt=1)
+    latency_objective: float = Field(default=0.95, gt=0.5, lt=1)
+    latency_p95_ms: int = Field(default=500, ge=1, le=60_000)
+    compliance_window: Literal["1h", "24h", "7d"] = "24h"
+
+
 class LabApplication(FrozenModel):
     application_id: IdentifierString
     display_name: NonBlankString
@@ -169,6 +178,7 @@ class LabApplication(FrozenModel):
     services: tuple[ApplicationService, ...]
     signals: CanonicalSignals
     log_type: IdentifierString
+    slo: SloPolicy = SloPolicy()
 
     @field_validator("services", mode="before")
     @classmethod

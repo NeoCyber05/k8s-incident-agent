@@ -14,6 +14,9 @@ import { InventoryPage } from '../features/inventory/InventoryPage';
 import { TargetListPage } from '../features/targets/TargetListPage';
 import { LogFormatListPage } from '../features/logformats/LogFormatListPage';
 import { LogFormatWizardPage } from '../features/logformats/LogFormatWizard';
+import { RunbookListPage } from '../features/runbooks/RunbookListPage';
+import { RunbookUploadPage } from '../features/runbooks/RunbookUploadPage';
+import { RunbookDetailPage } from '../features/runbooks/RunbookDetailPage';
 import { StatePanel } from '../components/StatePanel';
 
 // Leaflet is only needed on the map; keep it out of the main bundle.
@@ -58,6 +61,9 @@ export const AppRouter: React.FC = () => {
           <Route path="/settings/log-formats" element={<LogFormatListPage />} />
           <Route path="/settings/log-formats/new" element={<LogFormatWizardPage />} />
           <Route path="/settings/log-formats/:logType/edit" element={<LogFormatWizardPage />} />
+          <Route path="/settings/runbooks" element={<RunbookListPage />} />
+          <Route path="/settings/runbooks/new" element={<RunbookUploadPage />} />
+          <Route path="/settings/runbooks/:id" element={<RunbookDetailPage />} />
           <Route path="/assistant" element={<AssistantPage />} />
           <Route path="/assistant/:sessionId" element={<AssistantPage />} />
           <Route path="/alerts/:id" element={<AlertDetailPage />} />

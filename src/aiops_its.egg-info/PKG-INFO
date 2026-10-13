@@ -34,3 +34,4 @@ Requires-Dist: prometheus-api-client>=0.7.2
 Requires-Dist: azure-identity>=1.26.0
 Requires-Dist: elasticsearch>=9.5.1
 Requires-Dist: colorama>=0.4.6
+Requires-Dist: python-multipart>=0.0.9

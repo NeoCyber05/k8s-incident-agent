@@ -68,3 +68,9 @@ infra/local/prometheus/targets/its-field-lab.yml
 firmware/**/secrets.h
 firmware/**/.pio/
 data/its-field-gateway/
+
+# AI-generated plans and specifications
+plans/
+*plan*.md
+*plan*.json
+*spec*.md

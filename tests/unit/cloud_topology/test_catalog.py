@@ -15,7 +15,7 @@ def catalog():
 
 def test_all_apps_and_descriptor_services_are_selectable():
     c = catalog()
-    assert {'aiops-its-local', 'hotel-reservation', 'social-network', 'astronomy-shop'} <= {s.application_id for s in c.list_scopes()}
+    assert {'aiops-its-local', 'hotel-reservation', 'social-network'} == {s.application_id for s in c.list_scopes()}
     s = c.resolve_scope('hotel-reservation', 'benchmark', 'test-hotel-reservation')
     assert {'frontend', 'reservation', 'search'} <= {n.key.service_name for n in c.nodes(s)}
     assert c.resolve_name(s, 'hotel-geo-service') == 'geo'
