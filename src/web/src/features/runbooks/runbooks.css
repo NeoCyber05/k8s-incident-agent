@@ -1,0 +1,33 @@
+.runbook-page { display: grid; gap: 1rem; }
+.runbook-filters { display: flex; gap: 8px; flex-wrap: wrap; }
+.runbook-list .logformat-actions-col, .runbook-list .runbook-actions-col { text-align: right; }
+.runbook-list tbody tr:not(.runbook-detail-row):hover td { background: color-mix(in srgb, var(--token-surface-soft) 60%, transparent); }
+.runbook-list tr.is-open td { border-bottom-color: transparent; }
+.runbook-list .runbook-row-actions { display: flex; gap: 0.5rem; align-items: center; flex-wrap: nowrap; justify-content: flex-end; }
+.runbook-list .button-xs { min-height: 0; }
+.runbook-name { display: inline-flex; align-items: center; gap: 6px; }
+.runbook-name code { font: 650 13px/1.2 var(--token-mono); color: var(--token-text); }
+.runbook-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.runbook-chip {
+  padding: 2px 7px; border-radius: 999px; border: 1px solid var(--token-line);
+  background: var(--token-surface-soft); color: var(--token-text); font-size: 11px; white-space: nowrap;
+}
+.runbook-muted { color: var(--token-muted); font-size: 12px; margin: 0; }
+.runbook-detail-row td { background: var(--token-surface-soft); padding: 14px 16px 16px 50px; }
+.runbook-detail-content {
+  margin: 0; font: 12px/1.5 var(--token-mono); white-space: pre-wrap; word-break: break-word;
+  max-height: 420px; overflow: auto; background: var(--surface-sunken, #0f172a); color: var(--text-on-sunken, #e2e8f0);
+  padding: 0.75rem; border-radius: 6px;
+}
+
+/* Upload page */
+.runbook-upload-panel { display: grid; gap: 1rem; max-width: 640px; }
+.runbook-dropzone {
+  border: 2px dashed var(--token-line); border-radius: 10px; padding: 2rem; text-align: center;
+  display: grid; gap: 0.5rem; justify-items: center; cursor: pointer;
+}
+.runbook-dropzone.is-dragover { border-color: var(--token-accent); background: var(--token-surface-soft); }
+.runbook-preview-card { border: 1px solid var(--token-line); border-radius: 8px; padding: 1rem; display: grid; gap: 0.5rem; }
+.runbook-preview-card dl { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 6px; margin: 0; }
+.runbook-preview-card dt { color: var(--token-muted); font-size: 12px; }
+.runbook-preview-card dd { margin: 0; overflow-wrap: anywhere; }

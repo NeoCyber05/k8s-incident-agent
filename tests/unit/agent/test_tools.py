@@ -10,6 +10,7 @@ from aiops_its.agent.tools import (
     SearchRunbooksTool,
     build_default_tool_registry,
 )
+from aiops_its.agent.tools.runbooks import RunbookDocument, RunbookRegistry, get_runbook_registry
 from aiops_its.rca.evidence import EvidenceItem
 
 
@@ -115,6 +116,112 @@ async def test_search_runbooks_tool_no_match():
         service="nonexistent_service",
     )
     assert result.status == "empty"
+
+
+class FakeEmbedder:
+    """Deterministic stand-in for RunbookEmbedder: vectors keyed by a marker substring."""
+
+    timeout = 1.0
+
+    async def embed(self, texts):
+        vectors = []
+        for text in texts:
+            if "Xyz Database Latency" in text or text == "deliberately_matching_query_marker":
+                vectors.append([1.0, 0.0])
+            else:
+                vectors.append([0.0, 1.0])
+        return vectors
+
+
+def _write_runbook(directory: Path, filename: str, *, id_: str, title: str) -> None:
+    (directory / filename).write_text(
+        f"---\nid: {id_}\ntitle: {title}\nservice: \"*\"\nsymptoms: []\ntags: []\nseverity: medium\n---\nBody content.",
+        encoding="utf-8",
+    )
+
+
+@pytest.mark.asyncio
+async def test_search_runbooks_tool_hybrid_finds_semantic_match_with_no_keyword_overlap(tmp_path):
+    _write_runbook(tmp_path, "rb_target.md", id_="rb-target", title="Xyz Database Latency")
+    _write_runbook(tmp_path, "rb_other.md", id_="rb-other", title="Totally Different Issue")
+
+    tool = SearchRunbooksTool(runbooks_dir=tmp_path, embedder=FakeEmbedder())
+    result = await tool.safe_execute(query="deliberately_matching_query_marker")
+
+    assert result.status == "success"
+    assert result.data["runbook_ids"] == ["rb-target"]
+
+
+@pytest.mark.asyncio
+async def test_search_runbooks_tool_embedder_failure_falls_back_to_keyword_only():
+    runbooks_dir = Path(__file__).resolve().parents[3] / "docs" / "runbooks"
+
+    class BrokenEmbedder:
+        timeout = 1.0
+
+        async def embed(self, texts):
+            raise RuntimeError("embedder unreachable")
+
+    tool = SearchRunbooksTool(runbooks_dir=runbooks_dir, embedder=BrokenEmbedder())
+    result = await tool.safe_execute(
+        query="CrashLoopBackOff connection pool",
+        service="checkout",
+    )
+    assert result.status == "success"
+    assert "rb-k8s-crashloop-db-pool-01" in result.evidence_items[0].id
+
+
+def test_runbook_registry_skips_reparse_of_unchanged_file(tmp_path, monkeypatch):
+    _write_runbook(tmp_path, "rb_a.md", id_="rb-a", title="A")
+    registry = RunbookRegistry(tmp_path)
+
+    calls = []
+    original = RunbookDocument.from_file
+
+    def counting_from_file(path):
+        calls.append(path)
+        return original(path)
+
+    monkeypatch.setattr(RunbookDocument, "from_file", staticmethod(counting_from_file))
+
+    first = registry.get_all()
+    second = registry.get_all()
+
+    assert len(first) == 1 and len(second) == 1
+    assert len(calls) == 1  # second get_all() served the unchanged file from cache
+    assert first[0] is second[0]
+
+
+def test_runbook_registry_reparses_on_content_change(tmp_path):
+    path = tmp_path / "rb_a.md"
+    _write_runbook(tmp_path, "rb_a.md", id_="rb-a", title="Old Title")
+    import os
+    os.utime(path, ns=(1_000_000_000, 1_000_000_000))
+
+    registry = RunbookRegistry(tmp_path)
+    first = registry.get_all()
+    assert first[0].title == "Old Title"
+
+    _write_runbook(tmp_path, "rb_a.md", id_="rb-a", title="New Title")
+    os.utime(path, ns=(2_000_000_000, 2_000_000_000))
+
+    second = registry.get_all()
+    assert second[0].title == "New Title"
+
+
+def test_runbook_registry_drops_deleted_files(tmp_path):
+    _write_runbook(tmp_path, "rb_a.md", id_="rb-a", title="A")
+    _write_runbook(tmp_path, "rb_b.md", id_="rb-b", title="B")
+    registry = RunbookRegistry(tmp_path)
+    assert len(registry.get_all()) == 2
+
+    (tmp_path / "rb_b.md").unlink()
+    remaining = registry.get_all()
+    assert [doc.id for doc in remaining] == ["rb-a"]
+
+
+def test_get_runbook_registry_is_singleton_per_directory(tmp_path):
+    assert get_runbook_registry(tmp_path) is get_runbook_registry(tmp_path)
 
 
 @pytest.mark.asyncio
