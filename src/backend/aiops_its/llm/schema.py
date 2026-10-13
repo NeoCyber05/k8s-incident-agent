@@ -68,7 +68,7 @@ def collection_specs() -> tuple[CollectionSpec, ...]:
                     "properties": {
                         "_id": {"bsonType": "string"},
                         "name": {"bsonType": "string"},
-                        "provider": {"enum": ["openai_compatible", "gemini", "litellm"]},
+                        "provider": {"enum": ["openai_compatible", "gemini", "openrouter", "litellm"]},
                         "base_url": {"bsonType": ["string", "null"]},
                         "model": {"bsonType": "string"},
                         "timeout_seconds": {"bsonType": ["double", "int"]},

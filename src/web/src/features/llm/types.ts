@@ -1,4 +1,4 @@
-export type LlmProviderKind = 'openai_compatible' | 'gemini' | 'litellm';
+export type LlmProviderKind = 'openai_compatible' | 'gemini' | 'openrouter' | 'litellm';
 export type LlmPurpose = 'assistant' | 'rca' | 'agent';
 export type LlmBindingPurpose = 'default' | LlmPurpose;
 

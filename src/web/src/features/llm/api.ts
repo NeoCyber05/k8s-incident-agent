@@ -5,7 +5,8 @@ import type {
 
 const API_BASE = '/api/v1/llm';
 
-export type LlmProviderKind = 'openai_compatible' | 'gemini' | 'litellm';
+export type { LlmProviderKind } from './types';
+import type { LlmProviderKind } from './types';
 
 export interface LlmSettings {
   source: 'database' | 'environment';
@@ -91,7 +92,7 @@ export interface LlmConnectionMutation extends Omit<LlmConnectionDraft, 'api_key
 export const fetchConnections = async () => (await request<{ items: LlmConnection[] }>('/connections')).items;
 export const createConnection = (body: LlmConnectionMutation) =>
   request<LlmConnection>('/connections', { method: 'POST', body: JSON.stringify(body) });
-export const updateConnection = (id: string, expectedRevision: number, body: Partial<LlmConnectionMutation> & { enabled?: boolean }) =>
+export const updateConnection = (id: string, expectedRevision: number, body: Partial<Omit<LlmConnectionMutation, 'provider'>> & { enabled?: boolean }) =>
   request<LlmConnection>(`/connections/${encodeURIComponent(id)}`, {
     method: 'PATCH', body: JSON.stringify({ ...body, expected_revision: expectedRevision }),
   });

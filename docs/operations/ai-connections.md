@@ -4,9 +4,11 @@ Trang **Hệ thống → Provider** quản lý API key và model cho Trợ lý A
 
 ## Thêm provider
 
-Tạo một profile riêng cho mỗi credential. Gemini dùng API key của Google; Custom Gateway cần Base URL và API key của gateway. Mỗi profile giữ key riêng, được mã hóa ở backend. Khi sửa profile, để trống ô key để giữ key cũ; bật tùy chọn xóa key nếu muốn gỡ key. Loại provider không đổi sau khi tạo, nên hãy tạo profile mới nếu đổi provider.
+Tạo một profile riêng cho mỗi credential. Gemini dùng API key của Google; Custom Gateway cần Base URL và API key của gateway. OpenRouter dùng key từ trang `https://openrouter.ai/settings/keys`, tự điền endpoint `https://openrouter.ai/api/v1`; model ID giữ nguyên dạng `vendor/model`. Mỗi profile giữ key riêng, được mã hóa ở backend. Khi sửa profile, để trống ô key để giữ key cũ; bật tùy chọn xóa key nếu muốn gỡ key. Loại provider không đổi sau khi tạo, nên hãy tạo profile mới nếu đổi provider.
 
-Nhập model mặc định hoặc lấy danh sách model sau khi cấp key. Danh sách discovery chỉ là gợi ý; quyền sử dụng model vẫn do provider quyết định. **Kiểm tra kết nối** gửi một yêu cầu nhỏ tới provider. Việc lưu hoặc kiểm tra profile không tự đổi model mặc định hay model của chat/RCA.
+Nhập model mặc định hoặc lấy danh sách model sau khi cấp key. Có thể tìm theo tên, vendor hoặc model ID. OpenRouter lấy catalog từ `/models` và chỉ hiển thị model có đầu ra văn bản; catalog không chứng minh key có quyền hay đủ số dư gọi từng model. **Kiểm tra kết nối** gửi một yêu cầu nhỏ tới provider. Việc lưu hoặc kiểm tra profile không tự đổi model mặc định hay model của chat/RCA. Timeout và endpoint OpenRouter/LiteLLM nằm trong **Nâng cao**.
+
+Trạng thái **Kết nối thành công** hoặc **Kiểm tra thất bại** chỉ áp dụng cho revision và model đã kiểm tra. Sau khi lưu thay đổi, cần kiểm tra lại. **Chưa lưu** đánh dấu cấu hình đang chỉnh sửa, chưa áp dụng cho các lượt chạy.
 
 Profile đang được dùng bởi binding hoặc chat không thể tắt. Hãy chuyển binding và lựa chọn riêng trong các chat sang profile khác trước. Lỗi `CONNECTION_IN_USE` cho biết profile còn được tham chiếu. Nếu hai tab cùng sửa một profile, lỗi `CONFIG_CONFLICT` nghĩa là revision đã đổi; tải lại cấu hình rồi áp dụng thay đổi trên revision mới.
 
@@ -31,6 +33,8 @@ API key, Base URL và nội dung credential không nằm trong snapshot thực t
 
 ## Triển khai schema
 
+Với MongoDB, cập nhật validator `llm_connections` để chấp nhận `openrouter` trước khi tạo profile. Quy trình bootstrap hiện có (`uv run python -m aiops_its.mongo_bootstrap`) đồng bộ validator và giữ dữ liệu hiện tại; thực hiện trong bước triển khai backend. Các kiểm thử dùng database riêng, không cập nhật schema database vận hành.
+
 Migration `023_ai_connections` là additive và giữ nguyên ciphertext của cấu hình legacy khi tạo profile chuyển tiếp. Áp dụng migration trước khi chạy phiên bản backend có routes mới, sau đó triển khai frontend. Giữ dữ liệu legacy khi cần rollback ứng dụng cũ; không downgrade production để xóa lịch sử snapshot. Thay đổi schema trên môi trường thật vẫn cần theo quy trình triển khai của môi trường đó.
 
-Các bài kiểm tra tự động dùng SQLite và mock provider. Chúng không chứng minh key hiện tại có quyền gọi model, gateway đang reachable, hay provider thật trả về model nào.
+Các bài kiểm tra lưu cấu hình và binding dùng database MongoDB riêng; các request provider được mô phỏng. Chúng không chứng minh key hiện tại có quyền gọi model, gateway đang reachable, hay provider thật trả về model nào.

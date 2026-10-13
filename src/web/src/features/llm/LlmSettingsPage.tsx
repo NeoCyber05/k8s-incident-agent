@@ -25,16 +25,19 @@ import './llm.css';
 
 const CUSTOM_MODEL = '__custom__';
 const DEFAULT_MODEL: Record<LlmProviderKind, string> = {
+  openrouter: '',
   openai_compatible: 'minimax-m3',
   gemini: 'gemini-2.5-flash',
   litellm: '',
 };
 const PROVIDER_TITLE: Record<LlmProviderKind, string> = {
+  openrouter: 'OpenRouter',
   openai_compatible: 'AI Gateway nội bộ',
   gemini: 'Google Gemini',
   litellm: 'LiteLLM',
 };
 const KEY_PLACEHOLDER: Record<LlmProviderKind, string> = {
+  openrouter: 'sk-or-v1-…',
   openai_compatible: 'sk-…',
   gemini: 'AIza…',
   litellm: 'API key của provider',

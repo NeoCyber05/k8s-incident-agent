@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from pymongo.asynchronous.database import AsyncDatabase
 from aiops_its.llm.models import LlmBindingModel, LlmConnectionModel
 from aiops_its.llm.repository import LlmConnectionDTO, LlmRepository
-from aiops_its.llm.runtime import LlmConnection, LlmProviderKind, invalidate_llm_connection_cache
+from aiops_its.llm.runtime import LlmConnection, LlmProviderKind, OPENROUTER_BASE_URL, invalidate_llm_connection_cache
 from aiops_its.llm.secrets import api_key_hint, decrypt_api_key, encrypt_api_key
 from aiops_its.platform_kernel.errors import DomainError, NotFoundError
 
@@ -57,6 +57,8 @@ class LlmConnectionDraft(BaseModel):
     def validate_provider(self):
         if self.provider == "gemini":
             self.base_url = None
+        elif self.provider == "openrouter":
+            self.base_url = self.base_url or OPENROUTER_BASE_URL
         elif self.provider == "openai_compatible" and not self.base_url:
             raise ValueError("base_url là bắt buộc với Custom Gateway")
         return self
@@ -135,6 +137,21 @@ class LlmDraftRequest(BaseModel):
     draft: LlmConnectionDraft
 
 
+class LlmModelDiscoveryDraft(LlmConnectionDraft):
+    """Listing models needs credentials and endpoint, but no selected model."""
+
+    model: str = Field(default="", max_length=256)
+
+    @field_validator("model")
+    @classmethod
+    def clean_model(cls, value: str) -> str:
+        return value.strip()
+
+
+class LlmModelDiscoveryRequest(LlmDraftRequest):
+    draft: LlmModelDiscoveryDraft
+
+
 class LlmConnectionsService:
     def __init__(self, session: Any) -> None:
         self.session = session
@@ -179,6 +196,8 @@ class LlmConnectionsService:
         if "base_url" in changes:
             if row.provider == "gemini":
                 changes["base_url"] = None
+            elif row.provider == "openrouter":
+                changes["base_url"] = changes["base_url"] or OPENROUTER_BASE_URL
             elif row.provider == "openai_compatible" and not changes["base_url"]:
                 raise DomainError("base_url là bắt buộc với Custom Gateway")
         if body.api_key:

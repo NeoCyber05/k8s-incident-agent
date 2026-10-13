@@ -18,6 +18,7 @@ from aiops_its.llm.connections import (
     LlmConnectionUpdate,
     LlmConnectionsService,
     LlmDraftRequest,
+    LlmModelDiscoveryRequest,
 )
 from aiops_its.llm.contracts import LlmBindingPurpose, LlmExecutionSnapshot
 from aiops_its.llm.documents import llm_connection_from_document
@@ -142,7 +143,7 @@ async def test_connection_draft(
 
 @llm_router.post("/connections/models-draft")
 async def list_connection_draft_models(
-    body: LlmDraftRequest, db: AsyncDatabase = Depends(get_db)
+    body: LlmModelDiscoveryRequest, db: AsyncDatabase = Depends(get_db)
 ) -> dict:
     connection = await LlmConnectionsService(db).draft_connection(body)
     items = await list_remote_models(connection)
