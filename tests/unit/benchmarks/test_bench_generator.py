@@ -1,4 +1,5 @@
 import pytest
+from dataclasses import replace
 
 from aiops_its.benchmarks.its.catalog import BenchmarkConfigError, load_benchmark_config, select_cases
 from aiops_its.benchmarks.its.generator import TEMPLATES, generate_cases
@@ -77,8 +78,22 @@ def test_poe_hang_and_hardware_fault_remediation(suite, topology):
     hard = by_template(suite, "device_hardware_fault")[0]
     assert hard.remediation.expect_recovered is False
     node = topology.node(hard.roots[0].node)
-    expected = "ITSCameraOffline" if node.device_type == "camera" else "ITSDeviceOffline"
+    expected = "ITSCameraOffline" if node.family == "ip_camera" else "ITSDeviceOffline"
     assert hard.roots[0].alerts == frozenset({expected})
+
+
+def test_camera_family_cases_include_traffic_and_anpr_types(config, topology):
+    from aiops_its.benchmarks.its.generator import offline_alert
+
+    assert offline_alert(topology.node("TRAFFIC_CAMERA-01")) == frozenset({"ITSCameraOffline"})
+    assert offline_alert(topology.node("ANPR-01")) == frozenset({"ITSCameraOffline"})
+    assert offline_alert(topology.node("TSC-01")) == frozenset({"ITSDeviceOffline"})
+
+    lens_config = replace(config, templates=("lens_degrade",), sample_per_template=1000)
+    lens_cases = generate_cases(lens_config, topology, seed=2026).cases
+    lens_types = {topology.node(case.steps[0].target).device_type for case in lens_cases}
+    assert {"camera", "traffic_camera", "anpr_camera"} <= lens_types
+    assert all(topology.node(case.steps[0].target).family == "ip_camera" for case in lens_cases)
 
 
 def test_multi_root_and_no_root_expectations(suite):
@@ -121,7 +136,8 @@ def test_select_suites(config, topology):
     smoke = select_cases(config, topology, "smoke")
     assert [case.case_id for case in smoke.cases] == list(config.smoke) and smoke.repeats == 1
     named = select_cases(config, topology, "named")
-    assert len(named.cases) == 16 and named.repeats == config.repeats
+    assert {case.case_id for case in named.cases} == set(config.named)
+    assert len(named.cases) == len(config.named) and named.repeats == config.repeats
     full = select_cases(config, topology, "full")
     sources = {case.source for case in full.cases}
     assert sources == {"named", "generated", "twin"}

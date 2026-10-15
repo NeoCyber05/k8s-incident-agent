@@ -106,13 +106,13 @@ def llm_cost_usd(usage: LlmUsage, pricing: Mapping[str, Mapping[str, float]]) ->
 
 def localization_verdict(run: RunResult, system: str) -> SystemVerdict:
     verdict = run.verdicts[system]
-    if run.case.case_id.startswith("iot/"):
+    if run.localization_at_first_decision or run.case.case_id.startswith("iot/"):
         return replace(verdict, ranking=run.initial_rankings.get(system, {}))
     return verdict
 
 
 def localization_case(run: RunResult, system: str) -> BenchmarkCase:
-    if not run.case.case_id.startswith("iot/"):
+    if not (run.localization_at_first_decision or run.case.case_id.startswith("iot/")):
         return run.case
     deadlines = run.decision_at.get(system, {})
     roots = tuple(r for r in run.case.roots if r.site not in deadlines
@@ -175,10 +175,11 @@ def system_summary(runs: Sequence[RunResult], system: str) -> dict[str, Any]:
         "false_root_rate": per(false_root),
         "mttd": describe(detections),
         "detection": detection_summary(present, system),
+        "event_detection": event_detection_summary(present, system),
     }
 
 
-def detection_summary(runs: Sequence[RunResult], system: str) -> dict[str, Any]:
+def event_detection_summary(runs: Sequence[RunResult], system: str) -> dict[str, Any]:
     """Case-level event detection; separate from root localization and device health.
 
     A long data outage with an expected stale-data alert is a positive event.
@@ -197,6 +198,52 @@ def detection_summary(runs: Sequence[RunResult], system: str) -> dict[str, Any]:
         return numerator / denominator if denominator else None
     return {**counts, "precision": ratio(tp, tp + fp), "recall": ratio(tp, tp + fn),
             "f1": ratio(2 * tp, 2 * tp + fp + fn), "false_positive_rate": ratio(fp, fp + tn)}
+
+
+def detection_summary(runs: Sequence[RunResult], system: str) -> dict[str, Any]:
+    """Expected fault detection: match node, alert class and declared metric.
+
+    Each expected root contributes one TP or FN. Unmatched notified observations
+    contribute FPs, deduplicated by node/metric (not scrape count or severity).
+    Negative controls contribute one FP or TN per case. Event presence is reported
+    separately; it cannot stand in for a correctly identified fault.
+    """
+    counts = {"tp": 0, "fn": 0, "fp": 0, "tn": 0}
+    for run in runs:
+        case, verdict = run.case, run.verdicts[system]
+        if not case.expect_alerts and not case.roots and case.expect_incidents != 0:
+            continue
+        if not case.roots and not case.expect_alerts:
+            counts["fp" if verdict.notifications else "tn"] += 1
+            continue
+        observed = [a for a in run.alerts if a.fired_at >= run.fault_at
+                    and (a.alert_id in verdict.notified_alert_ids if verdict.notified_alert_ids is not None
+                         else a.node_id in verdict.notified_nodes or a.node_id is None)]
+        matched: set[str] = set()
+        if case.roots:
+            for root in case.roots:
+                hits = [a for a in observed if a.node_id == root.node and a.site == root.site
+                        and a.name in root.alerts and a.fired_at >= run.fault_at + root.fault_start_s
+                        and (root.metric is None or a.labels.get("metric") == root.metric)
+                        and (root.meaning is None or a.labels.get("meaning") == root.meaning)]
+                counts["tp" if hits else "fn"] += 1
+                matched.update(a.alert_id for a in hits)
+        else:
+            hits = [a for a in observed if a.name in case.expect_alerts]
+            counts["tp" if hits else "fn"] += 1
+            matched.update(a.alert_id for a in hits)
+        matched_keys = {(a.node_id, a.labels.get("metric")) for a in observed if a.alert_id in matched}
+        unmatched = {(a.node_id, a.labels.get("metric")) for a in observed
+                     if a.alert_id not in matched and (a.node_id, a.labels.get("metric")) not in matched_keys}
+        counts["fp"] += len(unmatched)
+        if verdict.notifications and not observed:
+            counts["fp"] += verdict.notifications  # no evidence to substantiate the notification
+    tp, fn, fp, tn = (counts[k] for k in ("tp", "fn", "fp", "tn"))
+    def ratio(numerator, denominator):
+        return numerator / denominator if denominator else None
+    controls = event_detection_summary([r for r in runs if not r.case.roots and not r.case.expect_alerts], system)
+    return {**counts, "precision": ratio(tp, tp + fp), "recall": ratio(tp, tp + fn),
+            "f1": ratio(2 * tp, 2 * tp + fp + fn), "false_positive_rate": controls["false_positive_rate"]}
 
 
 def operations_summary(runs: Sequence[RunResult], pricing: Mapping[str, Mapping[str, float]]) -> dict[str, Any]:

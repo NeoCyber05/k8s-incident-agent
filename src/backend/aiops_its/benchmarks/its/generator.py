@@ -33,8 +33,8 @@ METRIC_BY_LEVEL = {
 
 
 def offline_alert(node: TopologyNode) -> frozenset[str]:
-    """ITSCameraOffline covers device_type=camera only; every other type raises ITSDeviceOffline."""
-    return frozenset({"ITSCameraOffline" if node.device_type == "camera" else "ITSDeviceOffline"})
+    """Mirror the camera-family split in the Prometheus offline rules."""
+    return frozenset({"ITSCameraOffline" if node.family == "ip_camera" else "ITSDeviceOffline"})
 
 
 def _step(at: float, action: str, target: str | None = None, **params: Any) -> ScenarioStep:
@@ -236,7 +236,7 @@ def _metric_fault(ctx: _Context) -> Iterator[BenchmarkCase]:
 
 
 def _lens_degrade(ctx: _Context) -> Iterator[BenchmarkCase]:
-    cameras = [node for node in ctx.topology.devices() if node.device_type == "camera"]
+    cameras = [node for node in ctx.topology.devices() if node.family == "ip_camera"]
     for camera in sorted(ctx.rng.sample(cameras, min(len(cameras), max(1, ctx.n // 2))), key=lambda node: node.id):
         for drop in (0.02, 0.05):
             yield ctx.case(

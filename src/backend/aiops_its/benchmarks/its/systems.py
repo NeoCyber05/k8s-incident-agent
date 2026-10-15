@@ -114,6 +114,7 @@ class BaselineAlertmanager:
         return SystemVerdict(
             system=self.name,
             notifications=len(ordered),
+            notified_alert_ids=tuple(alert.alert_id for alert in ordered),
             notified_nodes=_notified_nodes(ordered),
             incidents=len(ordered),
             symptoms=0,
@@ -153,9 +154,11 @@ class RuleBasedCorrelation:
         return SystemVerdict(
             system=self.name,
             notifications=len(notified),
+            notified_alert_ids=tuple(alert.alert_id for alert in notified),
             notified_nodes=_notified_nodes(notified),
             incidents=len({_scope(alert) for alert in notified}),
             symptoms=len(suppressed),
+            symptom_nodes=_notified_nodes(suppressed),
             ranking=ranking,
             detected_at=notified[0].fired_at if notified else None,
         )
@@ -228,9 +231,11 @@ class AiopsTopologySystem:
         return SystemVerdict(
             system=self.name,
             notifications=len(notified),
+            notified_alert_ids=tuple(alert.alert_id for alert in notified),
             notified_nodes=_notified_nodes(notified),
             incidents=len({_scope(alert) for alert in ordered}),
             symptoms=len(symptoms),
+            symptom_nodes=_notified_nodes(symptoms),
             ranking=ranking,
             detected_at=notified[0].fired_at if notified else None,
         )

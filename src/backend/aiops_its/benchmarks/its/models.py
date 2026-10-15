@@ -30,6 +30,18 @@ class ExpectedRoot:
     alerts: frozenset[str]
     site: str
     fault_start_s: float = 0.0
+    metric: str | None = None
+    meaning: str | None = None
+    layer: str | None = None  # taxonomy.LAYERS
+    fault_type: str | None = None  # taxonomy.FAULT_TYPES
+
+
+@dataclass(frozen=True)
+class ExpectedMitigation:
+    """Primary-root mitigation ground truth, never shown to systems or agents."""
+
+    action: str  # taxonomy.MITIGATION_ACTIONS
+    target: str  # device id, site id (failover), or the node a work order is for
 
 
 @dataclass(frozen=True)
@@ -56,6 +68,7 @@ class TelemetryGap:
     at: float
     duration_s: float
     metric: str = "its_uplink_up"
+    label: str = "uplink_id"
 
 
 @dataclass(frozen=True)
@@ -81,6 +94,8 @@ class BenchmarkCase:
     negative_control: bool = False
     observation_kind: Literal["fault", "environment", "normal", "insufficient_data"] = "fault"
     telemetry_gaps: tuple[TelemetryGap, ...] = ()
+    family: str | None = None
+    mitigation: ExpectedMitigation | None = None
 
 
 @dataclass(frozen=True)
@@ -104,6 +119,8 @@ class SystemVerdict:
     symptoms: int
     ranking: Mapping[str, tuple[str, ...]]  # site -> node ids, most likely root first
     detected_at: float | None
+    symptom_nodes: tuple[str, ...] = ()  # nodes classified as downstream effects
+    notified_alert_ids: tuple[str, ...] | None = None  # None for legacy captures without alert identity
 
 
 @dataclass
@@ -147,3 +164,63 @@ class RunResult:
     llm: LlmUsage | None = None
     initial_rankings: dict[str, dict[str, tuple[str, ...]]] = field(default_factory=dict)
     decision_at: dict[str, dict[str, float]] = field(default_factory=dict)
+    localization_at_first_decision: bool = False
+
+
+# -- iot2 four-task predictions ----------------------------------------------
+
+
+@dataclass(frozen=True)
+class Finding:
+    node: str
+    layer: str | None
+    fault_type: str | None
+
+
+@dataclass
+class MitigationOutcome:
+    actions: tuple[tuple[str, str], ...] = ()  # (action, target) in execution order
+    executed_at: float | None = None
+    verified_at: float | None = None
+    verified_healthy: bool | None = None
+    side_effect_nodes: tuple[str, ...] = ()
+    invalid: bool = False
+
+
+@dataclass
+class Operations:
+    turns: int = 0
+    tool_calls: int = 0
+    valid_tool_calls: int = 0
+    tokens_in: int = 0
+    tokens_out: int = 0
+    cost_usd: float | None = None
+    wall_s: float = 0.0
+
+    @property
+    def valid_action_ratio(self) -> float | None:
+        return self.valid_tool_calls / self.tool_calls if self.tool_calls else None
+
+
+@dataclass(frozen=True)
+class JudgeScore:
+    scores: Mapping[str, int]
+    overall: float
+    rationale: str
+    model: str
+
+
+@dataclass
+class TaskPrediction:
+    system: str
+    detected: bool | None = None
+    detected_at: float | None = None
+    ranking_by_site: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    symptoms: tuple[str, ...] = ()
+    localized_at: float | None = None
+    findings: tuple[Finding, ...] = ()
+    analysed_at: float | None = None
+    reasoning: str | None = None
+    mitigation: MitigationOutcome | None = None
+    operations: Operations = field(default_factory=Operations)
+    judge: JudgeScore | None = None

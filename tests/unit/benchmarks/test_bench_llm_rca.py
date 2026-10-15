@@ -45,12 +45,12 @@ def rca(answer=ANSWER):
     return LlmRca(model="fake/model", provider_factory=lambda on_usage: MeteredFake(on_usage, answer))
 
 
-async def test_analyse_ranks_nodes_by_mention(topology):
+async def test_analyse_ranks_only_explicit_root_titles(topology):
     alert = FiredAlert("a1", "ITSCabinetPowerFailure", {"cabinet_id": "CB-01", "site": "nga-tu-so", "domain": "its",
                                                          "service": "CB-01", "severity": "critical"},
                        "CB-01", "nga-tu-so", 0.0, 15.0)
     ranking, usage = await rca().analyse(alert, SeriesStore(), topology)
-    assert ranking[:2] == ("CB-01", "SW-01")
+    assert ranking == ("CB-01",)
     assert (usage.input_tokens, usage.output_tokens, usage.calls) == (900, 150, 1)
     assert usage.latency_s > 0
 

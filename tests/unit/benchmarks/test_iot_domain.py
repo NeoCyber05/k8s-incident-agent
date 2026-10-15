@@ -17,7 +17,7 @@ def topology():
 def test_iot_suite_has_independent_cases_and_covers_device_families(topology):
     selection = select_cases(load_benchmark_config(), topology, 'iot')
     assert len(selection.cases) == 300
-    assert selection.repeats == 5
+    assert selection.repeats == 1
     assert Counter(c.difficulty for c in selection.cases) == {'hard': 150, 'medium': 90, 'easy': 60}
     # Renaming a case or changing only its random seed must not inflate diversity.
     fingerprints = [json.dumps([(s.at, s.action, s.target, dict(s.params)) for s in c.steps], sort_keys=True) for c in selection.cases]
@@ -38,6 +38,17 @@ def test_iot_sampling_is_reproducible_and_rejects_small_topology(topology):
     from tests.unit.its.catalog_doc import topology as small_topology
     with pytest.raises(BenchmarkConfigError, match='coverage|300|quota'):
         select_cases(config, small_topology(), 'iot')
+
+
+def test_iot_hardware_cases_expect_camera_alert_for_traffic_camera(topology):
+    selection = select_cases(load_benchmark_config(), topology, 'iot')
+    traffic_cases = [
+        case for case in selection.cases
+        if '/hardware_unreachable/' in case.case_id
+        and topology.node(case.steps[0].target).device_type == 'traffic_camera'
+    ]
+    assert traffic_cases
+    assert all(case.roots[0].alerts == frozenset({'ITSCameraOffline'}) for case in traffic_cases)
 
 
 def test_sensor_gap_never_fabricates_zero_and_recovery_is_fresh(topology):
@@ -156,7 +167,7 @@ def test_detection_scores_penalize_misses_and_false_alarms():
         run.verdicts[AIOPS] = SystemVerdict(AIOPS, notifications, (), notifications, 0, {}, 30 if notifications else None)
         runs.append(run)
     summary = system_summary(runs, AIOPS)
-    assert summary['detection'] == {'tp': 1, 'fn': 1, 'fp': 1, 'tn': 1, 'precision': 0.5, 'recall': 0.5, 'f1': 0.5, 'false_positive_rate': 0.5}
+    assert summary['event_detection'] == {'tp': 1, 'fn': 1, 'fp': 1, 'tn': 1, 'precision': 0.5, 'recall': 0.5, 'f1': 0.5, 'false_positive_rate': 0.5}
 
 
 @pytest.mark.asyncio

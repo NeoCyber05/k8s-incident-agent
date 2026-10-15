@@ -88,3 +88,15 @@ def test_collector_alert_has_global_incident(topology, rules):
 def test_nodes_mentioned_respects_id_boundaries(topology):
     text = "Patient-0 là CB-01; CAM-01 và CAM-010 chỉ là triệu chứng. SW-01 vẫn tốt."
     assert nodes_mentioned([text], topology, "nga-tu-so") == ("CB-01", "CAM-01", "SW-01")
+
+
+def test_correlating_systems_expose_masked_nodes(topology, rules):
+    cab, site = topology.cabinet_of("CAM-01"), topology.site_of("CAM-01")
+    power = FiredAlert("p", "ITSCabinetPowerFailure", {"cabinet_id": cab, "site": site}, cab, site, 0, 15)
+    cam = FiredAlert(
+        "c", "ITSCameraOffline", {"cabinet_id": cab, "device_id": "CAM-01", "site": site}, "CAM-01", site, 0, 30
+    )
+    assert "CAM-01" in RuleBasedCorrelation(topology).evaluate([power, cam]).symptom_nodes
+    aiops = AiopsTopologySystem(topology, rules)
+    assert "CAM-01" in aiops.evaluate([power, cam]).symptom_nodes
+    assert BaselineAlertmanager(topology).evaluate([power, cam]).symptom_nodes == ()

@@ -59,9 +59,19 @@ def generate_iot_cases(topology: Topology, seed: int) -> list[BenchmarkCase]:
         return ExpectedRoot(node, frozenset(alerts), topology.site_of(node))
 
     def add(family, index, difficulty, steps, roots=(), *, kind="fault", incidents=1, horizon=900, gaps=()):
-        roots = tuple(replace(r, fault_start_s=min(
-            (s.at for s in steps if s.target == r.node), default=0.0,
-        )) for r in roots)
+        labelled = []
+        for r in roots:
+            source = next((s for s in steps if s.target == r.node), None)
+            metric_key = None
+            if source and source.action in ('metric_fault', 'metric_profile'):
+                mode = source.params.get('mode')
+                metric_key = ('data_age_seconds' if mode in ('missing', 'stuck') else
+                              'reference_error_pct' if mode == 'drift' else source.params.get('metric'))
+            spec = topology.node(r.node).type_spec
+            metric = spec.metric(metric_key) if spec and metric_key else None
+            labelled.append(replace(r, fault_start_s=source.at if source else 0,
+                                    metric=metric_key, meaning=metric.meaning if metric else None))
+        roots = tuple(labelled)
         cases.append(BenchmarkCase(
             case_id=f"iot/{family}/{index:03d}", title=f"{family} · {index:03d}", source="generated",
             category="negative" if kind in ("normal", "insufficient_data") else "metric",
@@ -77,7 +87,19 @@ def generate_iot_cases(topology: Topology, seed: int) -> list[BenchmarkCase]:
     # Healthy cyclic data and short communication gaps: no device or hazard incident.
     for i in range(40):
         node, metric = sensors[i % len(sensors)]
-        add("normal_daynight", i, "easy", [step(0, "metric_profile", node.id, metric=metric.key, mode="seasonal", period_seconds=300 + i * 11)], kind="normal", incidents=0, horizon=600)
+        if i < 20:
+            add("normal_daynight", i, "easy", [step(0, "metric_profile", node.id, metric=metric.key, mode="seasonal", period_seconds=300 + i * 11)], kind="normal", incidents=0, horizon=600)
+        else:
+            # Brief threshold excursions must respect the rule's persistence
+            # window. No permanent separation of normal/fault distributions.
+            node, metric = measurements[i % len(measurements)]
+            limit = metric.critical if metric.critical is not None else metric.warning
+            width = max(abs(limit) * 0.02, 0.01)
+            add("near_threshold_blip", i, "easy", [
+                step(0, "metric_profile", node.id, metric=metric.key, mode="noisy",
+                     base_value=limit, amplitude=width, noise_std=width / 3, period_seconds=40 + i),
+                step(10, "metric_profile", node.id, metric=metric.key, mode="clear"),
+            ], kind="normal", incidents=0, horizon=400)
     for i in range(20):
         node, metric = sensors[i % len(sensors)]
         add("short_measurement_gap", i, "easy", [step(0, "metric_profile", node.id, metric=metric.key, mode="missing"), step(45 + (i % 4) * 10, "metric_profile", node.id, metric=metric.key, mode="clear")], kind="insufficient_data", incidents=0, horizon=400)
@@ -87,7 +109,15 @@ def generate_iot_cases(topology: Topology, seed: int) -> list[BenchmarkCase]:
         node, metric = measurements[i % len(measurements)]
         # Fault ranges describe a measured hazard here, not a broken instrument.
         alert = "ITSDeviceMetricCritical" if metric.level(sum(metric.sim_fault) / 2) == "critical" else "ITSDeviceMetricWarning"
-        add("environment_event", i, "medium", [step(10 * (i // len(measurements)), "metric_fault", node.id, metric=metric.key)], [root(node.id, [alert])], kind="environment")
+        if i < 15:
+            limit = metric.warning if metric.warning is not None else metric.critical
+            width = max(abs(limit) * 0.08, 0.02)
+            add("environment_event", i, "medium", [
+                step(0, "metric_profile", node.id, metric=metric.key, mode="noisy", base_value=limit,
+                     amplitude=width, noise_std=width / 10, period_seconds=160 + i * 7),
+            ], [root(node.id, ['ITSDeviceMetricWarning', 'ITSDeviceMetricCritical'])], kind="environment")
+        else:
+            add("environment_event", i, "medium", [step(10 * (i // len(measurements)), "metric_fault", node.id, metric=metric.key)], [root(node.id, [alert])], kind="environment")
     for i in range(30):
         node, metric = faultable[i % len(faultable)]
         add("device_specific_metric", i, "medium", [step(15 * (i // len(faultable)), "metric_fault", node.id, metric=metric.key)], [root(node.id, ["ITSDeviceMetricCritical"])])
@@ -96,7 +126,7 @@ def generate_iot_cases(topology: Topology, seed: int) -> list[BenchmarkCase]:
     for i in range(15):
         members = groups[list(groups)[i % len(groups)]]
         node = members[i // len(groups) % len(members)]
-        alert = "ITSCameraOffline" if node.device_type == "camera" else "ITSDeviceOffline"
+        alert = "ITSCameraOffline" if node.family == "ip_camera" else "ITSDeviceOffline"
         add("hardware_unreachable", i, "medium", [step(0, "device_fail", node.id, mode="hardware")], [root(node.id, [alert])])
 
     sensor_ids_by_site: dict[str, set[str]] = {}
@@ -115,9 +145,25 @@ def generate_iot_cases(topology: Topology, seed: int) -> list[BenchmarkCase]:
         # A drift is supported by independent reference error, not just a high measurement.
         rate = max(abs(sum(metric.sim_normal) / 2), 1) * 0.25 / 600
         add("sensor_reference_drift", i, "hard", [step(0, "metric_profile", node.id, metric=metric.key, mode="drift", rate_per_second=rate), step(90, "metric_fault", other.id, metric=other_metric.key)], [root(node.id, ["ITSDeviceMetricCritical"]), root(other.id, ["ITSDeviceMetricCritical"])])
-        uplinks = [n for n in topology.nodes("uplink") if n.site_id != node.site_id and topology.children(n.id)]
-        uplink = rng.choice(uplinks)
-        add("upstream_plus_independent_sensor", i, "hard", [step(0, "uplink_down", uplink.id), step(20 + (i % 4) * 15, "metric_profile", node.id, metric=metric.key, mode="stuck")], [root(uplink.id, ["ITSUplinkDown"]), root(node.id, ["ITSDeviceMetricCritical"])], incidents=2, gaps=[TelemetryGap(uplink.id, 0, 120 + (i % 3) * 60)])
+        # Half share a site: a network incident and an independent sensor fault
+        # cannot be solved by returning one deepest/most-upstream candidate.
+        same_site = i % 2 == 1
+        if same_site:
+            # The independent sensor stays reachable on another switch branch;
+            # disconnecting its own uplink would make the second fault unobservable.
+            switches = [n for n in topology.nodes('switch') if n.site_id == node.site_id
+                        and n.id not in topology.ancestors(node.id) and topology.children(n.id)]
+            if not switches:
+                raise BenchmarkConfigError('IoT competing roots require separate switch branches')
+            upstream = rng.choice(switches)
+            action, upstream_alert = 'switch_fail', 'ITSSwitchDown'
+            gap = TelemetryGap(upstream.id, 0, 120 + (i % 3) * 60, 'its_switch_up', 'switch_id')
+        else:
+            uplinks = [n for n in topology.nodes('uplink') if n.site_id != node.site_id and topology.children(n.id)]
+            upstream = rng.choice(uplinks)
+            action, upstream_alert = 'uplink_down', 'ITSUplinkDown'
+            gap = TelemetryGap(upstream.id, 0, 120 + (i % 3) * 60)
+        add("upstream_plus_independent_sensor", i, "hard", [step(0, action, upstream.id), step(20 + (i % 4) * 15, "metric_profile", node.id, metric=metric.key, mode="stuck")], [root(upstream.id, [upstream_alert]), root(node.id, ["ITSDeviceMetricCritical"])], incidents=1 if same_site else 2, gaps=[gap])
         # Partial recovery followed by recurrence must not hide the later failure.
         add("stale_recover_relapse", i, "hard", [step(0, "metric_profile", node.id, metric=metric.key, mode="missing"), step(390, "metric_profile", node.id, metric=metric.key, mode="clear"), step(450, "metric_profile", node.id, metric=metric.key, mode="stuck")], [root(node.id, ["ITSDeviceMetricCritical"])], horizon=1100)
 

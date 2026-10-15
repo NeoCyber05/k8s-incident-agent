@@ -21,7 +21,7 @@ from aiops_its.benchmarks.its.models import (
 )
 from aiops_its.benchmarks.its.rules import AlertRuleEvaluator, RuleSpec, load_rule_specs
 from aiops_its.benchmarks.its.series import SeriesStore, collect_samples
-from aiops_its.benchmarks.its.systems import AiopsTopologySystem, CorrelationSystem, build_systems, merge_rankings
+from aiops_its.benchmarks.its.systems import AiopsTopologySystem, CorrelationSystem, build_systems
 from aiops_its.its.collector.exporter import FieldMetricsCollector
 from aiops_its.its.inhibition import InhibitionRule, default_inhibition_rules_path, load_inhibition_rules
 from aiops_its.its.live import LiveFieldState, query_live_state
@@ -88,7 +88,7 @@ class SimRun:
         for gap in self.case.telemetry_gaps:
             if self.fault_at + gap.at <= self.now < self.fault_at + gap.at + gap.duration_s:
                 samples = [s for s in samples if not (
-                    s.name == gap.metric and s.labels.get("uplink_id") == gap.node
+                    s.name == gap.metric and s.labels.get(gap.label) == gap.node
                 )]
         self.store.ingest(self.now, samples)
         self.evaluator.evaluate(self.store, self.now)
@@ -157,6 +157,18 @@ class OfflineDriver:
         return results
 
     async def run_case(self, case: BenchmarkCase, repeat: int = 0) -> RunResult:
+        # This driver mirrors Prometheus rules, not the separate smart monitor
+        # evaluator. Unsupported expectations must remain visible as skips;
+        # supported alerts failing to fire are still valid benchmark misses.
+        expected_groups = [root.alerts for root in case.roots]
+        if not expected_groups and case.expect_alerts:
+            expected_groups = [case.expect_alerts]
+        unsupported = set().union(*(names for names in expected_groups if names and names.isdisjoint(self.specs)))
+        if unsupported:
+            return RunResult(
+                case=case, mode="offline", repeat=repeat, status="skipped",
+                reason="offline rule mirror does not support expected alerts: " + ", ".join(sorted(unsupported)),
+            )
         topology = self.topology_for(case)
         run = SimRun(
             case,
@@ -166,7 +178,8 @@ class OfflineDriver:
             warmup_seconds=self.config.warmup_seconds,
             seed=case.seed + self._seed_offset(case, repeat),
         )
-        result = RunResult(case=case, mode="offline", repeat=repeat, fault_at=run.fault_at)
+        result = RunResult(case=case, mode="offline", repeat=repeat, fault_at=run.fault_at,
+                           localization_at_first_decision=True)
         llm_rankings: dict[str, tuple[str, ...]] = {}
         usage: LlmUsage | None = None
         remediation_due = case.remediation is not None
@@ -175,8 +188,7 @@ class OfflineDriver:
             while run.now < end:
                 run.tick()
                 alerts = run.evaluator.alerts()
-                if case.case_id.startswith("iot/"):
-                    self._capture_initial_rankings(run, result, alerts)
+                self._capture_initial_rankings(run, result, alerts)
                 if remediation_due and any(alert.node_id == case.remediation.target for alert in alerts):
                     remediation_due = False
                     result.remediation = await self._remediate(run)
@@ -196,7 +208,7 @@ class OfflineDriver:
         if self.llm is not None:
             aiops = result.verdicts[AIOPS]
             result.verdicts[AIOPS_LLM] = replace(
-                aiops, system=AIOPS_LLM, ranking=merge_rankings(llm_rankings, aiops.ranking)
+                aiops, system=AIOPS_LLM, ranking=dict(llm_rankings)
             )
             result.initial_rankings[AIOPS_LLM] = dict(llm_rankings)
             result.llm = usage
@@ -208,9 +220,16 @@ class OfflineDriver:
         Uses observed notifications only; expected roots never choose the deadline.
         Later evidence remains available in the converged verdicts.
         """
+        observed_sites = {alert.site for alert in alerts if alert.site is not None and alert.node_id is not None}
+        if not observed_sites:
+            return
         for system in self.systems_for(run.topology):
-            verdict = system.evaluate(alerts)
             rankings = result.initial_rankings.setdefault(system.name, {})
+            # Frozen sites cannot change. A later independent site's observed
+            # alert reopens replay, using the full stream for correlation.
+            if observed_sites <= rankings.keys():
+                continue
+            verdict = system.evaluate(alerts)
             deadlines = result.decision_at.setdefault(system.name, {})
             for site, nodes in verdict.ranking.items():
                 in_site = [a for a in alerts if a.site == site and a.node_id in verdict.notified_nodes]
@@ -218,28 +237,23 @@ class OfflineDriver:
                     continue
                 deadline = min(a.fired_at for a in in_site) + RCA_DELAY_S
                 if run.now >= deadline:
-                    rankings[site] = tuple(nodes)
-                    deadlines[site] = run.now
+                    # Verifier sleeps can advance time past the deadline. Replay only
+                    # evidence available at that deadline, never the later snapshot.
+                    observed = [a for a in alerts if a.fired_at <= deadline]
+                    rankings[site] = tuple(system.evaluate(observed).ranking.get(site, ()))
+                    deadlines[site] = deadline
 
     @staticmethod
     def _seed_offset(case: BenchmarkCase, repeat: int) -> int:
-        if case.case_id.startswith("iot/"):
-            from aiops_its.benchmarks.its.iot import IOT_SEEDS
-
-            return IOT_SEEDS[repeat % len(IOT_SEEDS)] + REPEAT_SEED_STRIDE * (repeat // len(IOT_SEEDS))
         return REPEAT_SEED_STRIDE * repeat
 
     # -- stop condition ----------------------------------------------------
 
     def _settled(self, run: SimRun) -> bool:
         case = run.case
-        if run.now < max(run.last_step_at, run.fault_at + case.min_duration_s):
-            return False
-        alerts = run.evaluator.alerts()
-        for root in case.roots:
-            if not any(alert.node_id == root.node and alert.name in root.alerts for alert in alerts):
-                return False
-        if not case.roots and case.expect_alerts and not case.expect_alerts & {alert.name for alert in alerts}:
+        # A quiet alert stream is not evidence that slow drift has finished.
+        # Use the declared observation window, regardless of expected labels.
+        if run.now < max(run.last_step_at, run.fault_at + case.horizon_s, run.fault_at + case.min_duration_s):
             return False
         if run.evaluator.pending:
             return False
