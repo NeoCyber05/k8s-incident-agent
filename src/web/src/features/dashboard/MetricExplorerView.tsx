@@ -74,11 +74,10 @@ export const MetricExplorerView: React.FC<MetricExplorerViewProps> = ({
   };
 
   return (
-    <section className="metric-explorer-panel" aria-label="Khám phá PromQL">
+    <section className="metric-explorer-panel" aria-label="Khám phá chỉ số">
       <div className="section-title-row">
         <div>
-          <h3>Khám phá PromQL</h3>
-          <p className="subtle">Chạy biểu thức PromQL trên Prometheus TSDB</p>
+          <h3>Khám phá chỉ số</h3>
         </div>
         <button
           type="button"
@@ -115,13 +114,13 @@ export const MetricExplorerView: React.FC<MetricExplorerViewProps> = ({
               type="text"
               value={activeQuery}
               onChange={(e) => setActiveQuery(e.target.value)}
-              placeholder="Nhập biểu thức PromQL (ví dụ: sum(rate(http_requests_total[1m])))"
+              placeholder="Nhập biểu thức truy vấn (ví dụ: sum(rate(http_requests_total[1m])))"
               className="promql-input mono"
             />
           </div>
           <button type="submit" className="button button-primary" disabled={isLoading}>
             <Play size={13} />
-            <span>Chạy PromQL</span>
+            <span>Chạy truy vấn</span>
           </button>
         </form>
       </div>
@@ -129,7 +128,7 @@ export const MetricExplorerView: React.FC<MetricExplorerViewProps> = ({
       <div className="explorer-chart-container">
         <MetricTimeSeriesChart
           series={data?.result || []}
-          title={`Kết quả PromQL: ${submittedQuery}`}
+          title={`Kết quả: ${submittedQuery}`}
           unit={currentUnit}
           height={260}
           className="explorer-chart"

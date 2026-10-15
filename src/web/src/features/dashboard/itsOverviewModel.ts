@@ -1,5 +1,4 @@
 import type {
-  ItsCorridor,
   ItsForecast,
   ItsHealth,
   ItsNodeState,
@@ -63,12 +62,6 @@ export function fieldAssets(nodes: ItsTopologyNode[]): ItsTopologyNode[] {
   return nodes.filter((node) => node.kind === 'device' || node.kind === 'cabinet');
 }
 
-export function filterByCorridor(assets: ItsTopologyNode[], corridor: ItsCorridor | undefined): ItsTopologyNode[] {
-  if (!corridor) return assets;
-  const sites = new Set(corridor.sites);
-  return assets.filter((node) => sites.has(node.site));
-}
-
 export function healthCounts(assets: ItsTopologyNode[], state: StateMap): HealthCounts {
   const counts = emptyCounts();
   for (const node of assets) counts[healthOf(node, state)] += 1;
@@ -112,10 +105,6 @@ function areaRow(key: string, label: string, members: ItsTopologyNode[], state: 
     total: members.length,
     avgScore: averageScore(members, state),
   };
-}
-
-export function groupByCorridor(assets: ItsTopologyNode[], state: StateMap, corridors: ItsCorridor[]): AreaRow[] {
-  return corridors.map((corridor) => areaRow(corridor.id, corridor.name, filterByCorridor(assets, corridor), state));
 }
 
 export function groupBySite(assets: ItsTopologyNode[], state: StateMap, topology: ItsTopologyNode[]): AreaRow[] {

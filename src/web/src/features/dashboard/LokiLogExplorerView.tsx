@@ -47,11 +47,10 @@ export const LokiLogExplorerView: React.FC<LokiLogExplorerViewProps> = ({
   ).length;
 
   return (
-    <section className="loki-explorer-panel" aria-label="Nhật ký Loki">
+    <section className="loki-explorer-panel" aria-label="Nhật ký hệ thống">
       <div className="section-title-row">
         <div>
-          <h3>Nhật ký Loki</h3>
-          <p className="subtle">Luồng log tập trung và truy vấn LogQL</p>
+          <h3>Nhật ký hệ thống</h3>
         </div>
       </div>
 
@@ -135,7 +134,7 @@ export const LokiLogExplorerView: React.FC<LokiLogExplorerViewProps> = ({
 
       <div className="loki-terminal-window">
         <div className="terminal-header">
-          <span className="terminal-title mono">LogQL: {logqlQuery}</span>
+          <span className="terminal-title mono">Truy vấn: {logqlQuery}</span>
           <span className="terminal-count subtle">
             Hiển thị {filteredLogs.length} / {rawLogs.length} dòng
           </span>
@@ -146,7 +145,7 @@ export const LokiLogExplorerView: React.FC<LokiLogExplorerViewProps> = ({
             <StatePanel
               state="loading"
               title="Đang nạp nhật ký"
-              description="Đang kết nối và nạp luồng logs từ Loki."
+              description="Đang nạp luồng nhật ký."
             />
           ) : isError ? (
             <StatePanel
