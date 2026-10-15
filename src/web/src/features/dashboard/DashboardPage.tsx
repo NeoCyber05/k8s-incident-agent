@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { useIsFetching, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { ArrowUpRight, RotateCw, SlidersHorizontal } from 'lucide-react';
+import { ArrowUpRight, RotateCw } from 'lucide-react';
 import { PageHeader } from '../../components/PageHeader';
 import { StatePanel } from '../../components/StatePanel';
 import { fetchDashboardOverview } from './api';
@@ -19,28 +19,12 @@ import { LokiLogExplorerView } from './LokiLogExplorerView';
 import { DashboardSignals } from './DashboardSignals';
 import './dashboard.css';
 
-const PANELS = { signals: 'Chỉ số vận hành', sources: 'Luồng quan sát', incidents: 'Sự cố cần xử lý', alerts: 'Cảnh báo đang phát' };
-const DEFAULT_PANELS = { signals: true, sources: true, incidents: true, alerts: true };
-
-function readPanels(): typeof DEFAULT_PANELS {
-  try {
-    const saved = JSON.parse(localStorage.getItem('dashboard.panels.v1') ?? '{}');
-    return Object.fromEntries(Object.entries(DEFAULT_PANELS).map(([key, value]) =>
-      [key, typeof saved?.[key] === 'boolean' ? saved[key] : value])) as typeof DEFAULT_PANELS;
-  } catch { return DEFAULT_PANELS; }
-}
-
 export const DashboardPage: React.FC = () => {
   const queryClient = useQueryClient();
-  const [panels, setPanels] = useState(readPanels);
-  const [customizing, setCustomizing] = useState(false);
   const [activeTab, setActiveTab] = useState<'its' | 'metrics' | 'logs'>('its');
   const [timeRangeMinutes, setTimeRangeMinutes] = useState<number>(15);
   const [refreshInterval, setRefreshInterval] = useState<number>(10000);
   const refetchInterval = refreshInterval || false;
-  useEffect(() => {
-    try { localStorage.setItem('dashboard.panels.v1', JSON.stringify(panels)); } catch { /* Preferences remain usable when storage is blocked. */ }
-  }, [panels]);
 
   const { data: incidentSummary, isPending: incidentsPending, isError: incidentsError, refetch: refetchIncidents } = useQuery({
     queryKey: incidentKeys.summary(),
@@ -98,7 +82,6 @@ export const DashboardPage: React.FC = () => {
         description="Theo dõi tín hiệu, mở biểu đồ và đi thẳng đến dữ liệu cần kiểm tra."
         actions={
           <div className="dashboard-header-actions">
-            <button type="button" className="button" aria-expanded={customizing} aria-controls="dashboard-customize" onClick={() => setCustomizing(value => !value)}><SlidersHorizontal size={14} />Tùy biến</button>
             <select className="select dashboard-header-select" aria-label="Khoảng thời gian" value={timeRangeMinutes} onChange={event => setTimeRangeMinutes(Number(event.target.value))}>
               <option value={5}>5 phút gần nhất</option><option value={15}>15 phút gần nhất</option><option value={30}>30 phút gần nhất</option>
               <option value={60}>1 giờ gần nhất</option><option value={360}>6 giờ gần nhất</option><option value={1440}>24 giờ gần nhất</option>
@@ -129,18 +112,11 @@ export const DashboardPage: React.FC = () => {
         }
       />
 
-      {customizing && <section id="dashboard-customize" className="dashboard-customize" aria-label="Tùy biến dashboard">
-        <div><strong>Panel hiển thị</strong><span>Lưu trên trình duyệt này</span></div>
-        {Object.entries(PANELS).map(([key, label]) => <label key={key}><input type="checkbox" checked={panels[key as keyof typeof panels]}
-          onChange={event => setPanels(current => ({ ...current, [key]: event.target.checked }))} />{label}</label>)}
-        <button type="button" className="dashboard-inline-action" onClick={() => setPanels(DEFAULT_PANELS)}>Khôi phục mặc định</button>
-      </section>}
-
       <DashboardSignals data={data} pending={isPending} failed={isError} timeRangeMinutes={timeRangeMinutes} refreshInterval={refreshInterval}
-        showSignals={panels.signals} showSources={panels.sources} onLogs={() => { setActiveTab('logs'); document.getElementById('dashboard-explorers')?.scrollIntoView({ block: 'start' }); }} onRetry={() => refetch()} />
+        onLogs={() => { setActiveTab('logs'); document.getElementById('dashboard-explorers')?.scrollIntoView({ block: 'start' }); }} onRetry={() => refetch()} />
 
-      {(panels.incidents || panels.alerts) && <div className="dashboard-operational-grid" data-single={!panels.incidents || !panels.alerts || undefined}>
-        {panels.incidents && <section className="dash-panel" aria-label="Áp lực sự cố">
+      <div className="dashboard-operational-grid">
+        <section className="dash-panel" aria-label="Áp lực sự cố">
           <header className="dash-panel-head">
             <h2>Sự cố cần xử lý</h2>
             {incidentSummary && !incidentsError && (
@@ -169,9 +145,9 @@ export const DashboardPage: React.FC = () => {
                 )}
               </div>
             )}
-        </section>}
+        </section>
 
-        {panels.alerts && <section className="dash-panel" aria-label="Cảnh báo kỹ thuật">
+        <section className="dash-panel" aria-label="Cảnh báo kỹ thuật">
           <header className="dash-panel-head">
             <h2>Cảnh báo đang phát</h2>
             <Link className="dash-panel-link" to="/alerts?status=FIRING">Xem cảnh báo <ArrowUpRight size={14} /></Link>
@@ -189,8 +165,8 @@ export const DashboardPage: React.FC = () => {
               </div>
             </div>
           )}
-        </section>}
-      </div>}
+        </section>
+      </div>
 
       <section id="dashboard-explorers" className="dash-panel dashboard-telemetry" aria-label="Hạ tầng giao thông">
         <header className="dash-panel-head dash-telemetry-head">

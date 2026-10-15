@@ -19,14 +19,12 @@ const SIGNALS = [
     query: 'sum(process_resident_memory_bytes) / 1024 / 1024' },
 ] as const;
 
-export function DashboardSignals({ data, pending, failed, timeRangeMinutes, refreshInterval, showSignals, showSources, onLogs, onRetry }: {
+export function DashboardSignals({ data, pending, failed, timeRangeMinutes, refreshInterval, onLogs, onRetry }: {
   data?: DashboardOverviewResponse;
   pending: boolean;
   failed: boolean;
   timeRangeMinutes: number;
   refreshInterval: number;
-  showSignals: boolean;
-  showSources: boolean;
   onLogs: () => void;
   onRetry: () => void;
 }) {
@@ -46,7 +44,7 @@ export function DashboardSignals({ data, pending, failed, timeRangeMinutes, refr
   const title = signal?.label ?? 'Nguồn dữ liệu';
 
   return <>
-    {showSignals && <section className="dashboard-signals" aria-label="Chỉ số vận hành">
+    <section className="dashboard-signals" aria-label="Chỉ số vận hành">
       {SIGNALS.map(({ key, label, unit, icon: Icon }) => {
         const value = available ? data.golden_signals[key] : null;
         return <button type="button" className="dashboard-signal" key={key} onClick={() => setSelection(key)}
@@ -57,9 +55,9 @@ export function DashboardSignals({ data, pending, failed, timeRangeMinutes, refr
           <span className="dashboard-signal-foot">Mở biểu đồ & chi tiết</span>
         </button>;
       })}
-    </section>}
+    </section>
 
-    {showSources && <section className="dash-panel dashboard-sources" aria-label="Luồng quan sát">
+    <section className="dash-panel dashboard-sources" aria-label="Luồng quan sát">
       <header className="dash-panel-head"><Network size={16} /><h2>Luồng quan sát</h2>
         <button type="button" className="dash-panel-link dashboard-text-button" onClick={() => setSelection('sources')}>Chi tiết nguồn <ArrowUpRight size={14} /></button>
       </header>
@@ -83,7 +81,7 @@ export function DashboardSignals({ data, pending, failed, timeRangeMinutes, refr
         </button>
       </div>
       <p className="dashboard-flow-note">Nguồn thu thập và trạng thái hiện tại. Mở từng khối để xem chi tiết.</p>
-    </section>}
+    </section>
 
     <PeekPanel open={selection !== null} onClose={() => setSelection(null)} title={title} eyebrow="Tổng quan vận hành"
       ariaLabel={`Chi tiết ${title}`} focusKey={selection ?? ''} scrollKey={selection ?? ''}>

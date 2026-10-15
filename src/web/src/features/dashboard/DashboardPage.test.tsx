@@ -320,26 +320,16 @@ describe('DashboardPage', () => {
     expect(await within(region).findByText('Module ITS chưa bật')).toBeInTheDocument();
   });
 
-  it('persists panel choices and restores the default workspace', async () => {
-    vi.mocked(api.fetchDashboardOverview).mockResolvedValue(mockOverviewData);
-    const view = renderDashboard();
-    fireEvent.click(screen.getByRole('button', { name: 'Tùy biến' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Chỉ số vận hành' }));
-    expect(screen.queryByRole('region', { name: 'Chỉ số vận hành' })).not.toBeInTheDocument();
-    expect(JSON.parse(localStorage.getItem('dashboard.panels.v1')!).signals).toBe(false);
-    view.unmount();
-    renderDashboard();
-    expect(screen.queryByRole('region', { name: 'Chỉ số vận hành' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Tùy biến' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Khôi phục mặc định' }));
-    expect(screen.getByRole('region', { name: 'Chỉ số vận hành' })).toBeInTheDocument();
-  });
-
-  it('ignores malformed saved preferences', () => {
-    localStorage.setItem('dashboard.panels.v1', '{broken');
+  it('always shows the improved panels without customization, ignoring old saved choices', () => {
+    localStorage.setItem('dashboard.panels.v1', JSON.stringify({ signals: false, sources: false, incidents: false, alerts: false }));
     vi.mocked(api.fetchDashboardOverview).mockResolvedValue(mockOverviewData);
     renderDashboard();
+    expect(screen.queryByRole('button', { name: 'Tùy biến' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Tùy biến dashboard' })).not.toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Chỉ số vận hành' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Luồng quan sát' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Áp lực sự cố' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Cảnh báo kỹ thuật' })).toBeInTheDocument();
   });
 
   it('opens a metric chart on demand for the selected time window and returns focus on close', async () => {
