@@ -17,17 +17,17 @@ def deduplicate_spans(spans):
     return tuple(s for s in unique.values() if s is not None)
 
 
-class JaegerCloudProvider:
-    name = 'jaeger'
+class TraceCloudProvider:
+    name = 'tempo'
     def __init__(self, catalog, client_factory=None):
         self.catalog, self.client_factory = catalog, client_factory
 
     async def collect(self, scope, start, end):
-        if self.catalog.routing(scope).get('calls_provider') != 'jaeger':
+        if self.catalog.routing(scope).get('calls_provider') != self.name:
             return ProviderBatch((),(),SourceStatus(self.name,'available','Not selected for this scope'))
         from aiops_its.agent.gala.identity import CanonicalIdentityResolver
-        from aiops_its.agent.gala.providers import parse_jaeger_traces
-        from aiops_its.agent.gala.topology import extract_jaeger_edges
+        from aiops_its.agent.gala.providers import parse_tempo_traces
+        from aiops_its.agent.gala.topology import extract_trace_edges
         from aiops_its.targets.telemetry import TargetTelemetryClient
         client = self.client_factory(scope) if self.client_factory else TargetTelemetryClient(self.catalog.application_catalog.telemetry_sources.get(scope.source_id),namespace=scope.namespace,timeout_seconds=5)
         aliases = {}
@@ -39,7 +39,7 @@ class JaegerCloudProvider:
         semaphore = asyncio.Semaphore(4)
         async def query(name):
             async with semaphore:
-                return await client.query_traces_result(service=name,start=str(int(start.timestamp()*1e6)),end=str(int(end.timestamp()*1e6)),limit=limit)
+                return await client.query_traces_result(service=name,start=start.isoformat(),end=end.isoformat(),limit=limit)
         results = await asyncio.gather(*(query(n) for n in names))
         failures = [r.unavailable_reason for r in results if r.unavailable_reason]
         traces = {}
@@ -49,17 +49,17 @@ class JaegerCloudProvider:
                 if trace.get('traceID'): traces.setdefault(trace['traceID'],trace)
         if len(traces)>100: truncated=True
         raw = list(traces.values())[:100]
-        parsed = parse_jaeger_traces({'data':raw},resolver)
-        raw_count = sum(len(t.get('spans',[])) for t in raw)
+        parsed = tuple(s for trace in raw for s in parse_tempo_traces(trace,resolver))
+        raw_count = sum(len(s.get('spans',[])) for t in raw for b in t.get('batches',[]) for s in b.get('scopeSpans', b.get('instrumentationLibrarySpans',[])))
         skipped = len(parsed) < raw_count
         spans = deduplicate_spans(tuple(s for s in parsed if start <= s.started_at <= end))
         edges=[]
         seconds=(end-start).total_seconds()
-        for e in extract_jaeger_edges(spans):
+        for e in extract_trace_edges(spans):
             fresh=0 <= (end-e.observed_at).total_seconds() <= 60
             quality='sampled' if fresh else 'stale'
             latency=e.latency_ms[min(len(e.latency_ms)-1,math.ceil(.95*len(e.latency_ms))-1)]/1000 if e.latency_ms else None
-            metrics={'requests':MetricValue(e.call_count/seconds,'req/s',quality,'jaeger',e.observed_at),'error_ratio':MetricValue(e.error_count/e.call_count if e.call_count else None,'ratio',quality,'jaeger',e.observed_at),'latency_p95':MetricValue(latency,'seconds',quality,'jaeger',e.observed_at)}
+            metrics={'requests':MetricValue(e.call_count/seconds,'req/s',quality,self.name,e.observed_at),'error_ratio':MetricValue(e.error_count/e.call_count if e.call_count else None,'ratio',quality,self.name,e.observed_at),'latency_p95':MetricValue(latency,'seconds',quality,self.name,e.observed_at)}
             edges.append(CloudEdge(CloudKey(scope,e.caller.service_name),CloudKey(scope,e.callee.service_name),'calls','observed',self.name,e.observed_at,'fresh' if fresh else 'stale',e.propagates_failure and fresh,e.causal_claim_allowed and fresh,e.evidence_ids,metrics))
         partial=bool(failures or skipped or truncated)
         state='partial' if partial else 'available'

@@ -29,6 +29,7 @@ RUN pip install --no-cache-dir --default-timeout=1000 --retries=10 \
 COPY src/backend /app/src/backend
 COPY AIOpsLab /app/AIOpsLab
 COPY config /app/config
+COPY infra/aiopslab/observation/tempo /app/infra/aiopslab/observation/tempo
 
 ENV PYTHONPATH=/app/src/backend:/app/AIOpsLab
 ENV KUBECONFIG=/kube/config

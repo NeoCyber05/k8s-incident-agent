@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+import asyncio
 from typing import Any
 
 import httpx
@@ -157,42 +159,47 @@ class TargetTelemetryClient:
         endpoint = endpoints.get(self.namespace) if self.namespace is not None else None
         if endpoint is None:
             return TraceQueryResult(unavailable_reason="trace_endpoint_not_configured")
-        if getattr(endpoint, "backend", None) != "jaeger":
-            return TraceQueryResult(unavailable_reason="trace_backend_unsupported")
+        from aiops_its.telemetry.tempo import TempoClient
+        from aiops_its.rca.service_registry import load_configured_service_registry
 
-        params: dict[str, Any] = {
-            "service": service,
-            "limit": min(max(limit, 1), 100),
-        }
-        if operation:
-            params["operation"] = operation
-        if start:
-            params["start"] = start
-        if end:
-            params["end"] = end
+        app = load_configured_service_registry().applications.get(endpoint.application_id)
+        aliases = next((s.aliases for s in app.services if s.matches(service)), ()) if app else ()
+
+        def timestamp(value, default):
+            if value is None:
+                return default
+            try:
+                number = float(value)
+            except ValueError:
+                result = datetime.fromisoformat(value.replace("Z", "+00:00"))
+                if result.tzinfo is None:
+                    raise ValueError("trace_invalid_time_range")
+                return result
+            return datetime.fromtimestamp(number, timezone.utc)
 
         try:
-            async with httpx.AsyncClient(timeout=self.timeout, transport=self.transport) as client:
-                response = await client.get(
-                    f"{str(endpoint.url).rstrip('/')}/api/traces",
-                    params=params,
-                )
-                if response.status_code != 200:
-                    return TraceQueryResult(
-                        unavailable_reason=f"trace_http_status_{response.status_code}"
-                    )
-                try:
-                    payload = response.json()
-                except (ValueError, TypeError):
-                    return TraceQueryResult(unavailable_reason="trace_invalid_json")
-                data = payload.get("data") if isinstance(payload, dict) else None
-                if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
-                    return TraceQueryResult(unavailable_reason="trace_malformed_payload")
-                return TraceQueryResult(traces=tuple(data[: params["limit"]]))
-        except httpx.TimeoutException:
-            return TraceQueryResult(unavailable_reason="trace_timeout")
+            end_at = timestamp(end, datetime.now(timezone.utc))
+            start_at = timestamp(start, end_at - timedelta(minutes=15))
+            if start_at >= end_at:
+                raise ValueError("trace_invalid_time_range")
+            traces = await asyncio.wait_for(
+                TempoClient(str(endpoint.url), transport=self.transport, timeout_seconds=self.timeout.read).search(
+                    service, start_at, end_at, operation=operation, limit=limit,
+                    namespace=self.namespace, application_id=endpoint.application_id,
+                    environment=endpoint.environment,
+                    service_aliases=aliases,
+                ), timeout=self.timeout.read,
+            )
+            return TraceQueryResult(traces=traces)
+        except (asyncio.TimeoutError, httpx.TimeoutException):
+            reason = "trace_timeout"
+        except httpx.HTTPStatusError as exc:
+            reason = f"trace_http_status_{exc.response.status_code}"
         except httpx.HTTPError:
-            return TraceQueryResult(unavailable_reason="trace_request_failed")
+            reason = "trace_request_failed"
+        except (ValueError, OverflowError, OSError) as exc:
+            reason = str(exc) if str(exc).startswith("trace_") else "trace_invalid_time_range"
+        return TraceQueryResult(unavailable_reason=reason)
 
 
 class TelemetryAdapterFactory:

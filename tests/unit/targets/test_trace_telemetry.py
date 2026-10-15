@@ -14,44 +14,6 @@ from aiops_its.targets.resolver import OperationalTargetResolver
 from aiops_its.targets.telemetry import TargetTelemetryClient, TelemetryAdapterFactory
 
 
-@pytest.mark.asyncio
-async def test_query_traces_calls_configured_jaeger_endpoint() -> None:
-    seen: dict[str, str] = {}
-    expected_trace = {"traceID": "trace-1", "spans": [], "processes": {}}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen["url"] = str(request.url)
-        return httpx.Response(200, json={"data": [expected_trace]})
-
-    source = SimpleNamespace(
-        source_id="test-source",
-        trace_endpoints={
-            "test-hotel-reservation": SimpleNamespace(
-                backend="jaeger", url="http://jaeger:16686"
-            )
-        },
-    )
-    client = TargetTelemetryClient(
-        source=source,
-        namespace="test-hotel-reservation",
-        transport=httpx.MockTransport(handler),
-    )
-
-    traces = await client.query_traces(
-        "frontend", start="1000000", end="2000000", limit=20
-    )
-
-    assert seen.get("url") is not None, "configured Jaeger endpoint was not queried"
-    request_url = httpx.URL(seen["url"])
-    assert request_url.path == "/api/traces"
-    assert request_url.params["service"] == "frontend"
-    assert request_url.params["start"] == "1000000"
-    assert request_url.params["end"] == "2000000"
-    assert request_url.params["limit"] == "20"
-    assert "operation" not in request_url.params
-    assert traces == [expected_trace]
-
-
 def _source(trace_endpoints: dict[str, object] | None = None) -> TelemetrySource:
     return TelemetrySource.model_validate(
         {
@@ -64,45 +26,11 @@ def _source(trace_endpoints: dict[str, object] | None = None) -> TelemetrySource
     )
 
 
-@pytest.mark.asyncio
-async def test_query_traces_sends_operation_and_caps_limit() -> None:
-    seen: dict[str, str] = {}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen.update(dict(request.url.params))
-        return httpx.Response(
-            200,
-            json={"data": [{"traceID": f"trace-{index}"} for index in range(105)]},
-        )
-
-    client = TargetTelemetryClient(
-        source=_source({"test-hotel-reservation": {
-            "backend": "jaeger",
-            "url": "http://jaeger:16686",
-        }}),
-        namespace="test-hotel-reservation",
-        transport=httpx.MockTransport(handler),
-    )
-
-    traces = await client.query_traces(
-        "frontend", operation="GET /hotels", start="1000000", end="2000000", limit=500
-    )
-
-    assert seen == {
-        "service": "frontend",
-        "operation": "GET /hotels",
-        "start": "1000000",
-        "end": "2000000",
-        "limit": "100",
-    }
-    assert len(traces) == 100
-
-
 def test_telemetry_factory_caches_clients_by_source_and_namespace() -> None:
     source = _source(
         {
-            "namespace-a": {"backend": "jaeger", "url": "http://jaeger-a:16686"},
-            "namespace-b": {"backend": "jaeger", "url": "http://jaeger-b:16686"},
+            "namespace-a": {"backend": "tempo", "application_id": "app", "environment": "test", "url": "http://tempo-a:3200"},
+            "namespace-b": {"backend": "tempo", "application_id": "app", "environment": "test", "url": "http://tempo-b:3200"},
         }
     )
     other_source = TelemetrySource.model_validate(
@@ -123,13 +51,13 @@ def test_telemetry_factory_caches_clients_by_source_and_namespace() -> None:
 
 def test_trace_endpoint_and_namespace_map_are_immutable() -> None:
     source = _source({"namespace-a": {
-        "backend": "jaeger",
-        "url": "http://jaeger-a:16686",
+        "backend": "tempo", "application_id": "app", "environment": "test",
+        "url": "http://tempo-a:3200",
     }})
     endpoint = source.trace_endpoints["namespace-a"]
 
     with pytest.raises(ValidationError):
-        endpoint.url = "http://other-jaeger:16686"
+        endpoint.url = "http://other-tempo:3200"
     with pytest.raises(TypeError, match="immutable"):
         source.trace_endpoints["namespace-b"] = endpoint
 
@@ -146,8 +74,8 @@ async def test_resolved_target_context_exposes_its_namespace_trace_endpoint() ->
         "hotel-reservation"
     )
 
-    assert context.trace_endpoint.backend == "jaeger"
-    assert str(context.trace_endpoint.url) == "http://host.docker.internal:32003/"
+    assert context.trace_endpoint.backend == "tempo"
+    assert str(context.trace_endpoint.url) == "http://tempo:3200/"
     assert context.telemetry_source.trace_endpoint == context.trace_endpoint
     trace_tool = QueryTargetTracesTool(context)
     assert trace_tool.client.namespace == context.namespace
@@ -176,7 +104,7 @@ async def test_namespace_without_mapping_does_not_reuse_unscoped_endpoint_ref() 
     source = SimpleNamespace(
         source_id="test-source",
         trace_endpoints={},
-        trace_endpoint=SimpleNamespace(backend="jaeger", url="http://jaeger-other:16686"),
+        trace_endpoint=SimpleNamespace(backend="tempo", url="http://tempo-other:3200"),
     )
     client = TargetTelemetryClient(
         source=source,
@@ -189,48 +117,6 @@ async def test_namespace_without_mapping_does_not_reuse_unscoped_endpoint_ref() 
     assert requested is False
     assert result.traces == ()
     assert result.unavailable_reason == "trace_endpoint_not_configured"
-
-
-@pytest.mark.parametrize(
-    ("response", "reason"),
-    [
-        (httpx.Response(503), "trace_http_status_503"),
-        (httpx.Response(200, content=b"not-json"), "trace_invalid_json"),
-        (httpx.Response(200, json={"data": {}}), "trace_malformed_payload"),
-    ],
-)
-@pytest.mark.asyncio
-async def test_unusable_jaeger_responses_are_reported_unavailable(
-    response: httpx.Response,
-    reason: str,
-) -> None:
-    client = TargetTelemetryClient(
-        source=_source({"ns": {"backend": "jaeger", "url": "http://jaeger:16686"}}),
-        namespace="ns",
-        transport=httpx.MockTransport(lambda request: response),
-    )
-
-    result = await client.query_traces_result("frontend")
-
-    assert result.traces == ()
-    assert result.unavailable_reason == reason
-
-
-@pytest.mark.asyncio
-async def test_jaeger_timeout_is_reported_unavailable() -> None:
-    def timeout(request: httpx.Request) -> httpx.Response:
-        raise httpx.ReadTimeout("Jaeger request timed out", request=request)
-
-    client = TargetTelemetryClient(
-        source=_source({"ns": {"backend": "jaeger", "url": "http://jaeger:16686"}}),
-        namespace="ns",
-        transport=httpx.MockTransport(timeout),
-    )
-
-    result = await client.query_traces_result("frontend")
-
-    assert result.traces == ()
-    assert result.unavailable_reason == "trace_timeout"
 
 
 @pytest.mark.asyncio

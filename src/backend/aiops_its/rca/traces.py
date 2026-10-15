@@ -9,85 +9,18 @@ can cite where the failure originated rather than its callers.
 
 from __future__ import annotations
 
-import base64
-import binascii
 import hashlib
-import string
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 from datetime import datetime
-from typing import Any
 
 import httpx
 
+from aiops_its.telemetry.tempo import SpanSummary, TempoClient, parse_otlp_trace
 from aiops_its.platform_kernel.config import settings
 from aiops_its.rca.evidence import EvidenceItem, redact_sensitive_text, sanitize_identifier
 
 MAX_TRACE_EXCERPT_BYTES = 2048
 MAX_SPAN_LINES = 8
-_HEX = set(string.hexdigits)
-
-
-@dataclass(frozen=True)
-class SpanSummary:
-    trace_id: str
-    span_id: str
-    parent_span_id: str | None
-    service: str
-    name: str
-    duration_ms: float
-    error: bool
-    status_message: str
-
-
-def _hex_id(value: Any, size: int) -> str | None:
-    text = str(value or "").strip()
-    if not text:
-        return None
-    if len(text) == size * 2 and set(text) <= _HEX:
-        return text.lower()
-    try:
-        raw = base64.b64decode(text, validate=True)
-    except (binascii.Error, ValueError):
-        return None
-    return raw.hex() if len(raw) == size else None
-
-
-def _service(resource: Any) -> str:
-    for attr in (resource or {}).get("attributes") or []:
-        if attr.get("key") == "service.name":
-            return str((attr.get("value") or {}).get("stringValue") or "unknown")
-    return "unknown"
-
-
-def parse_otlp_trace(payload: Any, trace_id: str) -> list[SpanSummary]:
-    spans: list[SpanSummary] = []
-    for batch in (payload or {}).get("batches") or []:
-        service = _service(batch.get("resource"))
-        scopes = batch.get("scopeSpans") or batch.get("instrumentationLibrarySpans") or []
-        for scope in scopes:
-            for span in scope.get("spans") or []:
-                span_id = _hex_id(span.get("spanId"), 8)
-                try:
-                    start = int(span.get("startTimeUnixNano"))
-                    end = int(span.get("endTimeUnixNano"))
-                except (TypeError, ValueError):
-                    continue
-                if span_id is None or end < start:
-                    continue
-                status = span.get("status") or {}
-                spans.append(
-                    SpanSummary(
-                        trace_id=trace_id,
-                        span_id=span_id,
-                        parent_span_id=_hex_id(span.get("parentSpanId"), 8),
-                        service=service,
-                        name=str(span.get("name") or "unknown"),
-                        duration_ms=(end - start) / 1_000_000,
-                        error=status.get("code") in ("STATUS_CODE_ERROR", 2),
-                        status_message=str(status.get("message") or ""),
-                    )
-                )
-    return spans
 
 
 def summarize_trace(spans: list[SpanSummary], slow_ms: int = 500) -> str:
@@ -126,41 +59,74 @@ class TempoEvidenceClient:
         self.slow_ms = slow_ms
         self.timeout_seconds = timeout_seconds
 
-    async def collect(self, service: str, start: datetime, end: datetime) -> list[EvidenceItem]:
+    async def query(self, scope, start: datetime, end: datetime):
+        from aiops_its.agent.gala.providers import TargetTraceProvider
+
+        return await TargetTraceProvider(transport=self.transport).query(scope, start, end)
+
+    async def collect(self, service: str, start: datetime, end: datetime, *, scope=None) -> list[EvidenceItem]:
         svc = sanitize_identifier(service)
         query = '{ resource.service.name = "%s" && (status = error || duration > %dms) }' % (svc, self.slow_ms)
-        kwargs: dict[str, Any] = {"timeout": self.timeout_seconds}
-        if self.transport is not None:
-            kwargs["transport"] = self.transport
+        traces = await TempoClient(
+            self.base_url, transport=self.transport, timeout_seconds=self.timeout_seconds,
+        ).search(svc, start, end, limit=self.max_traces, slow_ms=self.slow_ms, **(scope or {}))
         items: list[EvidenceItem] = []
-        async with httpx.AsyncClient(**kwargs) as client:
-            search = await client.get(
-                f"{self.base_url}/api/search",
-                params={"q": query, "start": int(start.timestamp()), "end": int(end.timestamp()), "limit": self.max_traces},
+        for payload in traces:
+            trace_id = payload["traceID"]
+            spans = parse_otlp_trace(payload, trace_id)
+            excerpt = redact_sensitive_text(summarize_trace(spans, self.slow_ms)).encode()[:MAX_TRACE_EXCERPT_BYTES].decode(
+                errors="ignore"
             )
-            search.raise_for_status()
-            for hit in (search.json().get("traces") or [])[: self.max_traces]:
-                trace_id = _hex_id(hit.get("traceID"), 16) or str(hit.get("traceID") or "")
-                if not trace_id:
-                    continue
-                response = await client.get(f"{self.base_url}/api/traces/{trace_id}")
-                response.raise_for_status()
-                spans = parse_otlp_trace(response.json(), trace_id)
-                if not spans:
-                    continue
-                excerpt = redact_sensitive_text(summarize_trace(spans, self.slow_ms)).encode()[:MAX_TRACE_EXCERPT_BYTES].decode(
-                    errors="ignore"
+            items.append(
+                EvidenceItem(
+                    id=f"ev-trace-{svc}-{trace_id}",
+                    type="TRACE",
+                    query_template_id="tempo_error_or_slow_traces",
+                    parameters={"service": svc, "trace_id": trace_id, "query": query, **(scope or {})},
+                    time_range={"start": start.isoformat(), "end": end.isoformat()},
+                    checksum=hashlib.sha256(excerpt.encode()).hexdigest(),
+                    redacted_excerpt=excerpt,
+                    parsed=[{**asdict(span), "started_at": span.started_at.isoformat(), "source": "tempo"} for span in spans[:20]],
                 )
-                items.append(
-                    EvidenceItem(
-                        id=f"ev-trace-{svc}-{trace_id[:16]}",
-                        type="TRACE",
-                        query_template_id="tempo_error_or_slow_traces",
-                        parameters={"service": svc, "trace_id": trace_id, "query": query},
-                        time_range={"start": start.isoformat(), "end": end.isoformat()},
-                        checksum=hashlib.sha256(excerpt.encode()).hexdigest(),
-                        redacted_excerpt=excerpt,
-                        parsed=[asdict(span) for span in spans[:20]],
-                    )
-                )
+            )
         return items
+
+    async def collect_for_alert(self, alert, start: datetime, end: datetime) -> list[EvidenceItem]:
+        from aiops_its.lab.application_catalog import load_configured_application_catalog
+        from aiops_its.rca.service_registry import load_configured_service_registry
+
+        registry = load_configured_service_registry()
+        context = registry.resolve(
+            alert.service, alert.environment, alert.labels,
+        )
+        catalog = load_configured_application_catalog()
+        source_id = alert.labels.get("telemetry_source")
+        if not source_id:
+            applications = {app.application_id: app for app in catalog.list_applications()}
+            descriptor = applications.get(context.application_id)
+            if descriptor is not None:
+                source_id = descriptor.telemetry_source
+            elif context.application_id == "aiops-its-local":
+                source_id = "vietops-local"
+            else:
+                raise ValueError("trace_endpoint_not_configured")
+        source = catalog.telemetry_sources.get(source_id)
+        namespace = alert.labels.get("namespace") or context.metadata.get("namespace")
+        # Local applications also have a catalogue-owned namespace.
+        if not namespace:
+            app = registry.applications.get(context.application_id)
+            if app and len(app.namespaces) == 1:
+                namespace = app.namespaces[0]
+        endpoint = source.trace_endpoints.get(namespace)
+        if endpoint is None or endpoint.backend != "tempo":
+            raise ValueError("trace_endpoint_not_configured")
+        if (endpoint.application_id, endpoint.environment) != (context.application_id, alert.environment):
+            raise ValueError("trace_scope_mismatch")
+        return await TempoEvidenceClient(
+            str(endpoint.url), transport=self.transport, max_traces=self.max_traces,
+            slow_ms=self.slow_ms, timeout_seconds=self.timeout_seconds,
+        ).collect(alert.service, start, end, scope={
+            "application_id": endpoint.application_id, "environment": endpoint.environment,
+            "namespace": namespace,
+            "service_aliases": next((s.aliases for s in registry.applications[context.application_id].services if s.matches(alert.service)), ()),
+        })

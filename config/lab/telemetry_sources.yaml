@@ -4,6 +4,12 @@ sources:
     alertmanager_url: http://alertmanager:9093
     loki_url: http://loki:3100
     cluster: kind-kind
+    trace_endpoints:
+      development:
+        backend: tempo
+        url: http://tempo:3200
+        application_id: aiops-its-local
+        environment: development
   - source_id: aiopslab-cluster
     prometheus_url: http://host.docker.internal:32000
     alertmanager_url: http://host.docker.internal:32001
@@ -11,8 +17,12 @@ sources:
     cluster: kind-kind
     trace_endpoints:
       test-hotel-reservation:
-        backend: jaeger
-        url: http://host.docker.internal:32003
+        backend: tempo
+        url: http://tempo:3200
+        application_id: hotel-reservation
+        environment: benchmark
       test-social-network:
-        backend: jaeger
-        url: http://host.docker.internal:32004
+        backend: tempo
+        url: http://tempo:3200
+        application_id: social-network
+        environment: benchmark
