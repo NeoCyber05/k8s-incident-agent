@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any
 from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field
+from aiops_its.lab.application_catalog import TraceEndpoint as TraceEndpointRef
 
 
 class TargetNotFoundError(KeyError):
@@ -22,12 +23,6 @@ class TargetEndpoint(BaseModel):
     gateway_port: int | None = Field(default=None, ge=1, le=65535)
     ready: bool = True
     url: str | None = None
-
-
-class TraceEndpointRef(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-    backend: Literal["jaeger"]
-    url: AnyHttpUrl
 
 
 class TelemetrySourceRef(BaseModel):

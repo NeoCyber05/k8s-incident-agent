@@ -35,7 +35,7 @@ def _edge(
     caller: str,
     callee: str,
     *,
-    source: str = "jaeger",
+    source: str = "tempo",
     age_seconds: int = 0,
     propagates_failure: bool = True,
     causal_claim_allowed: bool = True,
@@ -80,7 +80,7 @@ def test_stale_and_registry_edges_cannot_claim_observed_propagation() -> None:
     now = datetime(2026, 9, 23, 10, 0, 0, tzinfo=timezone.utc)
 
     edges = [
-        _edge("a", "b", source="jaeger", age_seconds=301),
+        _edge("a", "b", source="tempo", age_seconds=301),
         _edge("a", "c", source="registry", age_seconds=0, causal_claim_allowed=False),
     ]
     graph = builder.merge(edges, reference_time=now)
@@ -115,7 +115,7 @@ def test_topology_builder_builds_from_snapshot_traces_and_registry() -> None:
         started_at=now,
         duration_ms=50.0,
         error=False,
-        evidence_id="jaeger:t1:s1",
+        evidence_id="tempo:t1:s1",
     )
     span_child = TraceSpan(
         trace_id="t1",
@@ -126,7 +126,7 @@ def test_topology_builder_builds_from_snapshot_traces_and_registry() -> None:
         started_at=now + timedelta(milliseconds=5),
         duration_ms=20.0,
         error=True,
-        evidence_id="jaeger:t1:s2",
+        evidence_id="tempo:t1:s2",
     )
 
     registry_edge = _edge("frontend", "auth", source="registry", age_seconds=0, causal_claim_allowed=False)
@@ -152,9 +152,9 @@ def test_topology_builder_builds_from_snapshot_traces_and_registry() -> None:
     graph = builder.build(snapshot)
 
     assert len(graph.nodes) >= 3
-    # Jaeger trace should have created observed edge frontend -> geo
-    jaeger_edge = next((e for e in graph.traversable_edges if e.source == "jaeger"), None)
-    assert jaeger_edge is not None
-    assert jaeger_edge.caller.service_name == "frontend"
-    assert jaeger_edge.callee.service_name == "geo"
-    assert jaeger_edge.propagates_failure is True  # child span had error=True
+    # Tempo trace should have created observed edge frontend -> geo
+    tempo_edge = next((e for e in graph.traversable_edges if e.source == "tempo"), None)
+    assert tempo_edge is not None
+    assert tempo_edge.caller.service_name == "frontend"
+    assert tempo_edge.callee.service_name == "geo"
+    assert tempo_edge.propagates_failure is True  # child span had error=True

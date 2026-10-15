@@ -35,7 +35,7 @@ def _span(name: str, duration: float = 10.0, span_id: str = "s1") -> TraceSpan:
         started_at=datetime(2026, 9, 23, 10, 0, 0, tzinfo=timezone.utc),
         duration_ms=duration,
         error=False,
-        evidence_id=f"jaeger:t1:{span_id}",
+        evidence_id=f"tempo:t1:{span_id}",
     )
 
 
@@ -43,7 +43,7 @@ def _edge(caller: str, callee: str) -> EdgeObservation:
     return EdgeObservation(
         caller=_key(caller),
         callee=_key(callee),
-        source="jaeger",
+        source="tempo",
         observed_at=datetime(2026, 9, 23, 10, 0, 0, tzinfo=timezone.utc),
         call_count=10,
         error_count=0,
@@ -240,7 +240,7 @@ def test_strix_quality_gate() -> None:
         started_at=datetime(2026, 9, 23, 10, 0, 0, tzinfo=timezone.utc),
         duration_ms=10.0,
         error=False,
-        evidence_id="jaeger:t1:s1",
+        evidence_id="tempo:t1:s1",
     )
     span_late = TraceSpan(
         trace_id="t1",
@@ -251,7 +251,7 @@ def test_strix_quality_gate() -> None:
         started_at=datetime(2026, 9, 23, 10, 15, 0, tzinfo=timezone.utc),  # 900s > 600s
         duration_ms=10.0,
         error=False,
-        evidence_id="jaeger:t1:s2",
+        evidence_id="tempo:t1:s2",
     )
     spans_time = (span_start, span_late) * 3  # 6 spans
     snap_time = IncidentSnapshot(
@@ -301,3 +301,10 @@ def test_strix_quality_gate() -> None:
     graph_no_edge = DependencyGraph(nodes=(_key("service-x"),), edges=(), traversable_edges=(), context_edges=())
     res_no_rel = ranker.rank(snap_no_rel, graph_no_edge)
     assert res_no_rel.status == "insufficient_data"
+
+
+def test_competition_ranks_share_rank_on_ties() -> None:
+    from aiops_its.agent.gala.strix import _competition_ranks
+
+    ranks = _competition_ranks({_key("a"): 1.0, _key("b"): 3.0, _key("c"): 3.0, _key("d"): 0.5})
+    assert ranks == {_key("b"): 1, _key("c"): 1, _key("a"): 3, _key("d"): 4}

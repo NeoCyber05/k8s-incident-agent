@@ -70,8 +70,11 @@ class FrozenModel(BaseModel):
 
 
 class TraceEndpoint(FrozenModel):
-    backend: Literal["jaeger"]
+    backend: Literal["tempo"]
     url: AnyHttpUrl
+    application_id: IdentifierString
+    environment: IdentifierString
+
 
 
 class FrozenTraceEndpointMap(dict[str, TraceEndpoint]):

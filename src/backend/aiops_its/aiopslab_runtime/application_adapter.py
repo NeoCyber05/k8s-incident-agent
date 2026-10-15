@@ -5,6 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from pathlib import Path
+import subprocess
+import yaml
 import urllib.request
 from datetime import datetime, timezone
 from typing import Any, Protocol, runtime_checkable
@@ -227,6 +230,24 @@ class KubernetesApplicationAdapter:
         if not observation.is_ready:
             if hasattr(app, "deploy"):
                 app.deploy()
+                self._restore_trace_receiver(spec)
 
         # 3. Return fresh observation
         return self._observe_sync(spec)
+
+    def _restore_trace_receiver(self, spec: LabApplication) -> None:
+        # Upstream app redeploys can restore their original tracing resources.
+        overlay = "hotel" if spec.application_id == "hotel-reservation" else "social"
+        path = Path(__file__).resolve().parents[4] / "infra/aiopslab/observation/tempo" / overlay
+        desired = next(doc["spec"] for doc in yaml.safe_load_all((path.parent / "base/collector.yaml").read_text())
+                       if doc.get("kind") == "Service" and doc["metadata"]["name"] == "jaeger")
+        patch = json.dumps([{"op": "replace", "path": f"/spec/{key}", "value": desired[key]} for key in ("selector", "ports")])
+        commands = [
+            ["kubectl", "apply", "-k", str(path)],
+            # Replace whole fields: Helm-owned selectors/ports survive an ordinary apply.
+            ["kubectl", "patch", "service", "jaeger", "-n", spec.namespace, "--type=json", "-p", patch],
+            ["kubectl", "rollout", "status", "deployment/tempo-collector", "-n", spec.namespace, "--timeout=60s"],
+            ["kubectl", "delete", "deployment", "jaeger", "-n", spec.namespace, "--ignore-not-found"],
+        ]
+        for command in commands:
+            subprocess.run(command, check=True, capture_output=True, text=True, timeout=75)

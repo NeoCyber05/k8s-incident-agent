@@ -17,7 +17,7 @@ from prometheus_client.core import GaugeMetricFamily, Metric
 from aiops_its.its.readings import FieldSnapshot
 from aiops_its.its.topology import Topology
 
-_DEVICE_LABELS = ["device_id", "device_type", "site", "cabinet_id", "switch_id"]
+_DEVICE_LABELS = ["device_id", "device_type", "device_family", "site", "cabinet_id", "switch_id"]
 _CAMERA_LABELS = ["device_id", "site", "cabinet_id"]
 _CABINET_LABELS = ["cabinet_id", "site"]
 _CUSTOM_LABELS = ["device_id", "device_type", "site", "cabinet_id", "metric"]
@@ -135,9 +135,11 @@ class FieldMetricsCollector:
         custom = GaugeMetricFamily(
             "its_device_metric", "Catalog-declared device metric (see its_device_metric_threshold).", labels=_CUSTOM_LABELS
         )
+        families = {node.id: node.family or "generic" for node in topology.devices()}
         for device in snapshot.devices:
             up.add_metric(
-                [device.device_id, device.device_type, device.site, device.cabinet_id, device.switch_id],
+                [device.device_id, device.device_type, families.get(device.device_id, "generic"),
+                 device.site, device.cabinet_id, device.switch_id],
                 1.0 if device.up else 0.0,
             )
             poe.add_metric(

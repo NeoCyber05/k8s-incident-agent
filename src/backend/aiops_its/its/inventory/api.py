@@ -81,6 +81,8 @@ class DeviceTypeBody(Strict):
     poe_watts: float = 0.0
     allowed_actions: list[str] = []
     metrics: list[MetricBody] = []
+    family: Literal["ip_camera", "signal_controller", "vms", "sensor", "generic"] | None = None
+    switch_loss_effect: Literal["down", "unreachable"] | None = None
 
 
 class SiteBody(Strict):

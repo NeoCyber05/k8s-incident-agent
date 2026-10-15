@@ -37,7 +37,7 @@ from .providers import (
     TopologyProvider,
     TraceBatch,
     TraceProvider,
-    parse_jaeger_traces,
+    parse_tempo_traces,
 )
 from .snapshot import (
     build_incident_snapshot,
@@ -48,7 +48,7 @@ from .topology import (
     TopologyBuilder,
     blast_radius,
     cause_neighbors,
-    extract_jaeger_edges,
+    extract_trace_edges,
     parse_istio_traffic,
     traverse,
 )
@@ -109,10 +109,10 @@ __all__ = [
     "compute_calibrated_confidence",
     "compute_content_digest",
     "derived_evidence_item",
-    "extract_jaeger_edges",
+    "extract_trace_edges",
     "fuse_rankings",
     "parse_istio_traffic",
-    "parse_jaeger_traces",
+    "parse_tempo_traces",
     "random_walk_with_restart",
     "run_gala_graph",
     "series_column_key",

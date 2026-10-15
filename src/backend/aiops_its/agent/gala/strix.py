@@ -187,22 +187,10 @@ class StrixRanker:
             factor = max(0.0, 1.0 - ratio)
             phi3_map[service] = total_latencies[service] * factor
 
-        # 4. Rank each valid feature descending, tie-breaking by canonical ServiceKey
-        rank_phi1: dict[ServiceKey, int] = {}
-        if phi1_map:
-            sorted_phi1 = sorted(phi1_map.keys(), key=lambda s: (-phi1_map[s], s))
-            for r, s in enumerate(sorted_phi1, start=1):
-                rank_phi1[s] = r
-
-        rank_phi2: dict[ServiceKey, int] = {}
-        sorted_phi2 = sorted(phi2_map.keys(), key=lambda s: (-phi2_map[s], s))
-        for r, s in enumerate(sorted_phi2, start=1):
-            rank_phi2[s] = r
-
-        rank_phi3: dict[ServiceKey, int] = {}
-        sorted_phi3 = sorted(phi3_map.keys(), key=lambda s: (-phi3_map[s], s))
-        for r, s in enumerate(sorted_phi3, start=1):
-            rank_phi3[s] = r
+        # 4. Rank each valid feature descending; equal values share a rank
+        rank_phi1 = _competition_ranks(phi1_map)
+        rank_phi2 = _competition_ranks(phi2_map)
+        rank_phi3 = _competition_ranks(phi3_map)
 
         # 5. Compute RRF score
         epsilon = self.config.rrf_epsilon
@@ -268,6 +256,14 @@ class StrixRanker:
                 "graph_orientation": "caller_to_callee",
             },
         )
+
+
+def _competition_ranks(values: dict[ServiceKey, float]) -> dict[ServiceKey, int]:
+    """Descending "1224" ranks: a tie broken by name would let RRF favour alphabetical order."""
+    first_rank: dict[float, int] = {}
+    for rank, value in enumerate(sorted(values.values(), reverse=True), start=1):
+        first_rank.setdefault(value, rank)
+    return {service: first_rank[value] for service, value in values.items()}
 
 
 __all__ = ["StrixRanker", "validate_trace_quality"]

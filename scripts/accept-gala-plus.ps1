@@ -1,6 +1,6 @@
 # scripts/accept-gala-plus.ps1
 # Strict Live Acceptance Orchestrator for GALA+ (RCA_ENGINE=gala_plus) Graph-Augmented RCA
-# Consumes real Prometheus, Loki, Jaeger, and Alertmanager data without fixture/stub bypass.
+# Consumes real Prometheus, Loki, Tempo, and Alertmanager data without fixture/stub bypass.
 
 [CmdletBinding()]
 param (
@@ -32,13 +32,11 @@ Write-Host "=========================================================="
 # ----------------------------------------------------------------------
 # Step 1: Preflight Health & Readiness Checks
 # ----------------------------------------------------------------------
-$jaegerUrl = if ($Application -eq "hotel-reservation") { "http://localhost:32003/api/services" } else { "http://localhost:32004/api/services" }
-
 $required = @(
     "http://localhost:8000/health",
     "http://localhost:32000/-/ready",
     "http://localhost:32001/-/ready",
-    $jaegerUrl
+    "http://localhost:3200/ready"
 )
 
 Write-Host "[Preflight] Checking endpoint availability..."

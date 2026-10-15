@@ -41,9 +41,9 @@ tests:
   - name: camera offline waits longer than the cabinet rule
     interval: 5s
     input_series:
-      - series: 'its_device_up{device_id="CAM-01",device_type="camera",cabinet_id="CB-01",switch_id="SW-01",site="nga-tu-so",job="its-devices",instance="its-simulator:9105"}'
+      - series: 'its_device_up{device_id="CAM-01",device_type="camera",device_family="ip_camera",cabinet_id="CB-01",switch_id="SW-01",site="nga-tu-so",job="its-devices",instance="its-simulator:9105"}'
         values: '1 0x20'
-      - series: 'its_device_up{device_id="IOT-01",device_type="sensor",cabinet_id="CB-01",switch_id="SW-01",site="nga-tu-so",job="its-devices",instance="its-simulator:9105"}'
+      - series: 'its_device_up{device_id="IOT-01",device_type="sensor",device_family="sensor",cabinet_id="CB-01",switch_id="SW-01",site="nga-tu-so",job="its-devices",instance="its-simulator:9105"}'
         values: '1x20'
     alert_rule_test:
       - eval_time: 30s
@@ -64,6 +64,7 @@ tests:
               log_type: its_device_json
               device_id: CAM-01
               device_type: camera
+              device_family: ip_camera
               cabinet_id: CB-01
               switch_id: SW-01
               site: nga-tu-so
@@ -75,6 +76,86 @@ tests:
       - eval_time: 40s
         alertname: ITSDeviceOffline
         exp_alerts: []
+
+  - name: offline rules select camera and other families across device types
+    interval: 5s
+    input_series:
+      - series: 'its_device_up{device_id="TRAFFIC_CAMERA-01",device_type="traffic_camera",device_family="ip_camera",cabinet_id="CB-01",switch_id="SW-01",site="nga-tu-so",job="its-devices",instance="its-simulator:9105"}'
+        values: '1 0x20'
+      - series: 'its_device_up{device_id="ANPR-01",device_type="anpr_camera",device_family="ip_camera",cabinet_id="CB-01",switch_id="SW-01",site="nga-tu-so",job="its-devices",instance="its-simulator:9105"}'
+        values: '1 0x20'
+      - series: 'its_device_up{device_id="TSC-01",device_type="controller",device_family="signal_controller",cabinet_id="CB-01",switch_id="SW-01",site="nga-tu-so",job="its-devices",instance="its-simulator:9105"}'
+        values: '1 0x20'
+    alert_rule_test:
+      - eval_time: 40s
+        alertname: ITSCameraOffline
+        exp_alerts:
+          - exp_labels:
+              alertname: ITSCameraOffline
+              severity: critical
+              domain: its
+              application_id: its-traffic-network
+              service: TRAFFIC_CAMERA-01
+              environment: development
+              scope_type: camera
+              signal_family: its_camera_availability
+              log_type: its_device_json
+              device_id: TRAFFIC_CAMERA-01
+              device_type: traffic_camera
+              device_family: ip_camera
+              cabinet_id: CB-01
+              switch_id: SW-01
+              site: nga-tu-so
+              job: its-devices
+              instance: its-simulator:9105
+            exp_annotations:
+              summary: "Camera TRAFFIC_CAMERA-01 mất tín hiệu RTSP/Ping"
+              runbook_hint: check_camera_poe_and_cable
+          - exp_labels:
+              alertname: ITSCameraOffline
+              severity: critical
+              domain: its
+              application_id: its-traffic-network
+              service: ANPR-01
+              environment: development
+              scope_type: camera
+              signal_family: its_camera_availability
+              log_type: its_device_json
+              device_id: ANPR-01
+              device_type: anpr_camera
+              device_family: ip_camera
+              cabinet_id: CB-01
+              switch_id: SW-01
+              site: nga-tu-so
+              job: its-devices
+              instance: its-simulator:9105
+            exp_annotations:
+              summary: "Camera ANPR-01 mất tín hiệu RTSP/Ping"
+              runbook_hint: check_camera_poe_and_cable
+      - eval_time: 40s
+        alertname: ITSDeviceOffline
+        exp_alerts:
+          - exp_labels:
+              alertname: ITSDeviceOffline
+              severity: warning
+              domain: its
+              application_id: its-traffic-network
+              service: TSC-01
+              environment: development
+              scope_type: device
+              signal_family: its_camera_availability
+              log_type: its_device_json
+              device_id: TSC-01
+              device_type: controller
+              device_family: signal_controller
+              cabinet_id: CB-01
+              switch_id: SW-01
+              site: nga-tu-so
+              job: its-devices
+              instance: its-simulator:9105
+            exp_annotations:
+              summary: "Thiết bị TSC-01 (controller) không phản hồi"
+              runbook_hint: check_device_poe_and_cable
 
   - name: overheating warning then critical
     interval: 5s

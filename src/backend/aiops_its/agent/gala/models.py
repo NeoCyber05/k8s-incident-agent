@@ -95,6 +95,8 @@ class TraceSpan:
     duration_ms: float
     error: bool
     evidence_id: str
+    kind: str = "unspecified"
+    source: Literal["tempo", "its_probe"] = "tempo"
 
     def __post_init__(self) -> None:
         if not math.isfinite(self.duration_ms) or self.duration_ms < 0:
@@ -118,7 +120,7 @@ class LogRecord:
 class EdgeObservation:
     caller: ServiceKey
     callee: ServiceKey
-    source: Literal["istio", "jaeger", "registry", "fcadl"]
+    source: Literal["istio", "tempo", "registry", "fcadl"]
     observed_at: datetime
     call_count: int
     error_count: int

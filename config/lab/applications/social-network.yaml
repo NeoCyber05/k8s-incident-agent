@@ -40,6 +40,7 @@ health:
     - text-service
 services:
   - service_id: nginx-thrift
+    aliases: [nginx-web-server]
   - service_id: user-service
   - service_id: compose-post-service
   - service_id: post-storage-service

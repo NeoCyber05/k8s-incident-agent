@@ -89,6 +89,24 @@ def test_unfiltered_collector_keeps_legacy_behaviour():
     assert 'its_device_info{device_id="CAM-01"' in text
 
 
+def test_device_up_carries_catalog_family_in_metric_label_order():
+    from aiops_its.its.topology import default_topology_path, load_topology
+
+    topology = load_topology(default_topology_path())
+    collector = FieldMetricsCollector(topology, "its-simulator")
+    collector.update(FieldSimulator(topology, seed=1).snapshot(now=0))
+
+    up = next(metric for metric in collector.collect() if metric.name == "its_device_up")
+    assert list(up.samples[0].labels) == [
+        "device_id", "device_type", "device_family", "site", "cabinet_id", "switch_id"
+    ]
+    samples = {sample.labels["device_id"]: sample.labels for sample in up.samples}
+    assert samples["CAM-01"]["device_family"] == "ip_camera"
+    assert samples["TRAFFIC_CAMERA-01"]["device_family"] == "ip_camera"
+    assert samples["ANPR-01"]["device_family"] == "ip_camera"
+    assert samples["TSC-01"]["device_family"] == "signal_controller"
+
+
 def test_cabinet_reading_from_dict_defaults_to_reachable():
     snapshot = FieldSnapshot.from_dict(
         {

@@ -33,11 +33,12 @@ def build_synthesis_prompt(
     bundle: DiagnosticBundle,
 ) -> list[dict[str, str]]:
     """Build structured synthesis prompt from investigation memory and primary bundle."""
+    schema_json = json.dumps(SynthesisOutput.model_json_schema(), indent=2)
     system_content = (
         "You are an AIOps Root Cause Synthesizer.\n"
         "Synthesize the investigated service findings into a definitive root cause diagnosis.\n"
         "Cite ONLY verified evidence IDs present in the investigation memory.\n"
-        "Return structured JSON matching the SynthesisOutput schema.\n"
+        f"Return structured JSON matching this schema:\n{schema_json}\n"
         "Do NOT hallucinate evidence citations or exceed length limits."
     )
 
@@ -346,6 +347,7 @@ def build_direct_synthesis_prompt(
     allowed_evidence = sorted(set(bundle.evidence_ids) | set(bundle.supporting_evidence_ids))
     allowed_evidence = [e for e in allowed_evidence if not e.startswith("ev-gala-localization-")]
 
+    schema_json = json.dumps(DirectSynthesisOutput.model_json_schema(), indent=2)
     system_content = (
         "You are an expert AIOps Incident Diagnosis Synthesizer.\n"
         "You perform 1-Shot Root Cause Analysis across the Top-3 candidate services using a Shared Diagnostic Bundle.\n"
@@ -358,7 +360,7 @@ def build_direct_synthesis_prompt(
         "- The root cause service MUST be one of the Top-3 candidates.\n"
         "- Every link in causal_chain MUST have at least one valid evidence ID proving the causal hop.\n"
         "- Runbook evidence IDs (ev-runbook-*) may ONLY be cited in suggested_actions, NEVER in root_causes or causal_chain.\n"
-        "Return structured JSON matching the DirectSynthesisOutput schema."
+        f"Return structured JSON matching this schema:\n{schema_json}"
     )
 
     payload = {

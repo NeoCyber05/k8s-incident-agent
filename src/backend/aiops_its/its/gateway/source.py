@@ -179,7 +179,7 @@ class RealDeviceSource:
                     detail[key] = mqtt_state.telemetry[key]
 
         fields: dict[str, Any] = {}
-        if node.device_type == "camera":
+        if node.family == "ip_camera":
             baseline = _float(attributes.get("baseline_bitrate_kbps"))
             if baseline is not None:
                 fields["baseline_bitrate_kbps"] = baseline

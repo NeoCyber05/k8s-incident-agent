@@ -16,6 +16,11 @@ from aiops_its.its.field_client import FIELD_ACTIONS
 
 Direction = Literal["above", "below"]
 MetricLevel = Literal["ok", "warning", "critical"]
+DeviceFamily = Literal["ip_camera", "signal_controller", "vms", "sensor", "generic"]
+DEVICE_FAMILIES: tuple[str, ...] = ("ip_camera", "signal_controller", "vms", "sensor", "generic")
+# PoE devices lose power on switch failure; separately powered devices lose backhaul.
+FailureEffect = Literal["down", "unreachable"]
+FAILURE_EFFECTS: tuple[str, ...] = ("down", "unreachable")
 
 _CODE_RE = re.compile(r"^[a-z][a-z0-9_]{1,31}$")
 _METRIC_KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
@@ -105,6 +110,8 @@ class DeviceTypeSpec:
     allowed_actions: tuple[str, ...]
     metrics: tuple[MetricSpec, ...]
     builtin: bool
+    family: DeviceFamily = "generic"
+    switch_loss_effect: FailureEffect = "down"
 
     def metric(self, key: str) -> MetricSpec | None:
         return next((metric for metric in self.metrics if metric.key == key), None)
@@ -117,6 +124,8 @@ class DeviceTypeSpec:
             "poe_watts": self.poe_watts,
             "allowed_actions": list(self.allowed_actions),
             "metrics": [metric.as_dict() for metric in self.metrics],
+            "family": self.family,
+            "switch_loss_effect": self.switch_loss_effect,
         }
 
     def as_public_dict(self) -> dict[str, Any]:
@@ -194,6 +203,16 @@ def _device_type(code: str, raw: Any) -> DeviceTypeSpec:
     keys = [metric.key for metric in metrics]
     if len(keys) != len(set(keys)):
         raise TopologyConfigurationError(f"device type {code}: duplicate metric key")
+    family = raw.get("family")
+    if family is None:
+        family = "ip_camera" if code == "camera" else "generic"
+    if family not in DEVICE_FAMILIES:
+        raise TopologyConfigurationError(f"device type {code}: family must be one of {list(DEVICE_FAMILIES)}")
+    effect = raw.get("switch_loss_effect")
+    if effect is None:
+        effect = "down" if poe_watts > 0 else "unreachable"
+    if effect not in FAILURE_EFFECTS:
+        raise TopologyConfigurationError(f"device type {code}: switch_loss_effect must be 'down' or 'unreachable'")
     return DeviceTypeSpec(
         code=code,
         label_vi=str(raw.get("label_vi") or code),
@@ -202,6 +221,8 @@ def _device_type(code: str, raw: Any) -> DeviceTypeSpec:
         allowed_actions=tuple(sorted(set(actions))),
         metrics=metrics,
         builtin=code in BUILTIN_TYPE_CODES,
+        family=family,
+        switch_loss_effect=effect,
     )
 
 

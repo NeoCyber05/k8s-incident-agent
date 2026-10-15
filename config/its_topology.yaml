@@ -1,11 +1,13 @@
 # ITS field topology: the single source of truth for simulator devices,
 # topology-aware incident correlation, blast radius and RCA context.
 #
-# Dependency model (child -> parent):
-#   device  -> switch   (data; PoE only for PoE-capable devices)
-#   switch  -> cabinet  (power)
-#   switch  -> uplink   (backhaul network)
-#   cabinet -> site, uplink -> site
+# Dependency model (child -> parent), each edge typed relation/effect-on-failure:
+#   device  -> switch   network; effect from device_types.<code>.switch_loss_effect
+#                       (default: down for PoE devices, else unreachable)
+#   device  -> cabinet  implicit power/down edge when switch_loss_effect=unreachable
+#   switch  -> cabinet  power/down
+#   switch  -> uplink   network/unreachable (devices keep running, centre loses sight)
+#   cabinet -> site, uplink -> site   contains
 # IDs are global across all node kinds.
 version: 1
 
@@ -22,6 +24,7 @@ device_types:
   anpr_camera:
     label_vi: "Camera nhận dạng biển số"
     icon: scan-line
+    family: ip_camera
     poe_watts: 12.0
     allowed_actions: [reboot_device, reset_poe_port]
     metrics:
@@ -30,6 +33,7 @@ device_types:
   sensor:
     label_vi: "Bộ đếm lưu lượng"
     icon: radio
+    family: sensor
     poe_watts: 3.5
     allowed_actions: [reboot_device, reset_poe_port]
     metrics:
@@ -39,6 +43,8 @@ device_types:
   controller:
     label_vi: "Tủ điều khiển đèn giao thông"
     icon: traffic-cone
+    family: signal_controller
+    switch_loss_effect: unreachable   # signal plan keeps running locally
     poe_watts: 0.0
     allowed_actions: [reboot_device]
     metrics:
@@ -47,6 +53,8 @@ device_types:
   vms:
     label_vi: "Biển báo điện tử VMS"
     icon: signpost
+    family: vms
+    switch_loss_effect: unreachable
     poe_watts: 0.0
     allowed_actions: [reboot_device]
     metrics:
@@ -55,6 +63,7 @@ device_types:
   weather_station:
     label_vi: "Trạm khí tượng đường"
     icon: cloud-sun
+    family: sensor
     poe_watts: 6.0
     allowed_actions: [reboot_device]
     metrics:
@@ -63,6 +72,7 @@ device_types:
   speed_radar:
     label_vi: "Radar đo tốc độ"
     icon: gauge
+    family: sensor
     poe_watts: 10.0
     allowed_actions: [reboot_device, reset_poe_port]
     metrics:
@@ -71,6 +81,7 @@ device_types:
   traffic_camera:
     label_vi: Camera giao thông
     icon: cctv
+    family: ip_camera
     poe_watts: 12
     allowed_actions:
     - reboot_device
@@ -107,6 +118,7 @@ device_types:
   temperature_humidity:
     label_vi: Cảm biến nhiệt độ / độ ẩm
     icon: cloud-sun
+    family: sensor
     poe_watts: 0
     allowed_actions: []
     metrics:
@@ -171,6 +183,7 @@ device_types:
   water_level:
     label_vi: Cảm biến mực nước
     icon: gauge
+    family: sensor
     poe_watts: 0
     allowed_actions: []
     metrics:
@@ -193,6 +206,7 @@ device_types:
   water_flow:
     label_vi: Cảm biến dòng chảy nước
     icon: gauge
+    family: sensor
     poe_watts: 0
     allowed_actions: []
     metrics:
@@ -229,6 +243,7 @@ device_types:
   wind_sensor:
     label_vi: Cảm biến tốc độ / hướng gió
     icon: cloud-sun
+    family: sensor
     poe_watts: 0
     allowed_actions: []
     metrics:
@@ -265,6 +280,7 @@ device_types:
   rain_gauge:
     label_vi: Cảm biến lượng mưa
     icon: cloud-sun
+    family: sensor
     poe_watts: 0
     allowed_actions: []
     metrics:
@@ -287,6 +303,7 @@ device_types:
   visibility_sensor:
     label_vi: Cảm biến tầm nhìn
     icon: cloud-sun
+    family: sensor
     poe_watts: 0
     allowed_actions: []
     metrics:
@@ -309,6 +326,7 @@ device_types:
   air_quality:
     label_vi: Cảm biến chất lượng không khí
     icon: radio
+    family: sensor
     poe_watts: 0
     allowed_actions: []
     metrics:
@@ -331,6 +349,7 @@ device_types:
   light_sensor:
     label_vi: Cảm biến ánh sáng
     icon: gauge
+    family: sensor
     poe_watts: 0
     allowed_actions: []
     metrics:

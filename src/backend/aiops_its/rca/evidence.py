@@ -1005,7 +1005,10 @@ class EvidenceCollector:
                     from aiops_its.rca.traces import TempoEvidenceClient
 
                     self.trace_client = TempoEvidenceClient()
-                items = await self.trace_client.collect(alert.service, start_time, end_time)
+                if hasattr(self.trace_client, "collect_for_alert"):
+                    items = await self.trace_client.collect_for_alert(alert, start_time, end_time)
+                else:
+                    items = await self.trace_client.collect(alert.service, start_time, end_time)
                 bundle.items.extend(items)
                 observe(tool, items)
             except Exception as ex:

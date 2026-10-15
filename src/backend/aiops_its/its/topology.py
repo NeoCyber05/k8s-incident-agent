@@ -17,10 +17,11 @@ from typing import Any, Literal
 
 import yaml
 
-from aiops_its.its.catalog import DeviceTypeSpec, TopologyConfigurationError, parse_device_types
+from aiops_its.its.catalog import DeviceTypeSpec, FailureEffect, TopologyConfigurationError, parse_device_types
 from aiops_its.platform_kernel.config import settings
 
 NodeKind = Literal["site", "uplink", "cabinet", "switch", "device"]
+EdgeRelation = Literal["contains", "power", "network"]
 DeviceType = str  # a code from the device-type catalog
 
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
@@ -90,12 +91,51 @@ class TopologyNode:
             data["type"] = self.type_spec.as_public_dict()
         return data
 
+    @property
+    def family(self) -> str | None:
+        """Catalog family for a device; infrastructure nodes have no family."""
+        return self.type_spec.family if self.type_spec is not None else None
+
+
+@dataclass(frozen=True)
+class TopologyEdge:
+    """The state a child suffers when its parent fails."""
+
+    parent: str
+    child: str
+    relation: EdgeRelation
+    effect: FailureEffect
+
+
+def _derive_edges(nodes: Mapping[str, TopologyNode]) -> tuple[TopologyEdge, ...]:
+    edges: list[TopologyEdge] = []
+    for node in nodes.values():
+        for parent_id in node.parents:
+            parent = nodes[parent_id]
+            if parent.kind == "site":
+                edges.append(TopologyEdge(parent_id, node.id, "contains", "down"))
+            elif parent.kind == "cabinet":
+                edges.append(TopologyEdge(parent_id, node.id, "power", "down"))
+            elif parent.kind == "uplink":
+                edges.append(TopologyEdge(parent_id, node.id, "network", "unreachable"))
+            elif parent.kind == "switch":
+                effect = node.type_spec.switch_loss_effect if node.type_spec is not None else "down"
+                edges.append(TopologyEdge(parent_id, node.id, "network", effect))
+                if effect == "unreachable":
+                    # This device has a separate power feed from the switch's cabinet.
+                    for cabinet_id in parent.parents:
+                        if nodes[cabinet_id].kind == "cabinet":
+                            edges.append(TopologyEdge(cabinet_id, node.id, "power", "down"))
+    return tuple(sorted(edges, key=lambda edge: (edge.child, edge.parent, edge.relation)))
+
 
 @dataclass(frozen=True)
 class BlastRadius:
     root_id: str
     root_kind: NodeKind
     devices: tuple[str, ...]
+    down_devices: tuple[str, ...]
+    unreachable_devices: tuple[str, ...]
     switches: tuple[str, ...]
     cabinets: tuple[str, ...]
     sites: tuple[str, ...]
@@ -106,6 +146,8 @@ class BlastRadius:
             "root_id": self.root_id,
             "root_kind": self.root_kind,
             "devices": list(self.devices),
+            "down_devices": list(self.down_devices),
+            "unreachable_devices": list(self.unreachable_devices),
             "switches": list(self.switches),
             "cabinets": list(self.cabinets),
             "sites": list(self.sites),
@@ -128,6 +170,15 @@ class Topology:
             for parent in node.parents:
                 children[parent].append(node.id)
         self._children = {key: tuple(sorted(value)) for key, value in children.items()}
+        self._edges = _derive_edges(self._nodes)
+        out_edges: dict[str, list[TopologyEdge]] = {node_id: [] for node_id in self._nodes}
+        for edge in self._edges:
+            out_edges[edge.parent].append(edge)
+        self._out_edges = {key: tuple(value) for key, value in out_edges.items()}
+        # Graph structure is immutable; inventory edits construct a new Topology.
+        # Keep caches on this instance so replaced graphs cannot reuse old paths.
+        self._ancestor_cache: dict[str, tuple[str, ...]] = {}
+        self._cabinet_cache: dict[str, str | None] = {}
 
     @property
     def device_types(self) -> dict[str, DeviceTypeSpec]:
@@ -188,6 +239,29 @@ class Topology:
 
     # -- traversal --------------------------------------------------------
 
+    def edges(self) -> tuple[TopologyEdge, ...]:
+        return self._edges
+
+    def impact(self, node_ids: str | Iterable[str]) -> dict[str, FailureEffect]:
+        """States reached by failures; down overrides unreachable on any path."""
+        roots = [node_ids] if isinstance(node_ids, str) else list(node_ids)
+        for root in roots:
+            self.node(root)
+        state: dict[str, FailureEffect] = {root: "down" for root in roots}
+        queue: deque[str] = deque(roots)
+        while queue:
+            current = queue.popleft()
+            for edge in self._out_edges[current]:
+                effect: FailureEffect = (
+                    "down" if state[current] == "down" and edge.effect == "down" else "unreachable"
+                )
+                previous = state.get(edge.child)
+                if previous == "down" or previous == effect:
+                    continue
+                state[edge.child] = effect
+                queue.append(edge.child)
+        return state
+
     def parents(self, node_id: str) -> tuple[str, ...]:
         return self.node(node_id).parents
 
@@ -197,7 +271,10 @@ class Topology:
 
     def ancestors(self, node_id: str) -> list[str]:
         """All upstream dependencies, nearest first (BFS order, deterministic)."""
-        return self._walk(node_id, self.parents)
+        if node_id not in self._ancestor_cache:
+            self._ancestor_cache[node_id] = tuple(self._walk(node_id, self.parents))
+        # Callers can mutate their result without changing subsequent traversals.
+        return list(self._ancestor_cache[node_id])
 
     def descendants(self, node_id: str) -> list[str]:
         """All downstream dependents, nearest first (BFS order, deterministic)."""
@@ -214,12 +291,17 @@ class Topology:
         return 1 + max(self.depth(parent) for parent in node.parents)
 
     def cabinet_of(self, node_id: str) -> str | None:
+        if node_id in self._cabinet_cache:
+            return self._cabinet_cache[node_id]
         node = self.node(node_id)
         if node.kind == "cabinet":
+            self._cabinet_cache[node_id] = node.id
             return node.id
         for ancestor in self.ancestors(node_id):
             if self._nodes[ancestor].kind == "cabinet":
+                self._cabinet_cache[node_id] = ancestor
                 return ancestor
+        self._cabinet_cache[node_id] = None
         return None
 
     def site_of(self, node_id: str) -> str:
@@ -246,10 +328,8 @@ class Topology:
         roots = [node_ids] if isinstance(node_ids, str) else list(node_ids)
         if not roots:
             raise ValueError("blast radius requires at least one node")
-        impacted: set[str] = set()
-        for root in roots:
-            impacted.add(root)
-            impacted.update(self.descendants(root))
+        states = self.impact(roots)
+        impacted = set(states)
         nodes = [self._nodes[node_id] for node_id in impacted]
 
         def ids(kind: NodeKind) -> tuple[str, ...]:
@@ -272,6 +352,10 @@ class Topology:
             root_id=",".join(sorted(roots)),
             root_kind=first.kind,
             devices=ids("device"),
+            down_devices=tuple(sorted(n.id for n in nodes if n.kind == "device" and states[n.id] == "down")),
+            unreachable_devices=tuple(
+                sorted(n.id for n in nodes if n.kind == "device" and states[n.id] == "unreachable")
+            ),
             switches=ids("switch"),
             cabinets=ids("cabinet"),
             sites=sites,
@@ -301,6 +385,14 @@ class Topology:
         if descendants:
             lines.append("Downstream dependents:")
             lines.extend(f"  - {_describe(self._nodes[item])}" for item in descendants)
+        states = self.impact(node_id)
+        down = sorted(key for key, value in states.items() if value == "down" and key != node_id)
+        unreachable = sorted(key for key, value in states.items() if value == "unreachable")
+        if down or unreachable:
+            lines.append(
+                f"If this node fails: down={', '.join(down) or '-'}; "
+                f"unreachable (still running)={', '.join(unreachable) or '-'}"
+            )
         return lines
 
 

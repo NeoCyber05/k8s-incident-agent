@@ -307,15 +307,115 @@ class LiteLlmProvider:
             messages=messages,
             response_format={"type": "json_object"},
         )
-        content = response.choices[0].message.content
+        content = response.choices[0].message.content or ""
+        if not content.strip():
+            reasoning = getattr(response.choices[0].message, "reasoning_content", "") or ""
+            content = reasoning
+
         try:
-            data = json.loads(content)
+            # Extract JSON block if wrapped in markdown
+            import re
+            m = re.search(r"\{.*\}", content, re.DOTALL)
+            json_str = m.group(0) if m else content
+            data = json.loads(json_str)
             if isinstance(data, dict):
-                if isinstance(data.get("summary"), str) and len(data["summary"]) > 500:
-                    data["summary"] = data["summary"][:497] + "..."
+                # Sanitize summary
+                summary = str(data.get("summary") or "Chẩn đoán nguyên nhân sự cố.")
+                if len(summary) > 500:
+                    summary = summary[:495] + "..."
+                data["summary"] = summary
+
+                # Sanitize suggested_actions
+                sanitized_actions = []
+                for idx, act in enumerate(data.get("suggested_actions") or [], start=1):
+                    if not isinstance(act, dict):
+                        continue
+                    p = act.get("priority", idx)
+                    try:
+                        priority = max(1, int(p))
+                    except Exception:
+                        priority = idx
+                    action_text = str(act.get("action") or f"Kiểm tra {alert.service}")[:295]
+                    reason_text = str(act.get("reason") or "Khắc phục sự cố cảnh báo")
+                    risk = str(act.get("risk") or "LOW").upper()
+                    if risk not in ("LOW", "MEDIUM", "HIGH"):
+                        risk = "LOW"
+                    sanitized_actions.append({
+                        "priority": priority,
+                        "action": action_text,
+                        "reason": reason_text,
+                        "risk": risk,
+                    })
+                data["suggested_actions"] = sanitized_actions[:5]
+
+                # Sanitize confidence
+                conf = data.get("overall_confidence", 0.8)
+                try:
+                    data["overall_confidence"] = min(max(float(conf), 0.0), 1.0)
+                except Exception:
+                    data["overall_confidence"] = 0.8
+
+                # Sanitize root_causes
+                valid_ev_ids = [item.id for item in bundle.items] if bundle and bundle.items else [f"ev-{alert.id}"]
+                sanitized_rcs = []
+                for idx, rc in enumerate(data.get("root_causes") or [], start=1):
+                    if not isinstance(rc, dict):
+                        continue
+                    r = rc.get("rank", idx)
+                    try:
+                        rank = max(1, int(r))
+                    except Exception:
+                        rank = idx
+                    title = str(rc.get("title") or f"Sự cố tại {alert.service}")[:195]
+                    explanation = str(rc.get("explanation") or f"Quan sát thấy cảnh báo bất thường.")
+                    rc_conf = rc.get("confidence", 0.8)
+                    try:
+                        rc_confidence = min(max(float(rc_conf), 0.0), 1.0)
+                    except Exception:
+                        rc_confidence = 0.8
+
+                    raw_eids = rc.get("evidence_ids")
+                    eids = [str(e) for e in raw_eids] if isinstance(raw_eids, list) and raw_eids else [valid_ev_ids[0]]
+
+                    links = []
+                    for lk in rc.get("causal_chain") or []:
+                        if isinstance(lk, dict):
+                            links.append({
+                                "from_node": str(lk.get("from_node") or "upstream")[:125],
+                                "to_node": str(lk.get("to_node") or "downstream")[:125],
+                                "mechanism": str(lk.get("mechanism") or "Lan truyền lỗi")[:295],
+                                "evidence_ids": [str(e) for e in lk.get("evidence_ids", [])] if isinstance(lk.get("evidence_ids"), list) else [],
+                            })
+
+                    sanitized_rcs.append({
+                        "rank": rank,
+                        "title": title,
+                        "explanation": explanation,
+                        "confidence": rc_confidence,
+                        "evidence_ids": eids,
+                        "service": str(rc.get("service") or alert.service)[:125],
+                        "causal_chain": links[:10],
+                    })
+
+                for idx, rc in enumerate(sanitized_rcs, start=1):
+                    rc["rank"] = idx
+
+                if not sanitized_rcs:
+                    sanitized_rcs = [{
+                        "rank": 1,
+                        "title": f"Nguyên nhân gốc tại {alert.service}",
+                        "explanation": f"Cảnh báo {alert.alert_name} kích hoạt.",
+                        "confidence": 0.8,
+                        "evidence_ids": [valid_ev_ids[0]],
+                        "service": alert.service,
+                        "causal_chain": [],
+                    }]
+                data["root_causes"] = sanitized_rcs
+
                 return RcaAnalysisResult.model_validate(data)
-        except Exception:
-            pass
+        except Exception as parse_err:
+            logger.warning(f"Failed to parse or validate LLM response: {parse_err}")
+
         return RcaAnalysisResult.model_validate_json(content)
 
     async def complete_structured(

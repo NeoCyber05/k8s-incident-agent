@@ -6,6 +6,7 @@ from typing import Any
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
+from pydantic import ValidationError
 
 import aiops_its.its.inventory.service as inventory_service
 from aiops_its.its.topology import default_topology_path, load_topology
@@ -188,6 +189,18 @@ def test_device_type_crud(client):
     bad = {**custom_sign, "metrics": [{**custom_sign["metrics"][0], "warning": 50}]}
     assert client.put("/api/v1/its/inventory/device-types/custom_sign", json=bad, headers=AUTH).status_code == 422
     assert client.delete("/api/v1/its/inventory/device-types/camera", headers=AUTH).status_code == 409
+
+
+def test_device_type_body_accepts_catalog_fields_and_rejects_unknown_values():
+    body = inventory_api.DeviceTypeBody.model_validate(
+        {"label_vi": "Biển VMS", "family": "vms", "switch_loss_effect": "unreachable"}
+    )
+    assert body.model_dump()["family"] == "vms"
+    assert body.model_dump()["switch_loss_effect"] == "unreachable"
+    with pytest.raises(ValidationError):
+        inventory_api.DeviceTypeBody.model_validate({"label_vi": "X", "family": "traffic_light"})
+    with pytest.raises(ValidationError):
+        inventory_api.DeviceTypeBody.model_validate({"label_vi": "X", "switch_loss_effect": "degraded"})
 
 
 def test_snapshot_returns_304_when_unchanged(client):

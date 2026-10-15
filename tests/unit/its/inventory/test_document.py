@@ -133,11 +133,15 @@ def test_update_switch_keeps_its_ports():
 
 
 def test_builtin_type_only_accepts_label_and_icon_changes():
+    current = base()["device_types"]["camera"]
     doc = put_item(
         base(),
         "device-types",
         "camera",
-        {"label_vi": "Camera CCTV", "icon": "scan-line", "poe_watts": 50, "allowed_actions": [], "metrics": []},
+        {
+            "label_vi": "Camera CCTV", "icon": "scan-line", "poe_watts": 50, "allowed_actions": [],
+            "metrics": [], "family": "generic", "switch_loss_effect": "unreachable",
+        },
         create=False,
     )
     camera = doc["device_types"]["camera"]
@@ -145,6 +149,30 @@ def test_builtin_type_only_accepts_label_and_icon_changes():
     assert camera["icon"] == "scan-line"
     assert camera["poe_watts"] == 9.5
     assert camera["allowed_actions"] == ["reboot_device", "reset_poe_port"]
+    assert camera.get("family") == current.get("family")
+    assert camera.get("switch_loss_effect") == current.get("switch_loss_effect")
+
+
+@pytest.mark.parametrize("optional_fields", [{}, {"family": None, "switch_loss_effect": None}])
+def test_device_type_update_keeps_family_and_effect_when_omitted_or_null(optional_fields):
+    doc = put_item(
+        base(),
+        "device-types",
+        "vms",
+        {"label_vi": "VMS", "icon": "signpost", "family": "vms", "switch_loss_effect": "unreachable"},
+        create=True,
+    )
+    doc = put_item(
+        doc,
+        "device-types",
+        "vms",
+        {"label_vi": "Biển VMS", "icon": "signpost", **optional_fields},
+        create=False,
+    )
+    stored = doc["device_types"]["vms"]
+    assert stored["label_vi"] == "Biển VMS"
+    assert stored["family"] == "vms"
+    assert stored["switch_loss_effect"] == "unreachable"
 
 
 @pytest.mark.parametrize(

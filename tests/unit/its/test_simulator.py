@@ -31,6 +31,22 @@ class RecordingSink:
         self.snapshots.append(snapshot)
 
 
+def test_snapshot_reuses_switch_status_only_within_one_observation(monkeypatch):
+    from unittest.mock import Mock
+
+    topology = load_topology(default_topology_path(), profile='small')
+    simulator = FieldSimulator(topology, seed=23)
+    switch_up = Mock(wraps=simulator.switch_up)
+    monkeypatch.setattr(simulator, 'switch_up', switch_up)
+    first = simulator.snapshot(now=0)
+    assert switch_up.call_count == len(topology.nodes('switch'))
+    assert next(reading for reading in first.devices if reading.device_id == 'CAM-01').up
+    switch_up.reset_mock()
+    simulator.switch_fail('SW-01')
+    second = simulator.snapshot(now=0)
+    assert not next(reading for reading in second.devices if reading.device_id == 'CAM-01').up
+    assert switch_up.call_count == len(topology.nodes('switch'))
+
 def _telemetry_runtime(topology, sink):
     simulator = FieldSimulator(topology, seed=1)
     return SimulatorRuntime(
@@ -144,6 +160,24 @@ def test_lens_degradation_lowers_bitrate(simulator):
     assert cam.bitrate_kbps < 4096 * 0.6
 
 
+@pytest.mark.parametrize("device_id", ["TRAFFIC_CAMERA-01", "ANPR-01"])
+def test_every_ip_camera_family_device_reports_stream_quality(simulator, device_id):
+    reading = next(item for item in simulator.snapshot(now=0).devices if item.device_id == device_id)
+    assert reading.bitrate_kbps is not None
+    assert reading.baseline_bitrate_kbps is not None
+    assert reading.rtsp_response_latency_seconds is not None
+
+
+def test_lens_degradation_accepts_any_ip_camera(simulator):
+    simulator.lens_degrade("TRAFFIC_CAMERA-01", drop_per_minute=0.05)
+    simulator.latency_fault("ANPR-01")
+
+
+def test_lens_degradation_still_rejects_non_cameras(simulator):
+    with pytest.raises(SimulatorError, match="not a camera"):
+        simulator.lens_degrade("TSC-01")
+
+
 def test_reset_poe_recovers_hung_camera_but_not_hardware_fault(simulator):
     simulator.device_fail("CAM-02", "poe_hang")
     assert simulator.reset_poe_port("CAM-02")["recovered"] is True
@@ -254,7 +288,7 @@ def test_exporter_emits_metric_contract(topology, simulator):
         "its_collector_last_poll_timestamp_seconds",
     ):
         assert f"\n{name}{{" in text or text.startswith(f"{name}{{"), name
-    assert 'its_device_up{cabinet_id="CB-01",device_id="CAM-01",device_type="camera",site="nga-tu-so",switch_id="SW-01"} 1.0' in text
+    assert 'its_device_up{cabinet_id="CB-01",device_family="ip_camera",device_id="CAM-01",device_type="camera",site="nga-tu-so",switch_id="SW-01"} 1.0' in text
 
 
 def test_exporter_before_first_poll_exposes_only_static_info(topology):
@@ -355,3 +389,64 @@ def test_simulator_skips_real_telemetry_sites():
         simulator.reset_poe_port("CAM-LAB-02")
     simulator.set_topology(hybrid_topology())
     assert "CB-LAB-01" not in simulator.state.cabinets
+
+
+def _small_sim():
+    topology = load_topology(default_topology_path(), profile="small")
+    return topology, FieldSimulator(topology, seed=1)
+
+
+def test_uplink_failover_moves_switches_to_a_healthy_spare():
+    _, sim = _small_sim()
+    sim.uplink_down("FIBER-MD-01")
+    assert not sim.device_up("CAM-11")
+    result = sim.switch_uplink_failover("mai-dich")
+    assert result["moved"] == {"SW-06": "LTE-MD-01", "SW-06-IOT": "LTE-MD-01"}
+    assert result["recovered"] is True
+    assert sim.device_up("CAM-11")
+    sim.recover()
+    assert sim.state.uplink_override == {}
+
+
+def test_failover_without_spare_uplink_is_rejected():
+    topology, sim = _small_sim()
+    uplink = next(u for u in topology.nodes("uplink") if u.site_id != "mai-dich" and topology.children(u.id))
+    sim.uplink_down(uplink.id)
+    with pytest.raises(SimulatorError, match="backup"):
+        sim.switch_uplink_failover(uplink.site_id)
+    assert sim.state.uplink_override == {}
+
+
+def test_failover_preserves_surviving_overrides_when_topology_changes():
+    topology, sim = _small_sim()
+    sim.uplink_down("FIBER-MD-01")
+    sim.switch_uplink_failover("mai-dich")
+    sim.set_topology(topology)
+    assert sim.state.uplink_override == {"SW-06": "LTE-MD-01", "SW-06-IOT": "LTE-MD-01"}
+    assert sim.device_up("CAM-11")
+    sim.uplink_down("LTE-MD-01")
+    assert not sim.device_up("CAM-11")
+
+
+@pytest.mark.parametrize("action", ["reboot_device", "reset_poe_port"])
+def test_remote_actions_can_take_the_device_offline_while_restarting(action):
+    _, sim = _small_sim()
+    result = getattr(sim, action)("CAM-11", downtime_s=60)
+    assert result["up"] is False
+    reading = next(d for d in sim.snapshot().devices if d.device_id == "CAM-11")
+    assert reading.up is False and reading.host_reachable is False
+    sim.advance(61)
+    assert sim.device_up("CAM-11")
+    assert next(d for d in sim.snapshot().devices if d.device_id == "CAM-11").host_reachable is True
+    sim.device_fail("CAM-11")
+    assert sim.reset_poe_port("CAM-11")["up"] is True
+
+
+@pytest.mark.parametrize("action", ["reboot_device", "reset_poe_port"])
+@pytest.mark.parametrize("duration", [float("nan"), float("inf"), float("-inf"), "bad"])
+def test_restarting_rejects_invalid_downtime_without_clearing_fault(action, duration):
+    _, sim = _small_sim()
+    sim.device_fail("CAM-11")
+    with pytest.raises(SimulatorError, match="downtime_s"):
+        getattr(sim, action)("CAM-11", downtime_s=duration)
+    assert sim.state.devices["CAM-11"].fault == "poe_hang"

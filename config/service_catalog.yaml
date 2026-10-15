@@ -110,6 +110,7 @@ applications:
         namespaces: [test-social-network]
     services:
       nginx-thrift:
+        aliases: [nginx-web-server]
         metrics:
           generic: [aiopslab_error_ratio, aiopslab_request_rate]
       user-service:

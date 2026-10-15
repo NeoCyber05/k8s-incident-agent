@@ -139,7 +139,7 @@ def build_delta_graph(
     registry_deps: set[tuple[ServiceKey, ServiceKey]] = set()
     if dependency_graph is not None:
         for edge in dependency_graph.edges:
-            if edge.source in ("istio", "jaeger"):
+            if edge.source in ("istio", "tempo"):
                 runtime_deps.add((edge.caller, edge.callee))
             elif edge.source == "registry":
                 registry_deps.add((edge.caller, edge.callee))

@@ -56,7 +56,26 @@ curl -s -X POST $API/device-types/vms -H "Authorization: Bearer $TOKEN" \
 - `direction: above` = giá trị cao là xấu; `below` = giá trị thấp là xấu.
 - `icon` thuộc: `cctv, scan-line, radio, traffic-cone, signpost, cloud-sun, gauge, cpu`.
 - `sim` chỉ dùng cho simulator.
+- `family` — `ip_camera | signal_controller | vms | sensor | generic`; dùng để bật các kiểm tra
+  bitrate/frame-drop/lens-forecast/RTSP và rule `ITSCameraOffline` cho camera IP. Mặc định là
+  `ip_camera` với loại `camera`, còn lại là `generic`.
+- `switch_loss_effect` — `down | unreachable`, mô tả ảnh hưởng khi switch mất kết nối. Mặc định
+  là `down` nếu `poe_watts > 0`, ngược lại là `unreachable`: thiết bị không PoE vẫn được cấp điện
+  từ tủ nhưng trung tâm không còn liên lạc được; blast radius liệt kê tại `unreachable_devices`.
+  Giá trị đã cấu hình của `switch_loss_effect` quyết định hiệu ứng thực tế khi switch gặp sự cố.
+  Khi cập nhật loại thiết bị, bỏ qua hoặc gửi `null` cho hai trường này sẽ giữ nguyên giá trị đã lưu.
 - Loại `camera` là built-in: chỉ sửa được `label_vi`, `icon`.
+
+## Ảnh hưởng khi một cạnh topology gặp sự cố
+
+Các cạnh topology có quan hệ và hiệu ứng sự cố riêng. Khi mất switch, thiết bị nhận hiệu ứng theo
+`switch_loss_effect` đã cấu hình (mặc định: thiết bị PoE `down`; thiết bị không PoE vẫn chạy nhưng
+`unreachable`). Hệ thống tạo cạnh nguồn tủ ngầm cho mọi thiết bị có `switch_loss_effect=unreachable`,
+kể cả khi giá trị này được cấu hình ghi đè cho thiết bị PoE; mất nguồn tủ sẽ làm các thiết bị đó
+`down`. Mất uplink chỉ khiến
+switch/thiết bị phía sau mất liên lạc với trung tâm (`unreachable`), chúng vẫn hoạt động.
+Blast radius giữ riêng `down_devices` và `unreachable_devices`; nếu có nhiều đường ảnh hưởng tới cùng
+một thiết bị thì trạng thái `down` có mức ưu tiên cao hơn.
 
 ## Nhập / xuất hàng loạt (YAML)
 

@@ -146,7 +146,7 @@
       {
         "id": "ev-trace-downstream",
         "type": "TRACE",
-        "query_template_id": "jaeger_traces",
+        "query_template_id": "tempo_traces",
         "parameters": {"service": "frontend"},
         "time_range": {"start": "2026-09-23T09:55:00Z", "end": "2026-09-23T10:05:00Z"},
         "checksum": "chk-trace-downstream",

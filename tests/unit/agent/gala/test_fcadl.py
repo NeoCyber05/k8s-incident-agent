@@ -83,7 +83,7 @@ def test_build_delta_graph_orientation_and_penalty() -> None:
     edge_runtime = EdgeObservation(
         caller=svc_caller,
         callee=svc_callee,
-        source="jaeger",
+        source="tempo",
         observed_at=datetime(2026, 9, 23, tzinfo=timezone.utc),
         call_count=10,
         error_count=0,
