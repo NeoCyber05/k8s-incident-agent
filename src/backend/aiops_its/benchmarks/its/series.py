@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import re
 from typing import Any
 
@@ -25,23 +25,42 @@ _NAMES_RE = re.compile(r'__name__=~"([^"]+)"')
 _SITE_RE = re.compile(r'site="([^"]+)"')
 
 
+class _FrozenLabels(dict):
+    """Read-only label dict: C-speed lookups, mutation raises ``TypeError``."""
+
+    __slots__ = ()
+
+    def _readonly(self, *args: Any, **kwargs: Any) -> None:
+        raise TypeError("sample labels are read-only")
+
+    __setitem__ = __delitem__ = __ior__ = _readonly
+    update = pop = popitem = clear = setdefault = _readonly
+
+
 @dataclass(frozen=True)
 class Sample:
     name: str
     labels: Mapping[str, str]
     value: float
+    # Set only by ``collect_samples``, whose labels are an immutable copy.
+    _key: SeriesKey | None = field(default=None, repr=False, compare=False)
 
     @property
     def key(self) -> SeriesKey:
+        if self._key is not None:
+            return self._key
         return (self.name, tuple(sorted(self.labels.items())))
 
 
 def collect_samples(collector: FieldMetricsCollector) -> list[Sample]:
-    return [
-        Sample(sample.name, dict(sample.labels), float(sample.value))
-        for family in collector.collect()
-        for sample in family.samples
-    ]
+    samples: list[Sample] = []
+    for family in collector.collect():
+        for raw in family.samples:
+            labels = _FrozenLabels(raw.labels)
+            samples.append(Sample(
+                raw.name, labels, float(raw.value), (raw.name, tuple(sorted(labels.items()))),
+            ))
+    return samples
 
 
 def _linear_fit(points: list[tuple[float, float]], now: float) -> tuple[float, float] | None:
@@ -102,6 +121,25 @@ class SeriesStore:
     def window(self, sample: Sample, seconds: float) -> list[tuple[float, float]]:
         start = self.now - seconds
         return [point for point in self._history.get(sample.key, ()) if point[0] > start]
+
+    def history(self, node_id: str, name: str | None = None) -> dict[str, list[tuple[float, float]]]:
+        """Retained points of every series labelled with ``node_id`` (agent telemetry tool).
+
+        ``name`` matches a series name or a catalog metric key; static metadata
+        series (``*_info``, ``*_threshold``) are not telemetry and are skipped.
+        """
+        found: dict[str, list[tuple[float, float]]] = {}
+        for (series, labels), points in self._history.items():
+            if series.endswith(("_info", "_threshold")):
+                continue
+            label_map = dict(labels)
+            if node_id not in label_map.values():
+                continue
+            metric = label_map.get("metric")
+            if name is not None and name not in (series, metric):
+                continue
+            found[f"{series}{{metric={metric}}}" if metric else series] = list(points)
+        return found
 
     def prometheus_vector(self, query: str) -> list[dict[str, Any]]:
         """Answer ``{__name__=~"a|b",site="x"}`` selectors; anything else is an empty vector."""

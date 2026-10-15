@@ -1,29 +1,19 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { render, screen, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { forecastState, topologyFixture } from '../livemap/fixtures';
-import type { ItsCorridor } from '../livemap/types';
 import { ItsFieldOverview } from './ItsFieldOverview';
 
-const corridors: ItsCorridor[] = [
-  { id: 'truong-chinh', name: 'Trường Chinh', sites: ['nga-tu-so', 'nga-tu-vong'] },
-];
-
 function renderOverview(props: Partial<React.ComponentProps<typeof ItsFieldOverview>> = {}) {
-  const onSelectCorridor = vi.fn();
   render(
     <MemoryRouter>
       <ItsFieldOverview
         topology={topologyFixture}
         state={forecastState}
-        corridors={corridors}
-        corridorId=""
-        onSelectCorridor={onSelectCorridor}
         {...props}
       />
     </MemoryRouter>,
   );
-  return { onSelectCorridor };
 }
 
 describe('ItsFieldOverview', () => {
@@ -42,17 +32,11 @@ describe('ItsFieldOverview', () => {
     expect(within(types).getByText('0/3')).toBeInTheDocument();
   });
 
-  it('lists corridors and selects one on click', () => {
-    const { onSelectCorridor } = renderOverview();
-    const area = screen.getByRole('region', { name: 'Theo tuyến' });
-    fireEvent.click(within(area).getByRole('button', { name: /Trường Chinh/ }));
-    expect(onSelectCorridor).toHaveBeenCalledWith('truong-chinh');
-  });
-
-  it('switches the area block to sites when a corridor is selected', () => {
-    renderOverview({ corridorId: 'truong-chinh' });
-    const area = screen.getByRole('region', { name: 'Theo site' });
+  it('groups devices by intersection', () => {
+    renderOverview();
+    const area = screen.getByRole('region', { name: 'Theo nút giao' });
     expect(within(area).getByText('Ngã Tư Sở')).toBeInTheDocument();
+    expect(within(area).getByText('Ngã Tư Vọng')).toBeInTheDocument();
   });
 
   it('shows forecasts soonest first with ETA', () => {

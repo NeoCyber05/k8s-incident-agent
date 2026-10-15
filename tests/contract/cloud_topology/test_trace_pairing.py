@@ -8,12 +8,12 @@ def reused_spans():
 
 
 def test_parents_are_trace_scoped():
-    from aiops_its.agent.gala.topology import extract_jaeger_edges
-    edges=extract_jaeger_edges(reused_spans())
+    from aiops_its.agent.gala.topology import extract_trace_edges
+    edges=extract_trace_edges(reused_spans())
     assert {(e.caller.service_name,e.callee.service_name) for e in edges} == {('a','b'),('c','d')}
 
 
 def test_dedup_is_trace_scoped():
-    from aiops_its.cloud_topology.jaeger import deduplicate_spans
+    from aiops_its.cloud_topology.traces import deduplicate_spans
     spans=reused_spans()
     assert len(deduplicate_spans(spans+spans))==4

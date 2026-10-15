@@ -9,11 +9,10 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from aiops_its.llm.runtime import LlmConnection
+from aiops_its.llm.runtime import LlmConnection, LlmProviderKind
 
 LlmPurpose = Literal["assistant", "rca", "agent"]
 LlmBindingPurpose = Literal["default", "assistant", "rca", "agent"]
-LlmProviderKind = Literal["openai_compatible", "gemini", "litellm"]
 LlmSelectionSource = Literal["session", "purpose", "default", "legacy", "environment", "explicit"]
 LlmInvocationStatus = Literal["not_called", "attempted", "responded"]
 

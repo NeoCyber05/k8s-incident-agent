@@ -57,7 +57,7 @@ def _span(caller_service: str, callee_service: str) -> TraceSpan:
         started_at=datetime(2026, 9, 23, 10, 1, 0, tzinfo=timezone.utc),
         duration_ms=45.2,
         error=False,
-        evidence_id="jaeger:trace-abc-123:span-child-456",
+        evidence_id="tempo:trace-abc-123:span-child-456",
     )
 
 
@@ -70,7 +70,7 @@ class FakeTraceProvider:
     async def query(self, scope: IncidentScope, start: datetime, end: datetime) -> TraceBatch:
         self.calls += 1
         if self.fail:
-            return TraceBatch(spans=(), unavailable_reason="JAEGER_UNAVAILABLE")
+            return TraceBatch(spans=(), unavailable_reason="TRACE_UNAVAILABLE")
         return TraceBatch(spans=self.spans)
 
 
@@ -225,5 +225,5 @@ async def test_snapshot_captures_trace_provider_failure_in_unavailable_sources()
     snapshot = await build_incident_snapshot(_alert(), _bundle(), provider, _registry(), GalaConfig())
 
     assert len(snapshot.traces) == 0
-    assert "JAEGER_UNAVAILABLE" in snapshot.unavailable_sources
+    assert "TRACE_UNAVAILABLE" in snapshot.unavailable_sources
     assert "LOKI_FALLBACK" in snapshot.unavailable_sources

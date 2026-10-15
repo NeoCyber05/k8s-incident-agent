@@ -75,6 +75,48 @@ def test_as_dict_round_trips():
     assert again == spec
 
 
+def test_family_defaults_camera_to_ip_camera_and_others_to_generic():
+    types = parse_device_types(None)
+    assert types["camera"].family == "ip_camera"
+    assert types["sensor"].family == "generic"
+
+
+def test_switch_loss_effect_defaults_from_poe():
+    types = parse_device_types({"camera": {"poe_watts": 9.5}, "vms": {"poe_watts": 0}})
+    assert types["camera"].switch_loss_effect == "down"
+    assert types["vms"].switch_loss_effect == "unreachable"
+
+
+def test_family_and_effect_can_be_declared_and_serialized():
+    types = parse_device_types({
+        "camera": {"poe_watts": 9.5},
+        "traffic_camera": {"poe_watts": 12, "family": "ip_camera"},
+        "controller": {"poe_watts": 3.5, "family": "signal_controller", "switch_loss_effect": "unreachable"},
+    })
+    assert types["traffic_camera"].family == "ip_camera"
+    assert types["controller"].switch_loss_effect == "unreachable"
+    public = types["controller"].as_public_dict()
+    assert public["family"] == "signal_controller"
+    assert public["switch_loss_effect"] == "unreachable"
+    assert parse_device_types({"camera": {}, "controller": types["controller"].as_dict()})["controller"] == types["controller"]
+
+
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        ({"family": "drone"}, "family must be one of"),
+        ({"family": ""}, "family must be one of"),
+        ({"family": False}, "family must be one of"),
+        ({"switch_loss_effect": "maybe"}, "switch_loss_effect must be"),
+        ({"switch_loss_effect": ""}, "switch_loss_effect must be"),
+        ({"switch_loss_effect": False}, "switch_loss_effect must be"),
+    ],
+)
+def test_invalid_family_or_effect_is_rejected(raw, message):
+    with pytest.raises(TopologyConfigurationError, match=message):
+        parse_device_types({"camera": {}, "x_type": raw})
+
+
 @pytest.mark.parametrize(
     ("mutate", "message"),
     [

@@ -291,5 +291,7 @@ def select_cases(
         cases = [case for case in cases if case.category in set(categories)]
     if not cases:
         raise BenchmarkConfigError(f"no cases left in suite {suite!r} after filters")
-    default_repeats = 5 if suite == "iot" else (1 if suite in ("smoke", "hardware") else config.repeats)
+    if repeats is not None and repeats < 1:
+        raise BenchmarkConfigError("repeats must be positive")
+    default_repeats = 1 if suite in ("iot", "smoke", "hardware") else config.repeats
     return Selection(cases=cases, dropped=dropped, repeats=repeats or default_repeats)

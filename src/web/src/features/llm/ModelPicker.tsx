@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, Cpu, ExternalLink, Search, Sparkles, X } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Check, ChevronDown, Cpu, Search, Sparkles, X } from 'lucide-react';
 import type { ChatModelOptions, LlmModelInfo, LlmSelection } from './types';
 import './llm-shared.css';
 
@@ -22,6 +21,8 @@ export const providerDisplayName = (provider: string) => {
       return 'Custom Gateway';
     case 'litellm':
       return 'LiteLLM';
+    case 'openrouter':
+      return 'OpenRouter';
     default:
       return provider || 'AI Gateway';
   }
@@ -473,23 +474,11 @@ export const ModelPicker: React.FC<Props> = ({
               <span id="assistant-model-scope" className="llm-picker-scope-note">
                 Chỉ cuộc chat này{pending ? ' · Đang lưu' : ''}
               </span>
-              <Link
-                to="/settings/ai"
-                className="llm-picker-manage-link"
-                onClick={() => setIsOpen(false)}
-              >
-                Quản lý Provider <ExternalLink size={11} />
-              </Link>
             </div>
           </div>
         </div>
       ) : null}
 
-      {options.items.length === 0 ? (
-        <Link className="llm-picker-configure" to="/settings/ai">
-          Provider <ExternalLink size={11} />
-        </Link>
-      ) : null}
 
       {error ? (
         <span className="llm-picker-error" role="status">

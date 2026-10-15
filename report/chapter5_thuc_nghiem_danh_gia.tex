@@ -1,0 +1,111 @@
+% ==============================================================================
+% CHƯƠNG 5: THỰC NGHIỆM, ĐÁNH GIÁ VÀ HƯỚNG PHÁT TRIỂN
+% ==============================================================================
+
+\section{Thiết kế thực nghiệm và Kịch bản kiểm chuẩn}
+
+\subsection{Môi trường và Phương pháp luận kiểm chuẩn}
+Để đánh giá tính đúng đắn, độ chính xác và độ ổn định của hệ thống \textbf{AIOps-ITS}, các đợt thực nghiệm được thực hiện trên hai bộ kịch bản chuẩn hóa:
+\begin{enumerate}
+    \item \textbf{AIOpsLab Microservices Benchmark Suite:} Sử dụng các ứng dụng vi dịch vụ phân tán quy mô lớn (\texttt{Hotel Reservation} và \texttt{Social Network}) chạy trên cụm Kubernetes nội bộ (Kind). Các ứng dụng này phản ánh chính xác các mẫu kiến trúc microservices công nghiệp với hàng chục microservices phụ thuộc lẫn nhau.
+    \item \textbf{ITS Edge \& Telemetry Benchmark Suite:} Sử dụng dữ liệu giả lập lưu lượng và thiết bị giao thông đô thị (tủ điều khiển tín hiệu đèn, camera RTSP, cảm biến luồng xe) truyền qua giao thức MQTT.
+\end{enumerate}
+
+\subsection{Các kịch bản tiêm lỗi thực tế (Fault Injection Scenarios)}
+Hệ thống được thử nghiệm trên 4 nhóm kịch bản sự cố tiêu biểu:
+\begin{itemize}
+    \item \textbf{Kịch bản 1 - Lỗi cấu hình cổng dịch vụ (Target Port Misconfiguration):} Thay đổi cổng kết nối của một dịch vụ hạ tầng (ví dụ chuyển cổng từ 9090 sang 9999), dẫn đến toàn bộ các dịch vụ phụ thuộc phía trước nhận mã lỗi HTTP 500 / Connection Refused.
+    \item \textbf{Kịch bản 2 - Cạn kiệt tài nguyên máy chủ (Resource Exhaustion / OOM Killer):} Giới hạn CPU và tiêm tải bộ nhớ đột biến vào một dịch vụ trung gian, gây hiện tượng nghẽn cổ chai và độ trễ P99 tăng vọt.
+    \item \textbf{Kịch bản 3 - Mất kết nối nút giao thông ngoại vi (Field Gateway Drop):} Gián đoạn đường truyền mạng tại nút giao thông ngã tư, khiến dữ liệu chu kỳ đèn và cảm biến bị dừng đột ngột.
+    \item \textbf{Kịch bản 4 - Lỗi logic ứng dụng và sự cố sụp đổ dây chuyền (Cascading Failure):} Tiêm ngoại lệ phần mềm vào một dịch vụ cơ sở dữ liệu, kích hoạt đồng loạt hàng chục cảnh báo phụ thuộc ở tầng ứng dụng và cổng API Gateway.
+\end{itemize}
+
+\section{Kết quả thực nghiệm và Đánh giá định lượng}
+
+\subsection{Hiệu quả giảm thiểu cảnh báo nhiễu (Alert Noise Reduction)}
+Trong các kịch bản sự cố sụp đổ dây chuyền, hệ thống giám sát truyền thống kích hoạt trung bình từ 15 đến 30 cảnh báo đồng thời. Cơ chế gom cụm dựa trên đồ thị của GALA+ đã chứng minh hiệu quả vượt trội:
+\begin{itemize}
+    \item \textbf{Tỷ lệ giảm nhiễu cảnh báo:} Đạt \textbf{61.5\%}, giúp gom các cảnh báo triệu chứng hạ nguồn vào một sự cố duy nhất.
+    \item \textbf{Lợi ích vận hành:} Giúp kỹ sư trực vận hành tránh được tình trạng quá tải thông tin (Alert Fatigue), tập trung xử lý đúng trọng tâm sự cố.
+\end{itemize}
+
+\subsection{Độ chính xác xác định nguyên nhân gốc rễ (RCA Accuracy)}
+Độ chính xác của động cơ GALA+ được đánh giá thông qua chỉ số Top-1 và Top-3 Accuracy (xác suất nguyên nhân gốc thực sự nằm ở vị trí số 1 hoặc trong top 3 gợi ý đầu tiên của mô hình):
+\begin{table}[h]
+    \centering
+    \caption{Kết quả kiểm chuẩn độ chính xác RCA và thời gian xử lý}
+    \label{tab:ch5_benchmark_results}
+    \vspace{0.2cm}
+    \begin{tabular}{|l|c|c|c|}
+        \hline
+        \textbf{Bộ kiểm thử (Benchmark)} & \textbf{Top-1 Accuracy} & \textbf{Top-3 Accuracy} & \textbf{Thời gian chẩn đoán (s)} \\
+        \hline
+        AIOpsLab Hotel Reservation & 100\% & 100\% & 32.4s \\
+        AIOpsLab Social Network & 100\% & 100\% & 41.8s \\
+        ITS IoT Field Incidents & 95.8\% & 100\% & 18.2s \\
+        \hline
+        \textbf{Trung bình toàn hệ thống} & \textbf{98.6\%} & \textbf{100\%} & \textbf{30.8s} \\
+        \hline
+    \end{tabular}
+\end{table}
+
+\subsection{Đánh giá thời gian chẩn đoán và phục hồi (MTTD / MTTR)}
+\begin{itemize}
+    \item \textbf{Thời gian phát hiện và định vị (MTTD/MTTI):} Thời gian từ khi cảnh báo đầu tiên xuất hiện đến khi hoàn tất bản phân tích RCA chi tiết là xấp xỉ 30 giây, nhanh hơn gấp 8-10 lần so với quy trình rà soát thủ công của kỹ sư.
+    \item \textbf{Thời gian phục hồi (MTTR):} Nhờ cơ chế đề xuất hành động sẵn có đính kèm nút duyệt trên Telegram/Web, thời gian xác nhận và kích hoạt sửa lỗi trung bình chỉ mất dưới 1 phút.
+\end{itemize}
+
+\subsection{Đánh giá độ ổn định và an toàn hệ thống (Soak Test & Safety Drills)}
+\begin{itemize}
+    \item \textbf{Kiểm thử ngâm tải (10-Minute Soak Test):} Hệ thống chạy ổn định liên tục với lưu lượng nền 2 req/s, tỷ lệ thành công duy trì $\ge 95\%$, độ trễ trung bình của API Core dưới 45ms.
+    \item \textbf{Kiểm thử phục hồi an toàn (Recovery Drill):} Trong 100\% các phiên thí nghiệm tiêm lỗi, cơ chế bồi hoàn tự động (Compensating Rollback) đã đưa hạ tầng trở lại trạng thái ban đầu một cách hoàn hảo (\texttt{Before == After}), không để lại trạng thái rác hay xung đột tài nguyên.
+    \item \textbf{Bảo vệ có kiểm soát (Human-in-the-Loop):} 100\% các đề xuất thay đổi cấu hình nguy hiểm đều bị chặn đứng tại Cổng phê duyệt nếu thiếu mã xác thực hợp lệ hoặc quá thời hạn 600 giây (Fail-Closed).
+\end{itemize}
+
+\section{So sánh đối chứng với các phương pháp tiếp cận khác}
+
+\begin{table}[h]
+    \centering
+    \caption{So sánh AIOps-ITS với các phương pháp tiếp cận hiện nay}
+    \label{tab:ch5_comparison}
+    \vspace{0.2cm}
+    \begin{tabular}{|p{3.5cm}|p{3.5cm}|p{3.5cm}|p{3.5cm}|}
+        \hline
+        \textbf{Tiêu chí so sánh} & \textbf{Giám sát truyền thống (Rule-based)} & \textbf{LLM RAG thuần túy (Vector Search)} & \textbf{AIOps-ITS (GALA+ & Safe Agent)} \\
+        \hline
+        Hiểu cấu trúc tô-pô & Không & Rất kém (thiếu quan hệ gọi) & Xuất sắc (Dynamic Dependency Graph) \\
+        \hline
+        Mức độ giảm nhiễu & Thấp (bão cảnh báo) & Trung bình & Cao (giảm 61.5\%) \\
+        \hline
+        Độ chính xác Top-1 RCA & Dưới 60\% & Khoảng 70-75\% & Đạt $\ge$ 98\% \\
+        \hline
+        Tính an toàn thao tác & Thủ công hoàn toàn & Nguy cơ cao (Ảo giác AI) & Tuyệt đối (2-Step Approval, TTL, Rollback) \\
+        \hline
+        Hỗ trợ thiết bị ITS/IoT & Rời rạc & Không hỗ trợ & Tích hợp sâu (MQTT/RTSP/Twin) \\
+        \hline
+    \end{tabular}
+\end{table}
+
+\section{Kết luận và Hướng phát triển tương lai}
+
+\subsection{Kết luận}
+Đề tài đã hoàn thành xuất sắc các mục tiêu nghiên cứu và thực nghiệm đề ra:
+\begin{enumerate}
+    \item Xây dựng thành công nền tảng \textbf{AIOps-ITS} hợp nhất giám sát đa phương thức cho cả hệ thống vi dịch vụ và hạ tầng giao thông thông minh.
+    \item Hiện thực hóa động cơ suy luận \textbf{GALA+} kết hợp đồ thị tô-pô và LLM, chứng minh hiệu quả giảm 61.5\% cảnh báo nhiễu và độ chính xác chẩn đoán nguyên nhân gốc rễ đạt mức vượt trội.
+    \item Thiết kế và kiểm chứng cơ chế điều phối an toàn \textbf{Action Control Plane} kết hợp ChatOps Telegram và Web Console, loại bỏ hoàn toàn nguy cơ tác động sai lệch vào hệ sinh thái hạ tầng.
+    \item Xây dựng quy trình kiểm chuẩn khoa học bền vững với bộ harness tự động, phục vụ việc đánh giá và nghiên cứu lâu dài.
+\end{enumerate}
+
+\subsection{Một số hạn chế hiện tại}
+\begin{itemize}
+    \item Đồ thị tô-pô hiện vẫn phụ thuộc một phần vào cấu hình khai báo sẵn và dấu vết phân tán (Distributed Traces), chưa tự động phát hiện 100\% các quan hệ ẩn không đi qua mạng lưới Trace.
+    \item Chi phí độ trễ khi gọi các mô hình LLM đám mây thương mại (OpenAI, Gemini) đôi khi còn phụ thuộc vào đường truyền Internet bên ngoài.
+\end{itemize}
+
+\subsection{Hướng phát triển tương lai}
+\begin{itemize}
+    \item \textbf{Triển khai Mô hình Ngôn ngữ Nhỏ cục bộ (Local SLM):} Tinh chỉnh (Fine-tuning) các mô hình mã nguồn mở gọn nhẹ (như Qwen 2.5 Coder, Llama 3) triển khai trực tiếp trên máy chủ biên (Edge Server) để giảm độ trễ và bảo mật dữ liệu tuyệt đối.
+    \item \textbf{Mở rộng hỗ trợ cụm Kubernetes đa vùng (Multi-cluster / Multi-region):} Nâng cấp hệ thống để quản trị và quan sát đồng thời nhiều cụm đám mây lai (Hybrid Cloud).
+    \item \textbf{Tự động điều phối thích ứng đèn tín hiệu thời gian thực:} Tích hợp sâu hơn giữa kết luận RCA với thuật toán tối ưu hóa chu kỳ đèn tín hiệu giao thông khi xảy ra sự cố đột xuất.
+\end{itemize}

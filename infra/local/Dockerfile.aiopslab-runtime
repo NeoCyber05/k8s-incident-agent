@@ -24,11 +24,12 @@ RUN curl -fsSL https://get.helm.sh/helm-v3.16.3-linux-amd64.tar.gz | tar -xz -C 
 # Install python dependencies
 RUN pip install --no-cache-dir --default-timeout=1000 --retries=10 \
     fastapi uvicorn pydantic pydantic-settings sqlalchemy asyncpg pyyaml httpx prometheus-client \
-    kubernetes rich
+    kubernetes rich pymongo
 
 COPY src/backend /app/src/backend
 COPY AIOpsLab /app/AIOpsLab
 COPY config /app/config
+COPY infra/aiopslab/observation/tempo /app/infra/aiopslab/observation/tempo
 
 ENV PYTHONPATH=/app/src/backend:/app/AIOpsLab
 ENV KUBECONFIG=/kube/config

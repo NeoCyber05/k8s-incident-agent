@@ -2,7 +2,7 @@
 
     uv run python scripts/run_its_benchmark.py                                  # offline, suite full, 3 repeats
     uv run python scripts/run_its_benchmark.py --suite smoke                    # quick sanity run
-    uv run python scripts/run_its_benchmark.py --suite iot                      # 300 cases, 5 seeds (1500 runs)
+    uv run python scripts/run_its_benchmark.py --suite iot                      # 300 cases, one run each
     uv run python scripts/run_its_benchmark.py --category timing negative --repeats 5
     uv run python scripts/run_its_benchmark.py --llm --suite named              # offline + real LLM agent
     uv run python scripts/run_its_benchmark.py --mode live --suite named        # needs the ./scripts/up.ps1 stack
@@ -226,14 +226,18 @@ def main(argv: list[str] | None = None) -> int:
         "dropped_cases": [{"case_id": case_id, "reason": reason} for case_id, reason in selection.dropped],
         "pricing": config.pricing,
     }
-    from aiops_its.benchmarks.its.iot import IOT_SEEDS, intervention_fingerprint
+    from aiops_its.benchmarks.its.iot import intervention_fingerprint
     device_coverage: Counter[str] = Counter()
     for case in selection.cases:
         case_topology = lab if case.source in ('hardware', 'twin') else topology
         device_coverage.update({case_topology.node(s.target).device_type for s in case.steps if s.target in case_topology and case_topology.node(s.target).kind == "device"})
     metadata.update({
         "evidence_level": "synthetic_replay" if mode == "offline" else "live_pipeline_or_hardware",
-        "seed_offsets": [IOT_SEEDS[i % len(IOT_SEEDS)] + 7919 * (i // len(IOT_SEEDS)) for i in range(selection.repeats)] if suite == "iot" else [7919 * i for i in range(selection.repeats)],
+        "seed_offsets": [7919 * i for i in range(selection.repeats)],
+        "scoring_version": 2,
+        "localization_target": "node_only",
+        "localization_timing": "first_notification_plus_30s" if mode == "offline" else "live_result",
+        "llm_evidence_mode": "deterministic_topology_assisted" if args.llm else None,
         "coverage": {
             "unique_interventions": len({intervention_fingerprint(c) for c in selection.cases}),
             "difficulty": dict(Counter(c.difficulty for c in selection.cases)),
@@ -244,7 +248,7 @@ def main(argv: list[str] | None = None) -> int:
     out = args.output_dir / f"its-{started.strftime('%Y%m%dT%H%M%SZ')}"
     write_report(out, runs, aggregates, metadata, systems)
 
-    print("\nTop-1 RCA / giảm nhiễu theo hệ thống:")
+    print("\nTop-1 định vị node / giảm nhiễu theo hệ thống:")
     for system in systems:
         summary = aggregates["overall"][system]
         top1 = summary["top1"]["value"]

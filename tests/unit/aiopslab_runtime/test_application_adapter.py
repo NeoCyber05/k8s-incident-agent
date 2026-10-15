@@ -115,7 +115,7 @@ async def test_adapter_observe_kubectl_error(catalog):
 
 
 @pytest.mark.asyncio
-async def test_adapter_reconcile_calls_prereqs_and_deploy(catalog):
+async def test_adapter_reconcile_calls_prereqs_and_deploy(catalog, monkeypatch):
     spec = catalog.get("hotel-reservation")
     import json
     pods_json = json.dumps({"items": []})
@@ -129,6 +129,30 @@ async def test_adapter_reconcile_calls_prereqs_and_deploy(catalog):
     obs = await adapter.observe(spec)
     assert obs.is_ready is False
 
+    commands = []
+    monkeypatch.setattr("aiops_its.aiopslab_runtime.application_adapter.subprocess.run", lambda command, **kwargs: commands.append(command))
     await adapter.reconcile(spec, obs)
     assert mock_app.prereqs_called is True
     assert mock_app.deploy_called is True
+    assert commands[0][:3] == ["kubectl", "apply", "-k"]
+    assert commands[1][:4] == ["kubectl", "patch", "service", "jaeger"]
+    patch = json.loads(commands[1][-1])
+    assert patch[0]["value"] == {"app": "tempo-collector"}
+    assert {p["port"] for p in patch[1]["value"]} == {6831, 6832, 14268, 14250}
+    assert commands[2][-1] == "--timeout=60s"
+    assert commands[3] == ["kubectl", "delete", "deployment", "jaeger", "-n", spec.namespace, "--ignore-not-found"]
+
+
+def test_trace_restore_does_not_remove_previous_backend_when_collector_fails(catalog, monkeypatch):
+    import subprocess
+    commands = []
+
+    def fail_rollout(command, **kwargs):
+        commands.append(command)
+        if command[1] == "rollout":
+            raise subprocess.CalledProcessError(1, command)
+
+    monkeypatch.setattr("aiops_its.aiopslab_runtime.application_adapter.subprocess.run", fail_rollout)
+    with pytest.raises(subprocess.CalledProcessError):
+        KubernetesApplicationAdapter()._restore_trace_receiver(catalog.get("hotel-reservation"))
+    assert len(commands) == 3

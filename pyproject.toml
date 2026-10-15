@@ -35,6 +35,7 @@ dependencies = [
     "azure-identity>=1.26.0",
     "elasticsearch>=9.5.1",
     "colorama>=0.4.6",
+    "python-multipart>=0.0.9",
 ]
 
 [dependency-groups]

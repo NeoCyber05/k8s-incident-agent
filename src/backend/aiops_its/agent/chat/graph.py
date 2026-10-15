@@ -189,7 +189,7 @@ def select_evidence_tools(message: str, tools: list[dict[str, Any]]) -> list[dic
         return selected or its_tools
     if any(term in folded for term in ("mo phong", "simulation", "lab", "fault injection")):
         chosen = "inspect_lab_runs"
-    elif any(term in folded for term in ("trace", "jaeger", "opentelemetry")):
+    elif any(term in folded for term in ("trace", "tempo", "opentelemetry")):
         chosen = "query_traces"
     elif any(term in folded for term in ("firing", "alertmanager")) or "alert" in folded:
         chosen = "inspect_active_alerts"

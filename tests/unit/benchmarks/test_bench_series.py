@@ -46,6 +46,36 @@ def test_collect_samples_uses_production_exporter(topology):
     assert up.labels["site"] == "nga-tu-so" and up.value == 1.0
 
 
+def test_collected_samples_own_immutable_labels_and_reuse_canonical_keys():
+    from types import SimpleNamespace
+
+    labels = {'site': 'a', 'device_id': 'D-1'}
+    raw = SimpleNamespace(name='its_device_up', labels=labels, value=1)
+    collector = SimpleNamespace(collect=lambda: [SimpleNamespace(samples=[raw])])
+    sample = collect_samples(collector)[0]
+    first_key = sample.key
+    labels['device_id'] = 'D-2'
+    assert sample.labels == {'site': 'a', 'device_id': 'D-1'}
+    assert sample.key == ('its_device_up', (('device_id', 'D-1'), ('site', 'a')))
+    with pytest.raises(TypeError):
+        sample.labels['device_id'] = 'D-3'
+    assert sample.key is first_key
+
+
+def test_manual_mutable_sample_key_tracks_labels_without_merging_history():
+    labels = {'site': 'a', 'device_id': 'D-1'}
+    sample = Sample('its_device_up', labels, 1)
+    store = SeriesStore()
+    store.ingest(0, [sample])
+    first_key = sample.key
+    labels['device_id'] = 'D-2'
+    assert sample.key != first_key
+    store.ingest(5, [sample])
+    assert store.history('D-1') == {'its_device_up': [(0, 1)]}
+    assert store.history('D-2') == {'its_device_up': [(5, 1)]}
+    assert store.window(sample, 10) == [(5, 1)]
+
+
 async def test_mock_transport_serves_query_live_state(topology):
     simulator = FieldSimulator(topology, seed=1)
     simulator.device_fail("CAM-02", mode="poe_hang")
@@ -94,3 +124,22 @@ def test_timestamp_query_uses_same_site_and_metric_filters():
     assert len(rows) == 1
     assert rows[0]["metric"]["device_id"] == "D-1"
     assert float(rows[0]["value"][1]) == 50
+
+
+def test_history_selects_series_by_node_and_metric():
+    from aiops_its.benchmarks.its.series import Sample, SeriesStore
+
+    store = SeriesStore()
+    store.ingest(0, [
+        Sample("its_device_up", {"device_id": "A"}, 1.0),
+        Sample("its_device_metric", {"device_id": "A", "metric": "rain_mm"}, 2.0),
+        Sample("its_device_metric_threshold", {"device_id": "A", "metric": "rain_mm"}, 50.0),
+        Sample("its_device_info", {"device_id": "A"}, 1.0),
+        Sample("its_device_up", {"device_id": "B"}, 0.0),
+    ])
+    store.ingest(5, [Sample("its_device_up", {"device_id": "A"}, 0.0)])
+    assert store.history("A", "its_device_up") == {"its_device_up": [(0, 1.0), (5, 0.0)]}
+    assert store.history("A", "rain_mm") == {"its_device_metric{metric=rain_mm}": [(0, 2.0)]}
+    assert set(store.history("A")) == {"its_device_up", "its_device_metric{metric=rain_mm}"}
+    assert store.history("missing") == {}
+    assert store.history("A", "missing") == {}

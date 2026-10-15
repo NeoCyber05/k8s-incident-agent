@@ -42,16 +42,23 @@ def ranked_texts(result: RcaAnalysisResult) -> list[str]:
     texts: list[str] = []
     for cause in sorted(result.root_causes, key=lambda item: item.rank):
         texts.append(cause.title)
-        texts.extend(f"{link.from_node} {link.to_node}" for link in cause.causal_chain)
-        texts.append(cause.explanation)
-    texts.append(result.summary)
     return texts
 
 
 class LlmRca:
     def __init__(self, model: str | None = None, *, provider_factory: ProviderFactory | None = None) -> None:
         self.model = model or settings.LLM_MODEL
-        self._factory = provider_factory or (lambda on_usage: LiteLlmProvider(model=self.model, on_usage=on_usage))
+        import os
+        api_key = os.getenv("OPENROUTER_API_KEY") if (self.model and "openrouter" in self.model) else None
+        base_url = "https://openrouter.ai/api/v1" if (self.model and "openrouter" in self.model) else None
+        self._factory = provider_factory or (
+            lambda on_usage: LiteLlmProvider(
+                model=self.model,
+                api_key=api_key,
+                base_url=base_url,
+                on_usage=on_usage,
+            )
+        )
         # The evidence collector only adds ITS topology evidence when the module is on.
         settings.ITS_MODULE_ENABLED = True
 

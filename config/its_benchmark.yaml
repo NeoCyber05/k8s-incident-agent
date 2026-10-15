@@ -11,17 +11,18 @@ defaults:
   seed: 2026
   sample_per_template: 24
 
-# Dedicated --suite iot: 300 unique interventions, 5 seed offsets.
-# 150 hard / 90 medium / 60 negative controls; not 1500 independent cases.
+# Dedicated --suite iot: 300 unique interventions, one execution per case.
+# Optional --repeats measures repeatability; repeats are not independent cases.
 iot:
   cases: 300
-  seed_offsets: [7, 23, 101, 2026, 7919]
+  repeats: 1
   difficulty: {hard: 150, medium: 90, easy: 60}
   evidence_level: synthetic_replay
 
 pricing:            # USD per 1M tokens, keyed by LiteLLM model id
   gemini/gemini-2.5-flash: {input: 0.30, output: 2.50}
   gemini/gemini-2.0-flash: {input: 0.10, output: 0.40}
+  openrouter/z-ai/glm-5.3-flash: {input: 0.05, output: 0.20}
 
 smoke: [power_fail, camera_fail, uplink_cut, out_of_order, overheat, rtsp_hang]
 
@@ -51,6 +52,7 @@ named:
     remediation: {action: reset_poe_port, target: CAM-05}
   water_level_rise: {category: metric, difficulty: easy, negative_control: true}
   sensor_sample_stuck: {category: metric, difficulty: easy, negative_control: true}
+  thermal_forecast: {category: thermal, difficulty: easy, horizon_s: 300}
 
 templates:
   - cabinet_power_cascade

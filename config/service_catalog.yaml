@@ -110,35 +110,9 @@ applications:
         namespaces: [test-social-network]
     services:
       nginx-thrift:
+        aliases: [nginx-web-server]
         metrics:
           generic: [aiopslab_error_ratio, aiopslab_request_rate]
       user-service:
         metrics:
           generic: [aiopslab_error_ratio, aiopslab_request_rate]
-  astronomy-shop:
-    display_name: OpenTelemetry Demo Astronomy Shop
-    description: Trace-rich OpenTelemetry microservice application.
-    environments:
-      benchmark:
-        namespaces: [astronomy-shop]
-  train-ticket:
-    display_name: Train Ticket
-    description: Multi-service train ticket application.
-    environments:
-      benchmark:
-        namespaces: [train-ticket]
-  flight-ticket:
-    display_name: Flight Ticket
-    environments:
-      benchmark:
-        namespaces: [test-flight-ticket]
-  flower:
-    display_name: Flower Federated Learning
-    environments:
-      benchmark:
-        namespaces: [flower]
-  tidb-with-operator:
-    display_name: TiDB with Operator
-    environments:
-      benchmark:
-        namespaces: [tidb-cluster]

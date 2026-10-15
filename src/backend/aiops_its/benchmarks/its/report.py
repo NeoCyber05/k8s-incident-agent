@@ -71,18 +71,19 @@ def _overall_rows(overall: Mapping[str, Any], systems: Sequence[str]) -> list[li
         row("Số ca / số lần chạy hợp lệ", lambda s: f"{s['cases']} / {s['runs']}"),
         row("Tổng số thông báo", lambda s: str(s["notifications"])),
         row("Giảm nhiễu cảnh báo", lambda s: _pct(s["noise_reduction"])),
-        row("Top-1 RCA (IoT: quyết định đầu)", lambda s: _pct(s["top1"])),
-        row("Top-3 RCA (IoT: quyết định đầu)", lambda s: _pct(s["top3"])),
-        row("Top-1 RCA sau hội tụ", lambda s: _pct(s["converged_top1"])),
-        row("Top-3 RCA sau hội tụ", lambda s: _pct(s["converged_top3"])),
+        row("Top-1 định vị node (offline: quyết định đầu)", lambda s: _pct(s["top1"])),
+        row("Top-3 định vị node (offline: quyết định đầu)", lambda s: _pct(s["top3"])),
+        row("Top-1 định vị node sau hội tụ", lambda s: _pct(s["converged_top1"])),
+        row("Top-3 định vị node sau hội tụ", lambda s: _pct(s["converged_top3"])),
         row("Root recall (gốc được báo)", lambda s: _pct(s["root_recall"])),
         row("Đúng số incident/triệu chứng", lambda s: _pct(s["incident_accuracy"])),
         row("Tỷ lệ chọn sai gốc (thấp tốt)", lambda s: _pct(s["false_root_rate"])),
         row("MTTD trung bình (s)", lambda s: _num(s["mttd"]["mean"])),
         row("MTTD p95 (s)", lambda s: _num(s["mttd"]["p95"])),
-        row("Detection precision", lambda s: _num(s["detection"]["precision"])),
-        row("Detection recall", lambda s: _num(s["detection"]["recall"])),
-        row("Detection F1", lambda s: _num(s["detection"]["f1"])),
+        row("Phát hiện đúng lỗi: precision", lambda s: _num(s["detection"]["precision"], 3)),
+        row("Phát hiện đúng lỗi: recall", lambda s: _num(s["detection"]["recall"], 3)),
+        row("Phát hiện đúng lỗi: F1", lambda s: _num(s["detection"]["f1"], 3)),
+        row("Có sự kiện: F1 (không chấm đúng lỗi)", lambda s: _num(s["event_detection"]["f1"], 3)),
         row("False positive rate (ca đối chứng)", lambda s: _num(s["detection"]["false_positive_rate"])),
     ]
 
@@ -139,6 +140,8 @@ def render_summary(
         f" · Thời điểm (UTC): {metadata.get('generated_at')}",
         f"- Luật chưa mô phỏng offline: {', '.join(metadata.get('unsupported_rules') or []) or 'không có'}"
         f" · Ca sinh bị loại: {len(metadata.get('dropped_cases') or [])}",
+        f"- Phiên bản chấm: {metadata.get('scoring_version', 'unspecified')} · Localization chỉ chấm node; chưa chấm loại lỗi hoặc lập luận RCA.",
+        f"- LLM evidence: `{metadata.get('llm_evidence_mode') or 'không dùng'}`; ranking chỉ lấy ID trong tiêu đề root_causes, không lấy node trong giải thích/causal chain.",
         "",
         "## 1. So sánh tổng thể",
         "",
@@ -244,7 +247,12 @@ def render_summary(
         " hoặc mở incident khi không được phép.",
         "- MTTD: từ lúc tiêm lỗi tới thông báo đầu tiên. MTTR: từ lúc duyệt hành động tới khi kiểm chứng thành công.",
         "- Lần chạy `invalid` (lỗi hạ tầng) được liệt kê nhưng không tính vào mẫu số.",
-        "- Detection là có thông báo cho sự kiện kỳ vọng; định vị gốc chấm riêng bằng Top-k. Ca không phát hiện vẫn làm giảm recall/F1.",
+        "- Phát hiện đúng lỗi: mỗi root kỳ vọng phải có alert đúng node/site, lớp alert và metric/meaning nếu khai báo, sau lúc lỗi bắt đầu. Root bị bỏ sót là FN; thông báo không khớp là FP.",
+        "- FP của ca có lỗi được khử trùng theo node/metric; ca đối chứng đóng góp một FP hoặc TN. False positive rate chỉ tính trên ca đối chứng.",
+        "- Có sự kiện là chỉ số riêng ở mức ca: có bất kỳ thông báo nào. Không dùng điểm này để khẳng định phát hiện đúng lỗi.",
+        "- Offline chấm localization tại thông báo đầu của site + 30 giây cho mọi suite; điểm sau hội tụ báo riêng. Không có quyết định vẫn tính là bỏ sót.",
+        "- Với nhiều root cùng site, Top-1 là root recall trong một ứng viên, có trần 1 / số root; không so trực tiếp với accuracy một nhãn của AIOpsLab.",
+        "- LLM sử dụng evidence/tool topology xác định; câu trả lời rỗng không được thay bằng ranking xác định. Đây là kết quả hệ thống có tool hỗ trợ.",
         "- Một khoảng thiếu dữ liệu ngắn không được biến thành giá trị 0; khoảng kéo dài có thể phải báo dữ liệu cũ.",
         "- Sự kiện môi trường vượt ngưỡng không có nghĩa cảm biến hỏng. Ngưỡng mô phỏng là cấu hình minh họa theo site.",
         "- Offline dùng simulator và rule mirror; không chứng minh phần cứng hay pipeline Alertmanager/RCA live.",
@@ -366,7 +374,7 @@ def _heatmap(path: Path, aggregates: Mapping[str, Any], systems: Sequence[str]) 
             ax.text(j, i, text, ha="center", va="center", fontsize=8, color=ink)
     ax.set_xticks(range(len(categories)), categories, fontsize=9, color=INK)
     ax.set_yticks(range(len(systems)), systems, fontsize=9, color=INK)
-    ax.set_title("Top-1 RCA theo hệ thống × nhóm lỗi", color=INK, fontsize=11)
+    ax.set_title("Top-1 định vị node theo hệ thống × nhóm lỗi", color=INK, fontsize=11)
     for spine in ax.spines.values():
         spine.set_visible(False)
     fig.tight_layout()

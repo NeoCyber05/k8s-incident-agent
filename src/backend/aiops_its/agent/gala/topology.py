@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Any, Literal
 
@@ -85,26 +86,40 @@ def parse_istio_traffic(
     return tuple(edges)
 
 
-def extract_jaeger_edges(traces: tuple[TraceSpan, ...]) -> tuple[EdgeObservation, ...]:
-    """Derive observed directed call edges from Jaeger parent-child spans."""
+def extract_trace_edges(traces: tuple[TraceSpan, ...]) -> tuple[EdgeObservation, ...]:
+    """Derive observed calls while preserving backend and span-kind provenance."""
     if not traces:
         return ()
 
-    span_map = {(span.trace_id, span.span_id): span for span in traces}
-    pair_calls: dict[tuple[ServiceKey, ServiceKey], int] = {}
-    pair_errors: dict[tuple[ServiceKey, ServiceKey], int] = {}
-    pair_latencies: dict[tuple[ServiceKey, ServiceKey], list[float]] = {}
-    pair_ev_ids: dict[tuple[ServiceKey, ServiceKey], set[str]] = {}
-    pair_time: dict[tuple[ServiceKey, ServiceKey], datetime] = {}
-
+    span_map = {}
     for span in traces:
+        key = (span.source, span.trace_id, span.span_id)
+        if key in span_map and (span_map[key] is None or replace(span_map[key], evidence_id=span.evidence_id) != span):
+            span_map[key] = None
+        elif key not in span_map:
+            span_map[key] = span
+    pair_calls: dict[tuple[ServiceKey, ServiceKey, str], int] = {}
+    pair_errors: dict[tuple[ServiceKey, ServiceKey, str], int] = {}
+    pair_latencies: dict[tuple[ServiceKey, ServiceKey, str], list[float]] = {}
+    pair_ev_ids: dict[tuple[ServiceKey, ServiceKey, str], set[str]] = {}
+    pair_time: dict[tuple[ServiceKey, ServiceKey, str], datetime] = {}
+
+    for span in span_map.values():
+        if span is None:
+            continue
         if not span.parent_span_id:
             continue
-        parent = span_map.get((span.trace_id, span.parent_span_id))
+        parent = span_map.get((span.source, span.trace_id, span.parent_span_id))
         if parent is None or parent.service == span.service:
             continue
+        if span.kind not in ("server", "consumer", "unspecified"):
+            continue
+        if (parent.service.target_id, parent.service.environment, parent.service.namespace) != (
+            span.service.target_id, span.service.environment, span.service.namespace,
+        ):
+            continue
 
-        pair = (parent.service, span.service)
+        pair = (parent.service, span.service, span.source)
         pair_calls[pair] = pair_calls.get(pair, 0) + 1
         if span.error or parent.error:
             pair_errors[pair] = pair_errors.get(pair, 0) + 1
@@ -127,7 +142,7 @@ def extract_jaeger_edges(traces: tuple[TraceSpan, ...]) -> tuple[EdgeObservation
             EdgeObservation(
                 caller=pair[0],
                 callee=pair[1],
-                source="jaeger",
+                source=pair[2],
                 observed_at=pair_time[pair],
                 call_count=calls,
                 error_count=errors,
@@ -179,7 +194,7 @@ class TopologyBuilder:
                     causal_claim_allowed=False,
                 )
                 context_edges.append(safe_reg_edge)
-            elif is_fresh and edge.source in ("istio", "jaeger"):
+            elif is_fresh and edge.source in ("istio", "tempo"):
                 traversable_edges.append(edge)
             else:
                 # Stale observed edges enter context
@@ -238,9 +253,9 @@ class TopologyBuilder:
 
     def build(self, snapshot: IncidentSnapshot) -> DependencyGraph:
         """Construct DependencyGraph from snapshot traces and declared dependencies."""
-        jaeger_edges = extract_jaeger_edges(snapshot.traces)
+        trace_edges = extract_trace_edges(snapshot.traces)
         registry_edges = snapshot.registry_dependencies
-        all_edges = list(jaeger_edges) + list(registry_edges)
+        all_edges = list(trace_edges) + list(registry_edges)
         return self.merge(all_edges, reference_time=snapshot.window_end)
 
 
@@ -271,7 +286,7 @@ __all__ = [
     "TopologyBuilder",
     "blast_radius",
     "cause_neighbors",
-    "extract_jaeger_edges",
+    "extract_trace_edges",
     "parse_istio_traffic",
     "traverse",
 ]

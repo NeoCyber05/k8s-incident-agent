@@ -3,7 +3,9 @@ from __future__ import annotations
 from aiops_its.its.collector.events import diff_snapshots
 from aiops_its.its.gateway.rtsp_probe import ProbeResult
 from aiops_its.its.gateway.source import RealDeviceSource
+from aiops_its.its.topology import parse_topology
 from tests.unit.its.gateway.conftest import CABINET_OK, CAMERA_OK, FakeProber, publish, tcp_all_ok
+from tests.unit.its.hybrid_doc import hybrid_document
 
 
 def source(topology, bridge, clock, results, **kwargs):
@@ -48,6 +50,20 @@ async def test_healthy_lab_cabinet(topology, bridge, clock):
         "rssi": -58,
         "probe_stage": "ok",
     }
+
+
+async def test_ip_camera_family_retains_baseline_for_real_traffic_camera(bridge, clock):
+    document = hybrid_document()
+    document["devices"]["CAM-LAB-01"]["type"] = "traffic_camera"
+    topology = parse_topology(document)
+    publish(bridge, "CB-LAB-01", CABINET_OK)
+    real = source(topology, bridge, clock, {"192.168.0.101": CAMERA_OK})
+
+    reading = by_id(await real.poll())["CAM-LAB-01"]
+    assert reading.device_type == "traffic_camera"
+    assert reading.up
+    assert reading.bitrate_kbps == CAMERA_OK.bitrate_kbps
+    assert reading.baseline_bitrate_kbps == 1200.0
 
 
 async def test_one_broken_probe_does_not_drop_the_snapshot(topology, bridge, clock):

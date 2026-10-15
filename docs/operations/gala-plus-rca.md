@@ -1,5 +1,8 @@
 # GALA+ Graph-Augmented RCA Operations Runbook
 
+Tempo tracing operations: [tempo-cutover.md](tempo-cutover.md). Tempo is the only
+trace backend; application SDK wire receivers are hosted by Alloy.
+
 Tài liệu hướng dẫn vận hành, cấu hình, kiểm thử chấp nhận (live acceptance) và quy trình chuyển đổi / khôi phục (rollout & rollback) cho engine phân tích nguyên nhân gốc GALA+ (`gala_plus`) trong hệ thống AIOps-ITS.
 
 ---
@@ -26,10 +29,10 @@ RCA_USE_LANGGRAPH=false
 GALA_SHADOW_ENABLED=false
 GALA_SHADOW_TARGET_IDS=
 
-# Cổng truy cập Telemetry & Jaeger cho Hotel Reservation & Social Network
-# In-cluster Jaeger Hotrod / Traces:
-# Hotel Reservation: http://localhost:32003/api/services
-# Social Network:    http://localhost:32004/api/services
+# Cổng truy cập Telemetry & Tempo cho Hotel Reservation & Social Network
+# In-cluster Tempo Hotrod / Traces:
+# Hotel Reservation: http://localhost:3200/ready
+# Social Network:    http://localhost:3200/ready
 ```
 
 ---
@@ -49,7 +52,7 @@ GALA+ áp dụng các giới hạn an toàn nghiêm ngặt nhằm tránh cạn k
 ## 3. Các loại chứng cứ phái sinh (Derived Evidence)
 
 GALA+ lưu trữ các chứng cứ có cấu trúc sau vào cơ sở dữ liệu chứng cứ:
-1. `GRAPH` (`gala.graph.v1`): Tô-pô phụ thuộc động suy ra từ Traces Jaeger và Istio runtime metrics.
+1. `GRAPH` (`gala.graph.v1`): Tô-pô phụ thuộc động suy ra từ Traces Tempo và Istio runtime metrics.
 2. `LOCALIZATION` (`gala.localization.v1`): Kết quả hợp nhất đa phương thức (FC-ADL, BARO, STRIX) với điểm tin cậy đã chuẩn hóa.
 3. `DIAGNOSTIC` (`gala.diagnostic.v1`): Gói dữ liệu chẩn đoán giới hạn cho dịch vụ mục tiêu (logs lỗi, trace spans chậm nhất, 1-hop dependencies).
 
@@ -110,7 +113,7 @@ powershell -ExecutionPolicy Bypass -File scripts/accept-gala-plus.ps1 `
 ```
 
 Kịch bản sẽ tự động xác minh:
-1. Trạng thái các dịch vụ Jaeger: Hotel Reservation (`32003`) hoặc Social Network (`32004`).
+1. Tempo readiness at `http://localhost:3200/ready` and fresh, namespace-scoped application traces.
 2. Vòng đời: `stable baseline` -> `fault injection` -> `real telemetry` -> `Alertmanager firing` -> `GALA+ Top-3 & investigation` -> `grounded report` -> `recovery` -> `alert resolved`.
 3. Tuân thủ giới hạn **240** giây và **80000** tokens.
 

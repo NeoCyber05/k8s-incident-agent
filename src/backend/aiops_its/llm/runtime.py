@@ -19,7 +19,8 @@ from aiops_its.platform_kernel.observability import get_logger
 
 logger = get_logger("aiops_its.llm.runtime")
 
-LlmProviderKind = Literal["openai_compatible", "gemini", "litellm"]
+LlmProviderKind = Literal["openai_compatible", "gemini", "openrouter", "litellm"]
+OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 _DB_READ_TIMEOUT_SECONDS = 3.0
 _GEMINI_PREFIX = "gemini/"
 
@@ -36,6 +37,10 @@ class LlmConnection:
     @property
     def litellm_model(self) -> str:
         """Bare model IDs get the LiteLLM route of their provider (``openai/`` or ``gemini/``)."""
+        if self.provider == "openrouter":
+            # The API slug may itself start with openrouter/ (auto, free).
+            # LiteLLM removes only this outer routing prefix.
+            return f"openrouter/{self.model}"
         if self.provider == "openai_compatible" and not self.model.startswith("openai/"):
             return f"openai/{self.model}"
         if self.provider == "gemini":
@@ -44,7 +49,8 @@ class LlmConnection:
         return self.model
 
     def completion_kwargs(self) -> dict[str, Any]:
-        return {"model": self.litellm_model, "api_key": self.api_key, "base_url": self.base_url}
+        base_url = self.base_url or (OPENROUTER_BASE_URL if self.provider == "openrouter" else None)
+        return {"model": self.litellm_model, "api_key": self.api_key, "base_url": base_url}
 
 
 def environment_connection() -> LlmConnection:

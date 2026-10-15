@@ -18,24 +18,19 @@ from __future__ import annotations
 
 import time
 
+import httpx
 import pytest
-from sqlalchemy import select
 
-from aiops_its.alerts.persistence import AlertRecordModel
 from aiops_its.alerts.service import normalize_alertmanager_item
 from aiops_its.apps.api import create_app
 from aiops_its.platform_kernel.config import settings
 
 
 @pytest.fixture
-async def app_and_client(mongo_session_factory):
-    from fastapi.testclient import TestClient
-
-    session_factory = mongo_session_factory
-    app = create_app(session_factory=session_factory)
-
-    with TestClient(app) as client:
-        yield client, session_factory
+async def app_and_client(mongo_db):
+    app = create_app(db=mongo_db)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        yield client, mongo_db
 
 
 
@@ -98,21 +93,18 @@ def test_evidence_annotation_survives_normalization():
 
 @pytest.mark.asyncio
 async def test_valid_evidence_annotation_survives_the_full_ingestion_path(app_and_client, valid_headers):
-    client, session_factory = app_and_client
+    client, db = app_and_client
     now = str(int(time.time()) - 5)
     payload = {"alerts": [_smart_payload(evaluated_at=now, schema_version="1", fingerprint="smart-valid-1")]}
 
-    response = client.post("/api/v1/webhooks/alertmanager", headers=valid_headers, json=payload)
+    response = await client.post("/api/v1/webhooks/alertmanager", headers=valid_headers, json=payload)
     assert response.status_code == 202
     assert response.json()["accepted"] == 1
 
-    async with session_factory() as session:
-        row = (
-            await session.execute(select(AlertRecordModel).where(AlertRecordModel.fingerprint == "smart-valid-1"))
-        ).scalar_one()
-        assert row.annotations["detection_evaluated_at"] == now
-        assert row.annotations["detection_schema_version"] == "1"
-        assert row.annotations["summary"] == "Camera CAM-01 lệch baseline theo chu kỳ"
+    row = await db.alerts.find_one({"fingerprint": "smart-valid-1"})
+    assert row["annotations"]["detection_evaluated_at"] == now
+    assert row["annotations"]["detection_schema_version"] == "1"
+    assert row["annotations"]["summary"] == "Camera CAM-01 lệch baseline theo chu kỳ"
 
 
 @pytest.mark.parametrize(
@@ -128,29 +120,26 @@ async def test_valid_evidence_annotation_survives_the_full_ingestion_path(app_an
 async def test_malformed_evidence_annotations_are_dropped_but_the_alert_still_ingests(
     app_and_client, valid_headers, evaluated_at, schema_version
 ):
-    client, session_factory = app_and_client
+    client, db = app_and_client
     fingerprint = f"smart-invalid-{hash((evaluated_at, schema_version)) & 0xffff}"
     payload = {"alerts": [_smart_payload(evaluated_at=evaluated_at, schema_version=schema_version, fingerprint=fingerprint)]}
 
-    response = client.post("/api/v1/webhooks/alertmanager", headers=valid_headers, json=payload)
+    response = await client.post("/api/v1/webhooks/alertmanager", headers=valid_headers, json=payload)
     assert response.status_code == 202
     # The alert itself is accepted even though its evidence annotations are invalid.
     assert response.json()["accepted"] == 1
 
-    async with session_factory() as session:
-        row = (
-            await session.execute(select(AlertRecordModel).where(AlertRecordModel.fingerprint == fingerprint))
-        ).scalar_one()
-        assert "detection_evaluated_at" not in row.annotations
-        assert "detection_schema_version" not in row.annotations
-        assert row.annotations["summary"] == "Camera CAM-01 lệch baseline theo chu kỳ"
+    row = await db.alerts.find_one({"fingerprint": fingerprint})
+    assert "detection_evaluated_at" not in row["annotations"]
+    assert "detection_schema_version" not in row["annotations"]
+    assert row["annotations"]["summary"] == "Camera CAM-01 lệch baseline theo chu kỳ"
 
 
 @pytest.mark.asyncio
 async def test_a_base_non_smart_alert_ingests_exactly_as_before(app_and_client, valid_headers):
     """Regression: ingestion of a plain (non-smart) alert is unaffected by the new allowlist code."""
 
-    client, session_factory = app_and_client
+    client, db = app_and_client
     payload = {
         "alerts": [
             {
@@ -172,16 +161,13 @@ async def test_a_base_non_smart_alert_ingests_exactly_as_before(app_and_client, 
         ]
     }
 
-    response = client.post("/api/v1/webhooks/alertmanager", headers=valid_headers, json=payload)
+    response = await client.post("/api/v1/webhooks/alertmanager", headers=valid_headers, json=payload)
     assert response.status_code == 202
     assert response.json()["accepted"] == 1
 
-    async with session_factory() as session:
-        row = (
-            await session.execute(select(AlertRecordModel).where(AlertRecordModel.fingerprint == "base-alert-1"))
-        ).scalar_one()
-        assert row.annotations == {
-            "summary": "Tủ kỹ thuật CB-01 mất nguồn lưới",
-            "runbook_hint": "check_cabinet_circuit_breaker",
-        }
-        assert "detection_evaluated_at" not in row.annotations
+    row = await db.alerts.find_one({"fingerprint": "base-alert-1"})
+    assert row["annotations"] == {
+        "summary": "Tủ kỹ thuật CB-01 mất nguồn lưới",
+        "runbook_hint": "check_cabinet_circuit_breaker",
+    }
+    assert "detection_evaluated_at" not in row["annotations"]

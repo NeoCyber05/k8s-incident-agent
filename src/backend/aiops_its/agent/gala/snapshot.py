@@ -30,7 +30,7 @@ from .models import (
     ServiceKey,
     TraceSpan,
 )
-from .providers import TopologyProvider, TraceBatch, TraceProvider
+from .providers import TopologyProvider, TraceBatch, TraceProvider, parse_tempo_traces
 
 _VOLATILE_KEYS = frozenset({
     "timestamp",
@@ -168,10 +168,15 @@ async def build_incident_snapshot(
 ) -> IncidentSnapshot:
     """Freeze incident telemetry into an immutable, provenance-aware snapshot."""
     alert_labels = getattr(alert, "labels", None) or {}
+    context = service_registry.resolve(
+        getattr(alert, "service", ""), getattr(alert, "environment", "production"), alert_labels,
+    ) if service_registry is not None and hasattr(service_registry, "resolve") else None
+    application = service_registry.applications.get(context.application_id) if context is not None else None
     target_id = (
         alert_labels.get("target_id")
         or alert_labels.get("target")
         or alert_labels.get("application")
+        or (context.application_id if context is not None and context.resolved else None)
         or getattr(alert, "service", "unknown-target")
     )
     environment = (
@@ -182,6 +187,7 @@ async def build_incident_snapshot(
     namespace = (
         alert_labels.get("namespace")
         or alert_labels.get("kubernetes_namespace")
+        or (application.namespaces[0] if application is not None and len(application.namespaces) == 1 else None)
         or "default"
     )
 
@@ -321,15 +327,19 @@ async def build_incident_snapshot(
         if str(getattr(item, "type", "")).upper() == "TRACE":
             if isinstance(item.parsed, list):
                 for entry in item.parsed:
-                    if isinstance(entry, Mapping) and "data" in entry:
-                        parsed_traces.extend(parse_jaeger_traces(entry, resolver))
-                    elif isinstance(entry, Mapping) and "spans" in entry:
-                        parsed_traces.extend(parse_jaeger_traces({"data": [entry]}, resolver))
+                    if isinstance(entry, Mapping) and ("batches" in entry or "resourceSpans" in entry):
+                        parsed_traces.extend(parse_tempo_traces(entry, resolver))
                     elif isinstance(entry, Mapping) and "trace_id" in entry:
                         try:
+                            if entry.get("source") == "tempo" and (
+                                entry.get("application_id"), entry.get("environment"), entry.get("namespace"),
+                            ) != (target_id, environment, namespace):
+                                continue
                             started = _parse_dt(entry.get("started_at") or window_start)
                             svc_name = entry.get("service") or alert_service or "unknown"
                             svc_res = resolver.resolve(str(svc_name))
+                            if entry.get("source") == "tempo" and svc_res.service is None:
+                                continue
                             svc_key = svc_res.service or ServiceKey(target_id, environment, namespace, str(svc_name))
                             parsed_traces.append(
                                 TraceSpan(
@@ -337,17 +347,20 @@ async def build_incident_snapshot(
                                     span_id=str(entry.get("span_id", "s1")),
                                     parent_span_id=entry.get("parent_span_id"),
                                     service=svc_key,
-                                    operation=str(entry.get("operation", "/")),
+                                    operation=str(entry.get("operation") or entry.get("name") or "/"),
                                     started_at=started,
                                     duration_ms=float(entry.get("duration_ms", 1.0)),
                                     error=bool(entry.get("error", False)),
                                     evidence_id=item.id,
+                                    kind=str(entry.get("kind", "unspecified")),
+                                    source=entry.get("source", "tempo"),
                                 )
                             )
                         except Exception:
                             pass
             elif isinstance(item.parsed, Mapping):
-                parsed_traces.extend(parse_jaeger_traces(item.parsed, resolver))
+                if "batches" in item.parsed or "resourceSpans" in item.parsed:
+                    parsed_traces.extend(parse_tempo_traces(item.parsed, resolver))
 
     if trace_provider is not None:
         scope = IncidentScope(
@@ -366,8 +379,8 @@ async def build_incident_snapshot(
             elif isinstance(res, (list, tuple)):
                 parsed_traces.extend(res)
         except Exception:
-            if "JAEGER_UNAVAILABLE" not in unavailable_sources:
-                unavailable_sources.append("JAEGER_UNAVAILABLE")
+            if "TRACE_UNAVAILABLE" not in unavailable_sources:
+                unavailable_sources.append("TRACE_UNAVAILABLE")
 
     # 4. Registry dependencies
     registry_dependencies: list[EdgeObservation] = []

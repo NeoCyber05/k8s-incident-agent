@@ -12,7 +12,7 @@ def build_cloud_service(session_factory=None):
     from aiops_its.targets.client import TargetRuntimeClient
     from .prometheus import PrometheusCloudProvider,configured_client_factory
     from .runtime import RuntimeCloudProvider
-    from .jaeger import JaegerCloudProvider
+    from .traces import TraceCloudProvider
     from .tempo_metrics import TempoMetricsCloudProvider
     catalog=load_cloud_catalog(); clock=lambda:datetime.now(timezone.utc)
     factory=configured_client_factory(catalog)
@@ -20,7 +20,7 @@ def build_cloud_service(session_factory=None):
     if session_factory is not None:
         from .incidents import IncidentCloudReader
         incident_reader=IncidentCloudReader(session_factory,catalog)
-    return CloudTopologyService(catalog,[RuntimeCloudProvider(catalog,TargetRuntimeClient()),PrometheusCloudProvider(catalog,factory,clock),JaegerCloudProvider(catalog),TempoMetricsCloudProvider(catalog,factory)],incident_reader,clock)
+    return CloudTopologyService(catalog,[RuntimeCloudProvider(catalog,TargetRuntimeClient()),PrometheusCloudProvider(catalog,factory,clock),TraceCloudProvider(catalog),TempoMetricsCloudProvider(catalog,factory)],incident_reader,clock)
 
 
 def get_service(request):

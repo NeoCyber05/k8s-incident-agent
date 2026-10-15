@@ -387,6 +387,9 @@ src/backend/aiops_its/rca/service.py
 src/backend/aiops_its/rca/service_registry.py
 src/backend/aiops_its/rca/trace.py
 src/backend/aiops_its/rca/traces.py
+src/backend/aiops_its/runbooks/__init__.py
+src/backend/aiops_its/runbooks/api.py
+src/backend/aiops_its/runbooks/schemas.py
 src/backend/aiops_its/targets/__init__.py
 src/backend/aiops_its/targets/api.py
 src/backend/aiops_its/targets/client.py

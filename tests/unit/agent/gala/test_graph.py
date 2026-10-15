@@ -51,7 +51,7 @@ def _edge(caller: str, callee: str) -> EdgeObservation:
     return EdgeObservation(
         caller=_key(caller),
         callee=_key(callee),
-        source="jaeger",
+        source="tempo",
         observed_at=datetime(2026, 9, 23, 10, 0, 0, tzinfo=timezone.utc),
         call_count=10,
         error_count=0,

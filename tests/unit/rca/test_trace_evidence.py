@@ -63,7 +63,7 @@ async def test_collect_builds_trace_evidence_items():
     assert len(items) == 1
     item = items[0]
     assert item.type == "TRACE"
-    assert item.id == f"ev-trace-sample-service-{TRACE_ID[:16]}"
+    assert item.id == f"ev-trace-sample-service-{TRACE_ID}"
     assert "db.query" in item.redacted_excerpt
     assert item.parameters["trace_id"] == TRACE_ID
 

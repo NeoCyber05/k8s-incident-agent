@@ -644,7 +644,15 @@ export interface OperationalTargetSummary {
   application_id: string;
   namespace: string;
   observed_state: string;
-  observed_at: string;
+  observed_at: string | null;
+}
+
+export interface TargetTelemetrySourceRef {
+  source_id: string;
+  prometheus_url: string;
+  loki_url: string;
+  alertmanager_url: string;
+  cluster: string;
 }
 
 export interface OperationalTargetContext {
@@ -656,9 +664,10 @@ export interface OperationalTargetContext {
   telemetry_source_id: string;
   service_ids: string[];
   observed_state: string;
-  observed_at: string;
+  observed_at: string | null;
   target_generation: string;
   allowed_operations: string[];
   workloads?: TargetWorkloadSummary[];
   endpoints?: TargetEndpoint[];
+  telemetry_source?: TargetTelemetrySourceRef | null;
 }

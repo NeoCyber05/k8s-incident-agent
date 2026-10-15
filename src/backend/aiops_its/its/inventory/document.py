@@ -21,6 +21,8 @@ KINDS: tuple[str, ...] = ("device-types", "sites", "uplinks", "cabinets", "switc
 # Device fields stored at the top level of devices.<id>; everything else is a type-specific attribute.
 DEVICE_FIELDS = ("type", "model", "heading", "geo", "installed_at", "display_name")
 BUILTIN_EDITABLE = ("label_vi", "icon")
+# Catalog fields the inventory form may omit during a custom type update.
+DEVICE_TYPE_STICKY = ("family", "switch_loss_effect")
 # Optional switch fields kept beside uplink/ports (real collectors probe the switch at probe_host:probe_port).
 SWITCH_FIELDS = ("probe_host", "probe_port")
 
@@ -258,6 +260,9 @@ def put_item(
         if item_id in BUILTIN_TYPE_CODES and exists:
             current = doc["device_types"][item_id]
             body = {**current, **{key: body[key] for key in BUILTIN_EDITABLE if key in body}}
+        elif exists:
+            current = doc["device_types"][item_id]
+            body = {**{key: current[key] for key in DEVICE_TYPE_STICKY if key in current}, **body}
         doc["device_types"][item_id] = body
     elif kind == "sites":
         site = doc["sites"].get(item_id, {})

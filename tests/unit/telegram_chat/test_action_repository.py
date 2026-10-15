@@ -3,22 +3,22 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import uuid
 import pytest
-from tests.mongo_seed import seed, flush
-from aiops_its.platform_kernel.mongo import commit_unit
 
-from aiops_its.actions.models import ActionRequestModel
-from aiops_its.telegram_chat.action_models import (
-    CallbackIntent,
-    TelegramActionCardModel,
-    TelegramActionCallbackModel,
+from aiops_its.actions.domain import (
+    ActionProposalSource,
+    ActionRequest,
+    ActionRisk,
+    ActionState,
+    TargetRef,
 )
+from aiops_its.actions.repository import ActionRepository
+from aiops_its.telegram_chat.action_models import CallbackIntent
 from aiops_its.telegram_chat.action_repository import (
     CallbackConsumed,
     CallbackExpired,
     CallbackMessageMismatch,
     CallbackNotFound,
     CallbackUserMismatch,
-    TelegramActionCardClaim,
     TelegramActionCardRepository,
 )
 
@@ -32,36 +32,38 @@ async def session_factory(mongo_session_factory):
 @pytest.fixture
 async def sample_action_request(session_factory):
     async with session_factory() as session:
-        req = ActionRequestModel(
+        now = datetime.now(timezone.utc)
+        req = ActionRequest(
             id=f"req-{uuid.uuid4().hex[:8]}",
-            idempotency_key=f"idem-{uuid.uuid4().hex[:8]}",
             action_name="scale_workload",
             action_version="1",
-            fingerprint="fp-12345678",
-            state="AWAITING_APPROVAL",
-            lock_version=1,
-            target_cluster="k8s-cluster",
-            target_namespace="default",
-            target_resource_kind="Deployment",
-            target_resource_name="order-service",
-            target_summary="Scale order-service to 3 replicas",
-            source="ASSISTANT_CONVERSATION",
-            source_correlation_ids={},
             arguments={"replicas": 3},
-            preconditions={},
-            transitions=[],
+            target=TargetRef(
+                cluster="k8s-cluster",
+                namespace="default",
+                resource_kind="Deployment",
+                resource_name="order-service",
+            ),
+            target_summary="Scale order-service to 3 replicas",
+            source=ActionProposalSource.ASSISTANT_CONVERSATION,
+            source_correlation_ids={},
             reason="Scale up capacity",
             expected_impact="Increased throughput",
+            risk=ActionRisk.MEDIUM,
             blast_radius="Namespace default",
             planned_verification="Check ready pods",
             rollback_guidance="Scale down to 1",
-            risk="MEDIUM",
-            created_at=datetime.now(timezone.utc),
-            updated_at=datetime.now(timezone.utc),
-            expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            fingerprint="fp-12345678",
+            idempotency_key=f"idem-{uuid.uuid4().hex[:8]}",
+            created_at=now,
+            updated_at=now,
+            expires_at=now + timedelta(hours=1),
+            state=ActionState.AWAITING_APPROVAL,
+            transitions=[],
+            lock_version=1,
+            preconditions={},
         )
-        await seed(session, req)
-        await flush(session)
+        await ActionRepository(session).create(req)
         return req
 
 
@@ -76,7 +78,6 @@ async def test_get_or_create_card_creates_and_updates_desired_version(session_fa
             reply_to_message_id=None,
             desired_lock_version=1,
         )
-        await flush(session)
 
         assert card.id is not None
         assert card.action_request_id == sample_action_request.id
@@ -95,7 +96,6 @@ async def test_get_or_create_card_creates_and_updates_desired_version(session_fa
             reply_to_message_id=None,
             desired_lock_version=2,
         )
-        await flush(session)
 
         assert updated_card.id == card.id
         assert updated_card.desired_action_lock_version == 2
@@ -112,7 +112,6 @@ async def test_callback_lifecycle_and_single_use_consumption(session_factory, sa
             reply_to_message_id=None,
             desired_lock_version=1,
         )
-        await flush(session)
 
         expires_at = datetime.now(timezone.utc) + timedelta(minutes=15)
         cb = await repo.create_callback(
@@ -125,7 +124,6 @@ async def test_callback_lifecycle_and_single_use_consumption(session_factory, sa
             prompt_message_id=5001,
             card_message_id_snapshot=6001,
         )
-        await flush(session)
 
         assert len(cb.id) == 22
         assert cb.card_id == card.id
@@ -146,7 +144,6 @@ async def test_callback_lifecycle_and_single_use_consumption(session_factory, sa
             now=now,
         )
         assert consumed.consumed_at == now
-        await flush(session)
 
         # Second consume fails with CallbackConsumed
         with pytest.raises(CallbackConsumed):
@@ -164,7 +161,6 @@ async def test_consume_callback_validations(session_factory, sample_action_reque
             reply_to_message_id=None,
             desired_lock_version=1,
         )
-        await flush(session)
 
         now = datetime.now(timezone.utc)
 
@@ -180,7 +176,6 @@ async def test_consume_callback_validations(session_factory, sample_action_reque
             fingerprint=sample_action_request.fingerprint,
             expires_at=now - timedelta(seconds=10),
         )
-        await flush(session)
 
         with pytest.raises(CallbackExpired):
             await repo.consume_callback(expired_cb.id, user_id=3001, now=now)
@@ -193,7 +188,6 @@ async def test_consume_callback_validations(session_factory, sample_action_reque
             fingerprint=sample_action_request.fingerprint,
             expires_at=now + timedelta(minutes=5),
         )
-        await flush(session)
 
         with pytest.raises(CallbackUserMismatch):
             await repo.consume_callback(bound_cb.id, user_id=9999, now=now)
@@ -207,7 +201,6 @@ async def test_consume_callback_validations(session_factory, sample_action_reque
             expires_at=now + timedelta(minutes=5),
             card_message_id_snapshot=7001,
         )
-        await flush(session)
 
         with pytest.raises(CallbackMessageMismatch):
             await repo.consume_callback(
@@ -229,7 +222,6 @@ async def test_claim_due_card_and_delivery_lifecycle(session_factory, sample_act
             reply_to_message_id=None,
             desired_lock_version=1,
         )
-        await flush(session)
 
         now = datetime.now(timezone.utc)
         # Claim due card
@@ -239,7 +231,6 @@ async def test_claim_due_card_and_delivery_lifecycle(session_factory, sample_act
         assert claim.action_request_id == sample_action_request.id
         assert claim.desired_action_lock_version == 1
         assert claim.attempt_count == 1
-        await flush(session)
 
         # No more due cards
         second_claim = await repo.claim_due_card(worker_id="worker-2", lease_seconds=60, now=now)
@@ -266,7 +257,6 @@ async def test_claim_due_card_and_delivery_lifecycle(session_factory, sample_act
             now=now,
         )
         assert ok is True
-        await flush(session)
 
         # Verify delivered state
         fetched = await repo.get_by_id(card.id)
@@ -288,7 +278,6 @@ async def test_mark_delivered_leaves_pending_if_desired_version_advanced(session
             reply_to_message_id=None,
             desired_lock_version=2,
         )
-        await flush(session)
 
         now = datetime.now(timezone.utc)
         claim = await repo.claim_due_card(worker_id="worker-1", lease_seconds=60, now=now)
@@ -304,7 +293,6 @@ async def test_mark_delivered_leaves_pending_if_desired_version_advanced(session
             now=now,
         )
         assert ok is True
-        await flush(session)
 
         fetched = await repo.get_by_id(card.id)
         assert fetched.delivery_state == "PENDING"
@@ -324,7 +312,6 @@ async def test_mark_retrying_and_stale_claim_recovery(session_factory, sample_ac
             reply_to_message_id=None,
             desired_lock_version=1,
         )
-        await flush(session)
 
         now = datetime.now(timezone.utc)
         claim = await repo.claim_due_card(worker_id="worker-1", lease_seconds=30, now=now)
@@ -341,11 +328,11 @@ async def test_mark_retrying_and_stale_claim_recovery(session_factory, sample_ac
             now=now,
         )
         assert retried is True
-        await flush(session)
 
         fetched = await repo.get_by_id(card.id)
         assert fetched.delivery_state == "RETRYING"
-        assert fetched.available_at == retry_at
+        # BSON stores datetimes at millisecond precision; drop the sub-millisecond remainder.
+        assert fetched.available_at == retry_at.replace(microsecond=(retry_at.microsecond // 1000) * 1000)
         assert fetched.last_error_code == "NETWORK_ERROR"
         assert fetched.last_error_message == "Telegram timeout"
         assert fetched.claim_token is None
@@ -353,13 +340,11 @@ async def test_mark_retrying_and_stale_claim_recovery(session_factory, sample_ac
         # Simulate a stale claimed card
         claim2 = await repo.claim_due_card(worker_id="worker-1", lease_seconds=10, now=retry_at + timedelta(seconds=1))
         assert claim2 is not None
-        await flush(session)
 
         # Recover stale claims when lease expires
         future_time = retry_at + timedelta(seconds=60)
         recovered_count = await repo.recover_stale_claims(now=future_time)
         assert recovered_count == 1
-        await flush(session)
 
         fetched2 = await repo.get_by_id(card.id)
         assert fetched2.delivery_state == "PENDING"

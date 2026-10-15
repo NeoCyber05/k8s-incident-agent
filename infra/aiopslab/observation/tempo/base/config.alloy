@@ -1,0 +1,48 @@
+// Namespace-local receivers supply identity that legacy Jaeger clients lack.
+otelcol.receiver.jaeger "applications" {
+	protocols {
+		thrift_compact {
+			endpoint = "0.0.0.0:6831"
+		}
+
+		thrift_binary {
+			endpoint = "0.0.0.0:6832"
+		}
+
+		thrift_http {
+			endpoint = "0.0.0.0:14268"
+		}
+
+		grpc {
+			endpoint = "0.0.0.0:14250"
+		}
+	}
+
+	output {
+		traces = [otelcol.processor.transform.identity.input]
+	}
+}
+
+otelcol.processor.transform "identity" {
+	error_mode = "propagate"
+
+	trace_statements {
+		context    = "resource"
+		statements = [
+			format("set(attributes[\"cloud.application\"], %q)", env("TRACE_APPLICATION")),
+			"set(attributes[\"deployment.environment\"], \"benchmark\")",
+			format("set(attributes[\"service.namespace\"], %q)", env("POD_NAMESPACE")),
+			format("set(attributes[\"k8s.namespace.name\"], %q)", env("POD_NAMESPACE")),
+		]
+	}
+
+	output {
+		traces = [otelcol.exporter.otlphttp.tempo.input]
+	}
+}
+
+otelcol.exporter.otlphttp "tempo" {
+	client {
+		endpoint = env("TEMPO_OTLP_HTTP_ENDPOINT")
+	}
+}

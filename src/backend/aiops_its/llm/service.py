@@ -296,13 +296,14 @@ async def list_remote_models(connection: LlmConnection) -> list[LlmModelInfo]:
         raise DomainError("Cần API key để lấy danh sách model")
     if connection.provider == "gemini":
         return await _list_gemini_models(connection)
-    if connection.provider != "openai_compatible" or not connection.base_url:
+    base_url = connection.completion_kwargs()["base_url"]
+    if connection.provider not in {"openai_compatible", "openrouter"} or not base_url:
         raise DomainError("Chỉ lấy được danh sách model từ endpoint OpenAI-compatible hoặc Gemini")
     known = {item["id"]: item for item in GATEWAY_MODELS}
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
             response = await client.get(
-                f"{connection.base_url.rstrip('/')}/models",
+                f"{base_url.rstrip('/')}/models",
                 headers={"Authorization": f"Bearer {connection.api_key}"},
             )
     except httpx.HTTPError as exc:
@@ -315,6 +316,11 @@ async def list_remote_models(connection: LlmConnection) -> list[LlmModelInfo]:
         model_id = str(item.get("id", "")).strip() if isinstance(item, dict) else ""
         if not model_id:
             continue
+        if connection.provider == "openrouter":
+            architecture = item.get("architecture") or {}
+            output_modalities = architecture.get("output_modalities", [])
+            if output_modalities and "text" not in output_modalities:
+                continue
         meta = known.get(model_id, {})
         kind = meta.get("kind") or (
             "embedding" if any(hint in model_id.lower() for hint in _EMBEDDING_MODEL_HINTS) else "chat"
@@ -322,8 +328,8 @@ async def list_remote_models(connection: LlmConnection) -> list[LlmModelInfo]:
         models.append(
             LlmModelInfo(
                 id=model_id,
-                name=meta.get("name", model_id),
-                vendor=meta.get("vendor") or (item.get("owned_by") if isinstance(item, dict) else None),
+                name=(item.get("name") or model_id) if connection.provider == "openrouter" else meta.get("name", model_id),
+                vendor=model_id.split("/", 1)[0] if connection.provider == "openrouter" else meta.get("vendor") or item.get("owned_by"),
                 kind=kind,  # type: ignore[arg-type]
             )
         )

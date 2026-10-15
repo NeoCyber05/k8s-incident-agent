@@ -68,8 +68,7 @@ $manifests = @(
     (Join-Path $ObsDir "loki.yaml"),
     (Join-Path $ObsDir "alloy.yaml"),
     (Join-Path $ObsDir "istio-telemetry.yaml"),
-    (Join-Path $ObsDir "gateway-services.yaml"),
-    (Join-Path $ObsDir "trace-gateways.yaml")
+    (Join-Path $ObsDir "gateway-services.yaml")
 )
 $hasIstioTelemetry = Test-KubernetesResource -Arguments @(
     "get", "crd", "telemetries.telemetry.istio.io"
@@ -87,25 +86,36 @@ foreach ($manifest in $manifests) {
     }
 }
 
-foreach ($gateway in @(
-    @{ Namespace = "test-hotel-reservation"; NodePort = 32003 },
-    @{ Namespace = "test-social-network"; NodePort = 32004 }
-)) {
-    $namespace = $gateway.Namespace
-    $expectedNodePort = [string]$gateway.NodePort
-    $nodePort = & kubectl get service jaeger-query-gateway -n $namespace `
-        -o "jsonpath={.spec.ports[?(@.name=='query-http')].nodePort}" 2>$null
-    $actualNodePort = ""
-    if ($null -ne $nodePort) {
-        $actualNodePort = ([string]$nodePort).Trim()
+# A first apply cannot prune fields owned by the old Helm release.
+$traceRoute = Join-Path ([System.IO.Path]::GetTempPath()) ("tempo-route-" + [guid]::NewGuid().ToString() + ".json")
+try {
+    @(
+        @{ op = "replace"; path = "/spec/selector"; value = @{ app = "tempo-collector" } },
+        @{ op = "replace"; path = "/spec/ports"; value = @(
+            @{ name = "thrift-compact"; port = 6831; protocol = "UDP"; targetPort = 6831 },
+            @{ name = "thrift-binary"; port = 6832; protocol = "UDP"; targetPort = 6832 },
+            @{ name = "thrift-http"; port = 14268; targetPort = 14268 },
+            @{ name = "grpc"; port = 14250; targetPort = 14250 }
+        ) }
+    ) | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $traceRoute -Encoding ascii
+    foreach ($collector in @(
+        @{ Namespace = "test-hotel-reservation"; Overlay = "hotel" },
+        @{ Namespace = "test-social-network"; Overlay = "social" }
+    )) {
+        $namespace = $collector.Namespace
+        $overlay = Join-Path $ObsDir ("tempo/" + $collector.Overlay)
+        kubectl apply -k $overlay | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Tempo collector apply failed in '$namespace'." }
+        kubectl patch service jaeger -n $namespace --type=json --patch-file $traceRoute | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Trace receiver routing failed in '$namespace'." }
+        kubectl rollout status deployment/tempo-collector -n $namespace --timeout=60s | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Tempo collector is not ready in '$namespace'." }
+        kubectl delete deployment jaeger -n $namespace --ignore-not-found | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Old trace backend removal failed in '$namespace'." }
+        Write-Host "Verified Tempo collector in namespace '$namespace'."
     }
-
-    if ($LASTEXITCODE -ne 0 -or $actualNodePort -ne $expectedNodePort) {
-        Write-Error "Jaeger query gateway in namespace '$namespace' must expose NodePort $expectedNodePort (found '$actualNodePort')."
-        exit 1
-    }
-
-    Write-Host "Verified Jaeger query gateway in namespace '$namespace' on NodePort $expectedNodePort."
+} finally {
+    Remove-Item -LiteralPath $traceRoute -ErrorAction SilentlyContinue
 }
 
 Write-Host "Observation Plane installation completed."

@@ -164,7 +164,6 @@ describe('DashboardPage', () => {
     );
     expect(screen.getByRole('region', { name: 'Áp lực sự cố' })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Hạ tầng giao thông' })).toBeInTheDocument();
-    expect(screen.getByText(/nhiều cảnh báo có thể liên quan đến một sự cố/i)).toBeInTheDocument();
   });
 
   it('keeps the compact status strip to at most four summary items and does not duplicate counts', async () => {
@@ -270,17 +269,18 @@ describe('DashboardPage', () => {
     expect(pressure.compareDocumentPosition(telemetry) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     expect(within(telemetry).getByRole('button', { name: /tổng quan its/i })).toBeInTheDocument();
-    expect(within(telemetry).getByRole('button', { name: /promql/i })).toBeInTheDocument();
-    expect(within(telemetry).getByRole('button', { name: /nhật ký loki/i })).toBeInTheDocument();
+    expect(within(telemetry).getByRole('button', { name: /chỉ số/i })).toBeInTheDocument();
+    expect(within(telemetry).getByRole('button', { name: /nhật ký/i })).toBeInTheDocument();
+    expect(within(telemetry).queryByText(/promql|loki/i)).not.toBeInTheDocument();
 
-    const promqlTab = within(telemetry).getByRole('button', { name: /promql/i });
-    promqlTab.focus();
-    expect(promqlTab).toHaveFocus();
-    fireEvent.click(promqlTab);
-    expect(screen.getByPlaceholderText(/promql/i)).toBeInTheDocument();
+    const metricsTab = within(telemetry).getByRole('button', { name: /chỉ số/i });
+    metricsTab.focus();
+    expect(metricsTab).toHaveFocus();
+    fireEvent.click(metricsTab);
+    expect(screen.getByPlaceholderText(/biểu thức truy vấn/i)).toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Khoảng thời gian' })).toHaveValue('15');
 
-    fireEvent.click(within(telemetry).getByRole('button', { name: /nhật ký loki/i }));
+    fireEvent.click(within(telemetry).getByRole('button', { name: /nhật ký/i }));
     expect(screen.getByLabelText(/dịch vụ/i)).toBeInTheDocument();
   });
 
@@ -293,18 +293,15 @@ describe('DashboardPage', () => {
     expect(api.fetchDashboardOverview).toHaveBeenCalledWith();
   });
 
-  it('renders ITS field health and filters by corridor', async () => {
+  it('renders ITS field health grouped by intersection without a corridor filter', async () => {
     vi.mocked(api.fetchDashboardOverview).mockResolvedValue(mockOverviewData);
     renderDashboard();
     const health = await screen.findByLabelText('Điểm sức khỏe trung bình');
     expect(health).toHaveTextContent('6 thiết bị');
     expect(screen.queryByText('—')).not.toBeInTheDocument();
     expect(screen.queryByText('–')).not.toBeInTheDocument();
-
-    await screen.findByRole('option', { name: 'Tây Sơn' });
-    fireEvent.change(screen.getByRole('combobox', { name: 'Tuyến' }), { target: { value: 'tay-son' } });
-    expect(screen.getByLabelText('Điểm sức khỏe trung bình')).toHaveTextContent('4 thiết bị');
-    expect(screen.getByRole('region', { name: 'Theo site' })).toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Tuyến' })).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Theo nút giao' })).toBeInTheDocument();
   });
 
   it('counts predictive ITS incidents in the incident card', async () => {

@@ -48,7 +48,6 @@ def test_observation_plane_manifests_exist_and_are_valid():
         "alloy.yaml",
         "istio-telemetry.yaml",
         "gateway-services.yaml",
-        "trace-gateways.yaml",
     ]
     for filename in required_manifests:
         manifest_path = OBSERVATION_DIR / filename
@@ -59,54 +58,14 @@ def test_observation_plane_manifests_exist_and_are_valid():
         assert len(docs) > 0
 
 
-def test_jaeger_query_gateways_have_target_specific_nodeports():
-    manifest_path = OBSERVATION_DIR / "trace-gateways.yaml"
-    assert manifest_path.exists(), "Missing observation manifest: trace-gateways.yaml"
-
-    services = [
-        doc
-        for doc in yaml.safe_load_all(manifest_path.read_text(encoding="utf-8"))
-        if doc is not None
-    ]
-    assert len(services) == 2
-
-    expected = [
-        ("test-hotel-reservation", {"io.kompose.service": "jaeger"}, 32003),
-        ("test-social-network", {"service": "jaeger"}, 32004),
-    ]
-    for service, (namespace, selector, node_port) in zip(services, expected, strict=True):
-        assert service["apiVersion"] == "v1"
-        assert service["kind"] == "Service"
-        assert service["metadata"]["name"] == "jaeger-query-gateway"
-        assert service["metadata"]["namespace"] == namespace
-        assert service["spec"]["type"] == "NodePort"
-        assert service["spec"]["selector"] == selector
-        assert service["spec"]["ports"] == [
-            {
-                "name": "query-http",
-                "port": 16686,
-                "targetPort": 16686,
-                "nodePort": node_port,
-            }
-        ]
-
-
-def test_only_trace_gateway_manifest_is_reincluded_from_aiopslab_ignore_rule():
-    expected_ignored = [
-        ("infra/aiopslab/observation/trace-gateways.yaml", False),
+def test_tempo_collector_assets_are_reincluded_from_aiopslab_ignore_rule():
+    for path, ignored in [
+        ("infra/aiopslab/observation/tempo/base/collector.yaml", False),
         ("infra/aiopslab/observation/loki.yaml", True),
         ("infra/aiopslab/other/placeholder.yaml", True),
-    ]
-    for path, should_be_ignored in expected_ignored:
-        result = subprocess.run(
-            ["git", "check-ignore", "--no-index", "--quiet", "--", path],
-            cwd=REPO_ROOT,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert result.returncode in (0, 1), result.stderr
-        assert (result.returncode == 0) is should_be_ignored, path
+    ]:
+        result = subprocess.run(["git", "check-ignore", "--no-index", "--quiet", "--", path], cwd=REPO_ROOT)
+        assert (result.returncode == 0) is ignored
 
 
 def _run_observation_installer(tmp_path: Path, missing_namespace: str | None = None):
@@ -119,22 +78,21 @@ def _run_observation_installer(tmp_path: Path, missing_namespace: str | None = N
     command_log = tmp_path / "kubectl.log"
     kubectl_stub = """@echo off
 if defined FAKE_KUBECTL_LOG echo %*>>"%FAKE_KUBECTL_LOG%"
-if "%1"=="get" if "%2"=="service" (
-  if defined FAKE_MISSING_NODEPORT if "%5"=="%FAKE_MISSING_NODEPORT%" exit /b 0
-  if "%5"=="test-hotel-reservation" echo 32003
-  if "%5"=="test-social-network" echo 32004
+if "%1"=="rollout" (
+  if defined FAKE_MISSING_COLLECTOR if "%5"=="%FAKE_MISSING_COLLECTOR%" exit /b 1
 )
 exit /b 0
 """
     (fake_bin / "kubectl.cmd").write_text(kubectl_stub, encoding="ascii")
+    (fake_bin / "helm.cmd").write_text("@echo off\nexit /b 0\n", encoding="ascii")
 
     env = os.environ.copy()
     env["PATH"] = str(fake_bin) + os.pathsep + env.get("PATH", "")
     env["FAKE_KUBECTL_LOG"] = str(command_log)
     if missing_namespace is not None:
-        env["FAKE_MISSING_NODEPORT"] = missing_namespace
+        env["FAKE_MISSING_COLLECTOR"] = missing_namespace
     else:
-        env.pop("FAKE_MISSING_NODEPORT", None)
+        env.pop("FAKE_MISSING_COLLECTOR", None)
 
     result = subprocess.run(
         [powershell, "-NoProfile", "-File", str(OBSERVATION_INSTALLER)],
@@ -150,17 +108,18 @@ exit /b 0
     return result, log
 
 
-def test_observation_installer_applies_and_verifies_jaeger_gateways(tmp_path: Path):
+def test_observation_installer_applies_and_verifies_tempo_collectors(tmp_path: Path):
     result, kubectl_log = _run_observation_installer(tmp_path)
 
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "trace-gateways.yaml" in kubectl_log
-    assert "32003" in result.stdout
-    assert "32004" in result.stdout
+    assert "apply -k" in kubectl_log
+    assert "delete deployment jaeger" in kubectl_log
+    assert "Verified Tempo collector" in result.stdout
+    assert "test-social-network" in result.stdout
 
 
 @pytest.mark.parametrize("namespace", ["test-hotel-reservation", "test-social-network"])
-def test_observation_installer_fails_when_a_jaeger_nodeport_is_missing(
+def test_observation_installer_fails_when_a_tempo_collector_is_unready(
     tmp_path: Path, namespace: str
 ):
     result, _ = _run_observation_installer(tmp_path, missing_namespace=namespace)

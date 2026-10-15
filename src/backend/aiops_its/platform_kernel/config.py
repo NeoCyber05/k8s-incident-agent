@@ -145,6 +145,16 @@ class Settings(BaseSettings):
     # Seconds a worker reuses the DB-stored LLM connection before re-reading it.
     LLM_CONFIG_CACHE_SECONDS: float = Field(default=5.0, ge=0, le=300)
 
+    # Local embedding model (runbook hybrid search). Off by default: no new
+    # dependency is assumed to be running until an operator opts in. Points
+    # at an Ollama-style OpenAI-compatible endpoint; kept separate from LLM_*
+    # since this is a text-embedding model, not a chat model.
+    RUNBOOKS_HYBRID_SEARCH_ENABLED: bool = False
+    EMBEDDING_MODEL: str = "ollama/embeddinggemma"
+    EMBEDDING_BASE_URL: str | None = "http://localhost:11434"
+    EMBEDDING_API_KEY: str | None = None
+    EMBEDDING_TIMEOUT_SECONDS: float = 10.0
+
     # Telegram Settings
     TELEGRAM_BOT_TOKEN: str = "fake-bot-token"
     TELEGRAM_CHAT_ID: str = "fake-chat-id"

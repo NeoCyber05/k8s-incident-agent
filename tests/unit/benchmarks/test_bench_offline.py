@@ -97,13 +97,47 @@ async def test_smoke_suite_is_fast(config, topology):
 
 async def test_named_suite_quality_bar(config, topology):
     runs = await driver(config, topology).run(select_cases(config, topology, "named").cases, repeats=1)
-    assert all(run.status == "valid" for run in runs), [(r.case.case_id, r.reason) for r in runs]
-    for run in runs:
+    # This driver mirrors Prometheus alerts. The thermal forecast scenario
+    # belongs to the separate smart-monitor robust_linear evaluator.
+    skipped = [run for run in runs if run.status == "skipped"]
+    assert [run.case.case_id for run in skipped] == ['thermal_forecast']
+    assert 'ITSCabinetThermalForecastPredicted' in skipped[0].reason
+    supported = [run for run in runs if run.case.case_id != 'thermal_forecast']
+    assert all(run.status == "valid" for run in supported), [(r.case.case_id, r.reason) for r in supported]
+    for run in supported:
         assert run.verdicts[BASELINE].notifications >= run.verdicts[AIOPS].notifications, run.case.case_id
         if run.case.roots:
             assert topk(run.verdicts[AIOPS], run.case, 1) == 1.0, (run.case.case_id, run.verdicts[AIOPS].ranking)
     overall = aggregate(runs, [BASELINE, AIOPS], {})["overall"]
     assert overall[AIOPS]["noise_reduction"]["value"] > 0
+
+
+async def test_smart_monitor_case_is_explicitly_unsupported_offline(config, topology, named):
+    run = await driver(config, topology).run_case(named['thermal_forecast'])
+    assert run.status == 'skipped'
+    assert run.reason == 'offline rule mirror does not support expected alerts: ITSCabinetThermalForecastPredicted'
+    assert run.alerts == [] and run.verdicts == {}
+
+
+async def test_supported_but_unobserved_fault_remains_a_valid_miss(config, topology, named):
+    from dataclasses import replace
+    from aiops_its.benchmarks.its.metrics import system_summary
+
+    # A supported alert not firing must still count as FN, never be skipped.
+    case = replace(named['uplink_cut'], steps=(), horizon_s=60)
+    run = await driver(config, topology).run_case(case)
+    assert run.status == 'valid'
+    assert system_summary([run], AIOPS)['detection']['fn'] == 1
+
+
+async def test_supported_alert_alternative_keeps_case_applicable(config, topology, named):
+    from dataclasses import replace
+
+    original = named['uplink_cut']
+    root = replace(original.roots[0], alerts=original.roots[0].alerts | {'UnsupportedAlternative'})
+    case = replace(original, roots=(root,), expect_alerts=root.alerts, steps=(), horizon_s=60)
+    run = await driver(config, topology).run_case(case)
+    assert run.status == 'valid'
 
 
 @pytest.mark.skipif(not os.getenv("ITS_BENCH_FULL"), reason="set ITS_BENCH_FULL=1 to run the whole generated suite")

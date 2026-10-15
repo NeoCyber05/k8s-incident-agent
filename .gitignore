@@ -24,12 +24,12 @@ infra/local/logs/*
 .tmp-*
 tmp/
 AIOpsLab/
-# Keep only the Jaeger gateway manifest from the ignored AIOpsLab tree.
+# Keep the Tempo collector assets from the ignored AIOpsLab tree.
 !infra/aiopslab/
 infra/aiopslab/*
 !infra/aiopslab/observation/
 infra/aiopslab/observation/*
-!infra/aiopslab/observation/trace-gateways.yaml
+!infra/aiopslab/observation/tempo/
 repo_reference/
 .agents/
 .artifacts/aiopslab/
@@ -68,3 +68,9 @@ infra/local/prometheus/targets/its-field-lab.yml
 firmware/**/secrets.h
 firmware/**/.pio/
 data/its-field-gateway/
+
+# AI-generated plans and specifications
+plans/
+*plan*.md
+*plan*.json
+*spec*.md

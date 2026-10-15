@@ -1,33 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { forecastState, powerOutageState, topologyFixture } from '../livemap/fixtures';
-import type { ItsCorridor } from '../livemap/types';
 import {
   attentionList,
   averageScore,
   fieldAssets,
-  filterByCorridor,
-  groupByCorridor,
   groupBySite,
   groupByType,
   healthCounts,
   topForecasts,
 } from './itsOverviewModel';
 
-const corridors: ItsCorridor[] = [
-  { id: 'truong-chinh', name: 'Trường Chinh', sites: ['nga-tu-so', 'nga-tu-vong'] },
-  { id: 'tay-son', name: 'Tây Sơn', sites: ['nga-tu-so'] },
-];
-
 describe('itsOverviewModel', () => {
   it('keeps only devices and cabinets as field assets', () => {
     const ids = fieldAssets(topologyFixture).map((n) => n.id).sort();
     expect(ids).toEqual(['CAM-01', 'CAM-02', 'CAM-03', 'CB-01', 'CB-02', 'IOT-01']);
-  });
-
-  it('filters assets by corridor sites and passes everything through without a corridor', () => {
-    const assets = fieldAssets(topologyFixture);
-    expect(filterByCorridor(assets, corridors[1]).map((n) => n.id).sort()).toEqual(['CAM-01', 'CAM-02', 'CB-01', 'IOT-01']);
-    expect(filterByCorridor(assets, undefined)).toHaveLength(6);
   });
 
   it('counts health and treats missing state as unknown', () => {
@@ -52,14 +38,8 @@ describe('itsOverviewModel', () => {
     expect(rows[0].counts).toEqual({ online: 0, degraded: 1, critical: 0, offline: 2, unknown: 0 });
   });
 
-  it('summarises corridors and sites by problem count and average score', () => {
+  it('summarises intersections by problem count', () => {
     const assets = fieldAssets(topologyFixture);
-    const byCorridor = groupByCorridor(assets, forecastState.nodes, corridors);
-    expect(byCorridor.map((r) => [r.key, r.problem, r.total, r.avgScore])).toEqual([
-      ['truong-chinh', 6, 6, 69],
-      ['tay-son', 4, 4, null],
-    ]);
-
     const bySite = groupBySite(assets, powerOutageState.nodes, topologyFixture);
     expect(bySite.map((r) => [r.key, r.label, r.problem, r.total])).toEqual([
       ['nga-tu-so', 'Ngã Tư Sở', 4, 4],

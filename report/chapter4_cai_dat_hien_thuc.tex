@@ -1,0 +1,94 @@
+% ==============================================================================
+% CHƯƠNG 4: HIỆN THỰC HÓA VÀ CÀI ĐẶT HỆ THỐNG
+% ==============================================================================
+
+\section{Môi trường phát triển và Công nghệ triển khai}
+
+Hệ thống \textbf{AIOps-ITS} được hiện thực hóa với các công nghệ và công cụ hiện đại:
+\begin{itemize}
+    \item \textbf{Ngôn ngữ và Quản lý môi trường:} Python 3.11+ kết hợp công cụ quản lý gói siêu tốc \texttt{uv}; TypeScript và Node.js cho tầng Frontend.
+    \item \textbf{Backend Framework:} \texttt{FastAPI} xây dựng RESTful API bất đồng bộ (Asynchronous I/O), \texttt{Pydantic v2} định nghĩa mô hình dữ liệu nghiêm ngặt.
+    \item \textbf{Cơ sở dữ liệu & Quản lý Schema:} \texttt{PostgreSQL} kết hợp \texttt{SQLAlchemy} và \texttt{Alembic} quản lý trạng thái máy và phiên thực nghiệm; \texttt{MongoDB} lưu trữ dữ liệu không gian địa lý và bản sao số thiết bị IoT.
+    \item \textbf{Giao diện người dùng:} \texttt{Next.js 14}, \texttt{React}, \texttt{Tailwind CSS}, và thư viện bản đồ tương tác hiển thị vị trí các nút giao thông và camera.
+    \item \textbf{Điều phối hạ tầng container:} \texttt{Docker Compose v2} quản lý mạng lưới dịch vụ nền tảng; \texttt{Kind (Kubernetes in Docker)} cung cấp cụm máy chủ giả lập đa dịch vụ.
+\end{itemize}
+
+\begin{figure}[h]
+    \centering
+    % \includegraphics[width=0.75\textwidth]{images/ch4_stack_overview.png}
+    \caption{Ngăn xếp công nghệ phát triển hệ thống AIOps-ITS}
+    \label{fig:ch4_stack_overview}
+\end{figure}
+
+\section{Hiện thực hóa Backend Core và Tầng Quan sát (Observation Plane)}
+
+\subsection{Cấu trúc mã nguồn Backend}
+Mã nguồn backend được tổ chức theo kiến trúc module hóa phân tầng rõ ràng:
+\begin{itemize}
+    \item \texttt{src/backend/aiops\_its/api/}: Chứa các router định nghĩa API cho sự cố, mục tiêu vận hành (targets), phiên chat và phê duyệt hành động.
+    \item \texttt{src/backend/aiops\_its/core/}: Bộ điều phối sự cố, quản lý máy trạng thái và kết nối cơ sở dữ liệu.
+    \item \texttt{src/backend/aiops\_its/rca/}: Hiện thực hóa động cơ suy luận GALA+, xây dựng đồ thị topo và trích xuất ngữ cảnh.
+    \item \texttt{src/backend/aiops\_its/agents/}: Xây dựng các công cụ hỗ trợ cho tác nhân AI (Agent Tools) và quản lý hội thoại.
+    \item \texttt{src/backend/aiops\_its/targets/}: Quản lý mô hình bất biến \texttt{OperationalTargetContext} và bộ giải quyết mục tiêu \texttt{OperationalTargetResolver}.
+\end{itemize}
+
+\subsection{Tích hợp đa nguồn dữ liệu quan sát}
+\begin{itemize}
+    \item \textbf{Prometheus Client:} Thực hiện truy vấn thời gian thực bằng PromQL để lấy các chỉ số CPU, Memory, Network I/O và độ trễ HTTP.
+    \item \textbf{Loki Client:} Sử dụng LogQL để truy vấn nhanh các dòng log chứa từ khóa ngoại lệ (\texttt{ERROR}, \texttt{Exception}, \texttt{Timeout}) theo khoảng thời gian tùy biến.
+    \item \textbf{Tempo Client:} Truy xuất vết phân tán theo \texttt{trace\_id} để xác định chính xác dịch vụ gây ra độ trễ cao nhất trong chuỗi gọi.
+    \item \textbf{MQTT Field Gateway Worker:} Đăng ký lắng nghe liên tục các topic cảm biến, định dạng dữ liệu JSON thành telemetry chuẩn và cập nhật trực tiếp vào cơ sở dữ liệu.
+\end{itemize}
+
+\section{Hiện thực hóa Động cơ suy luận GALA+ và Tác nhân AI}
+
+\subsection{Xây dựng đồ thị tô-pô phụ thuộc động}
+Hệ thống tải cấu hình quan hệ giữa các dịch vụ và thành phần IoT thành một đối tượng đồ thị có hướng (Directed Graph). Mỗi nút biểu diễn một dịch vụ/thiết bị, và mỗi cạnh biểu diễn mối quan hệ phụ thuộc (Call dependency / Network link). Khi có cảnh báo kích hoạt, thuật toán tìm kiếm theo chiều rộng/chiều sâu (BFS/DFS) được áp dụng để khoanh vùng các nút thượng nguồn có nguy cơ là nguồn phát sinh lỗi.
+
+\subsection{Trích xuất ngữ cảnh tinh gọn (Context Window Optimization)}
+Để tối ưu hóa chi phí token và tránh quá tải ngữ cảnh cho LLM, module \texttt{ContextBuilder} thực hiện:
+\begin{enumerate}
+    \item Cắt lọc dữ liệu metrics chỉ lấy các điểm đỉnh (peak) hoặc đột biến bất thường (anomaly spike).
+    \item Khử trùng lặp các dòng log lỗi giống nhau, chỉ giữ lại mẫu log đại diện kèm số lần xuất hiện (occurrence count).
+    \item Tổng hợp thông tin topo xung quanh nút nghi vấn dưới định dạng Markdown súc tích.
+\end{enumerate}
+
+\subsection{Hiện thực hóa Agent Tools và Cổng phê duyệt an toàn (Approval Gate)}
+Các công cụ phục vụ AI được chia thành hai nhóm riêng biệt:
+\begin{itemize}
+    \item \textbf{Nhóm công cụ chỉ đọc (Read-only Tools):} \texttt{query\_metrics}, \texttt{fetch\_logs}, \texttt{inspect\_pod\_status}. Các công cụ này được tự do thực thi trong vòng lặp ReAct của Agent để thu thập bằng chứng.
+    \item \textbf{Nhóm công cụ thay đổi trạng thái (Mutating Tools):} \texttt{propose\_service\_restart}, \texttt{propose\_config\_patch}, \texttt{propose\_traffic\_reroute}. Khi Agent gọi các công cụ này, hệ thống sẽ sinh ra một \texttt{ActionProposal} lưu vào DB với \texttt{token} ngẫu nhiên mã hóa và đặt trạng thái \texttt{PENDING\_APPROVAL}.
+\end{itemize}
+
+\section{Hiện thực hóa Giao diện Điều hành và ChatOps}
+
+\subsection{Giao diện Web Console (AIOps-ITS Operations Dashboard)}
+\begin{itemize}
+    \item \textbf{Live Incident Feed:} Hiển thị danh sách sự cố theo mức độ nghiêm trọng (Critical, High, Warning), cập nhật tức thời qua WebSocket hoặc SSE.
+    \item \textbf{RCA Graph Viewer:} Trực quan hóa đồ thị dịch vụ, tô đỏ nút được xác định là Patient-0 và hiển thị bằng chứng trích xuất từ logs/metrics.
+    \item \textbf{IoT City Map & Traffic Twin:} Bản đồ số trực quan thể hiện trạng thái các ngã tư, tủ tín hiệu đèn và camera giao thông thời gian thực.
+\end{itemize}
+
+\begin{figure}[h]
+    \centering
+    % \includegraphics[width=0.85\textwidth]{images/ch4_web_ui_dashboard.png}
+    \caption{Giao diện Web Console điều hành sự cố và bản đồ số giao thông}
+    \label{fig:ch4_web_ui_dashboard}
+\end{figure}
+
+\subsection{Tích hợp Telegram Bot điều phối sự cố 2 bước}
+Sử dụng thư viện \texttt{python-telegram-bot} để xây dựng kênh giao tiếp hai chiều với đội ngũ SRE:
+\begin{itemize}
+    \item Khi sự cố xảy ra, Bot gửi tin nhắn cảnh báo đính kèm kết luận phân tích của GALA+.
+    \item Đi kèm tin nhắn là bàn phím nội tuyến (Inline Keyboard) chứa nút bấm \textbf{"Phê duyệt khắc phục"} và \textbf{"Từ chối"}.
+    \item Khi người trực nhấn nút, callback gửi yêu cầu kèm token về API để thực thi hành động một cách bảo mật và an toàn.
+\end{itemize}
+
+\section{Hiện thực hóa Nền tảng Thí nghiệm AIOpsLab và Quản lý Phiên bền vững}
+
+Để phục vụ công tác kiểm chuẩn khoa học, hệ thống tích hợp phân hệ \texttt{aiopslab-runtime}:
+\begin{itemize}
+    \item \textbf{Always-On Application Fleet:} Cụm dịch vụ Hotel Reservation và Social Network được duy trì hoạt động liên tục trong cụm Kind, có bộ phát tải nền (Baseline Traffic Generator) 2 req/s đảm bảo tỉ lệ thành công đạt $\ge 95\%$.
+    \item \textbf{Kubernetes Lease Gating:} Cơ chế khóa \texttt{aiops-its-experiment-lock} ngăn ngừa việc nhiều thử nghiệm tiêm lỗi chạy đè lên nhau.
+    \item \textbf{Cơ chế Phục hồi bồi hoàn (Compensating Recovery):} Sau mỗi phiên tiêm lỗi (thay đổi cấu hình cổng, ngắt dịch vụ, tràn tài nguyên), hệ thống tự động bồi hoàn trạng thái hệ thống về đúng bản gốc (Before == After), đảm bảo tính toàn vẹn của môi trường thí nghiệm.
+\end{itemize}

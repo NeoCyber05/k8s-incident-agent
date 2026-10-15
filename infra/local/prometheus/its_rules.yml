@@ -82,7 +82,7 @@ groups:
           runbook_hint: check_switch_power_and_uplink
 
       - alert: ITSCameraOffline
-        expr: its_device_up{device_type="camera"} == 0
+        expr: its_device_up{device_family="ip_camera"} == 0
         for: 30s
         labels:
           severity: critical
@@ -98,8 +98,8 @@ groups:
           runbook_hint: check_camera_poe_and_cable
 
       - alert: ITSDeviceOffline
-        # Every non-camera device type (cameras keep their own rule and runbook).
-        expr: its_device_up{device_type!="camera"} == 0
+        # Every non-camera device family (cameras keep their own rule and runbook).
+        expr: its_device_up{device_family!="ip_camera"} == 0
         for: 30s
         labels:
           severity: warning

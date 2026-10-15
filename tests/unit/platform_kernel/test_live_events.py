@@ -1,14 +1,7 @@
 import pytest
-from tests.mongo_seed import flush
-from aiops_its.platform_kernel.mongo import commit_unit, rollback_unit
 
 from aiops_its.platform_kernel import live_events
 from aiops_its.platform_kernel.live_events import MAX_NOTIFY_BYTES, publish_live_event
-
-
-@pytest.fixture
-async def factory(mongo_session_factory):
-    yield mongo_session_factory
 
 
 @pytest.fixture(autouse=True)
@@ -17,29 +10,23 @@ def reset_dispatch():
     live_events.set_local_dispatch(None)
 
 
-@pytest.mark.asyncio
-async def test_event_is_dispatched_only_after_commit(factory):
+async def test_event_is_written_to_the_outbox_immediately(mongo_db):
+    await publish_live_event(mongo_db, None, "incident.updated", {"incident_id": "i-1"})
+
+    doc = await mongo_db.outbox_events.find_one({"topic": "live.incident.updated"})
+    assert doc is not None
+    assert doc["payload"] == {"incident_id": "i-1"}
+    assert doc["status"] == "published"
+
+
+async def test_local_dispatch_is_used_when_the_handle_has_no_outbox_collection():
     received = []
     live_events.set_local_dispatch(lambda event, payload: received.append((event, payload)))
 
-    async with factory() as session:
-        await publish_live_event(session, "incident.updated", {"incident_id": "i-1"})
-        assert received == []
-        await flush(session)
+    # A bare object (no `outbox_events` attribute) stands in for a non-Mongo handle.
+    await publish_live_event(object(), None, "incident.updated", {"incident_id": "i-1"})
 
     assert received == [("incident.updated", {"incident_id": "i-1"})]
-
-
-@pytest.mark.asyncio
-async def test_rolled_back_event_is_dropped(factory):
-    received = []
-    live_events.set_local_dispatch(lambda event, payload: received.append(event))
-
-    async with factory() as session:
-        await publish_live_event(session, "incident.updated", {"incident_id": "i-1"})
-        await rollback_unit(session)
-
-    assert received == []
 
 
 def test_oversized_payload_is_reduced_to_reference_keys():

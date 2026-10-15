@@ -1,0 +1,75 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tempo-collector
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: tempo-collector
+  template:
+    metadata:
+      labels:
+        app: tempo-collector
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: alloy
+          image: grafana/alloy:v1.0.0
+          args:
+            - run
+            - --server.http.listen-addr=0.0.0.0:12345
+            - /etc/alloy/config.alloy
+          env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: TEMPO_OTLP_HTTP_ENDPOINT
+              value: http://host.docker.internal:4318
+          ports:
+            - {name: jaeger-compact, containerPort: 6831, protocol: UDP}
+            - {name: jaeger-binary, containerPort: 6832, protocol: UDP}
+            - {name: jaeger-http, containerPort: 14268}
+            - {name: jaeger-grpc, containerPort: 14250}
+            - {name: health, containerPort: 12345}
+          readinessProbe:
+            httpGet: {path: /-/ready, port: health}
+          livenessProbe:
+            httpGet: {path: /-/healthy, port: health}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 512Mi}
+          volumeMounts:
+            - {name: config, mountPath: /etc/alloy, readOnly: true}
+      volumes:
+        - name: config
+          configMap:
+            name: tempo-collector
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tempo-collector
+spec:
+  selector:
+    app: tempo-collector
+  ports:
+    - {name: jaeger-compact, port: 6831, protocol: UDP, targetPort: 6831}
+    - {name: jaeger-binary, port: 6832, protocol: UDP, targetPort: 6832}
+    - {name: jaeger-http, port: 14268, targetPort: 14268}
+    - {name: jaeger-grpc, port: 14250, targetPort: 14250}
+---
+# Existing application clients resolve this ingest-only DNS name.
+apiVersion: v1
+kind: Service
+metadata:
+  name: jaeger
+spec:
+  selector:
+    app: tempo-collector
+  ports:
+    - {name: thrift-compact, port: 6831, protocol: UDP, targetPort: 6831}
+    - {name: thrift-binary, port: 6832, protocol: UDP, targetPort: 6832}
+    - {name: thrift-http, port: 14268, targetPort: 14268}
+    - {name: grpc, port: 14250, targetPort: 14250}

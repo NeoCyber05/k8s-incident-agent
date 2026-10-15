@@ -39,7 +39,7 @@ def _trace_item(name: str = "sample-service") -> EvidenceItem:
     return EvidenceItem(
         id=f"ev-trace-{name}",
         type="TRACE",
-        query_template_id="jaeger_traces",
+        query_template_id="tempo_traces",
         parameters={"service": name},
         time_range={},
         checksum="chk-trace",

@@ -5,6 +5,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 import pytest
+import httpx
 
 from aiops_its.llm.api import llm_router
 from aiops_its.llm.secrets import decrypt_api_key
@@ -57,6 +58,61 @@ def test_profiles_keep_distinct_keys_and_never_return_secrets(client, db):
 
     keys = {row["provider"]: decrypt_api_key(row["encrypted_api_key"]) for row in db.llm_connections.find({})}
     assert keys == {"openai_compatible": "gateway-secret", "gemini": "gemini-secret"}
+
+
+def test_openrouter_profile_persists_and_can_bind_every_consumer(client, db):
+    created = _create(client, "openrouter", "openai/gpt-4o-mini", "router-test-key")
+    assert created.status_code == 201
+    profile = created.json()
+    assert profile["provider"] == "openrouter"
+    assert profile["base_url"] == "https://openrouter.ai/api/v1"
+    assert "router-test-key" not in created.text
+    stored = db.llm_connections.find_one({"_id": profile["id"]})
+    assert decrypt_api_key(stored["encrypted_api_key"]) == "router-test-key"
+
+    bindings = client.get("/api/v1/llm/bindings").json()["items"]
+    for purpose in ("assistant", "rca", "agent"):
+        revision = next(item["revision"] for item in bindings if item["purpose"] == purpose)
+        response = client.put(f"/api/v1/llm/bindings/{purpose}", json={
+            "expected_revision": revision,
+            "selection": {"connection_id": profile["id"], "model": "google/gemini-2.5-flash"},
+        })
+        assert response.status_code == 200
+        assert response.json()["provider"] == "openrouter"
+        assert response.json()["effective_model"] == "google/gemini-2.5-flash"
+
+    usage = client.get("/api/v1/llm/usage")
+    assert usage.status_code == 200
+    configured = [consumer["configured"] for consumer in usage.json()["consumers"] if consumer["configured"]]
+    assert any(snapshot["provider"] == "openrouter" for snapshot in configured)
+    assert "router-test-key" not in usage.text
+    updated = client.patch(f"/api/v1/llm/connections/{profile['id']}", json={
+        "expected_revision": profile["revision"], "base_url": None,
+    })
+    assert updated.status_code == 200
+    assert updated.json()["base_url"] == "https://openrouter.ai/api/v1"
+
+
+def test_openrouter_can_discover_models_before_choosing_one(client, monkeypatch):
+    async_client = httpx.AsyncClient
+
+    def handler(request):
+        assert str(request.url) == "https://openrouter.ai/api/v1/models"
+        return httpx.Response(200, json={"data": [
+            {"id": "openai/gpt-4o-mini", "name": "OpenAI: GPT-4o mini", "architecture": {"output_modalities": ["text"]}},
+        ]})
+
+    monkeypatch.setattr("aiops_its.llm.service.httpx.AsyncClient", lambda **kwargs: async_client(
+        **kwargs, transport=httpx.MockTransport(handler)))
+    response = client.post("/api/v1/llm/connections/models-draft", json={"draft": {
+        "provider": "openrouter", "model": "", "api_key": "router-test-key",
+    }})
+    assert response.status_code == 200
+    assert response.json()["items"][0]["id"] == "openai/gpt-4o-mini"
+    probe = client.post("/api/v1/llm/connections/test-draft", json={"draft": {
+        "provider": "openrouter", "model": "", "api_key": "router-test-key",
+    }})
+    assert probe.status_code == 422
 
 
 def test_profile_update_preserves_key_and_checks_revision(client):

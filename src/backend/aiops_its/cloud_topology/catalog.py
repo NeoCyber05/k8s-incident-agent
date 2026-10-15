@@ -26,7 +26,8 @@ class CloudCatalog:
                     source = binding.get('source_id') or (descriptor.telemetry_source if supported else 'unavailable')
                     scope = CloudScope(app_id, env, ns, source)
                     self._scopes.append(scope)
-                    self._routing[scope] = dict(binding) if binding else {'runtime': 'aiopslab' if supported else 'unavailable', 'calls_provider': 'jaeger' if supported else 'unavailable'}
+                    endpoint = application_catalog.telemetry_sources.get(source).trace_endpoints.get(ns) if supported else None
+                    self._routing[scope] = dict(binding) if binding else {'runtime': 'aiopslab' if supported else 'unavailable', 'calls_provider': endpoint.backend if endpoint else 'unavailable'}
                     items = {name: dict(data or {}) for name, data in app.get('services', {}).items()}
                     if supported:
                         for service in descriptor.services:

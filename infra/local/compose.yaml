@@ -76,6 +76,7 @@ services:
       - "3200:3200"
     volumes:
       - ./tempo/tempo.yml:/etc/tempo/tempo.yml:ro
+      - tempo_data:/var/tempo
 
   alloy:
     image: grafana/alloy:v1.0.0
@@ -213,7 +214,7 @@ services:
       - SMART_ALERT_LEASE_SECONDS=${SMART_ALERT_LEASE_SECONDS:-120}
       - SMART_ALERT_METRICS_PORT=${SMART_ALERT_METRICS_PORT:-9107}
       - SMART_ALERT_DIAGNOSTIC_SNAPSHOT_SECONDS=${SMART_ALERT_DIAGNOSTIC_SNAPSHOT_SECONDS:-300.0}
-      - TELEMETRY_SOURCES_PATH=/app/config/lab/telemetry_sources.yaml
+      - TELEMETRY_SOURCES_PATH=${TELEMETRY_SOURCES_PATH:-/app/config/lab/telemetry_sources.yaml}
     labels:
       aiops_its_service: its-smart-alerting
       aiops_its_environment: development
@@ -259,6 +260,7 @@ services:
     ports:
       - "8000:8000"
     environment:
+      - TELEMETRY_SOURCES_PATH=${TELEMETRY_SOURCES_PATH:-/app/config/lab/telemetry_sources.yaml}
       - OTEL_EXPORTER_OTLP_ENDPOINT=http://alloy:4318
       - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-aiops_its}:${MONGODB_ROOT_PASSWORD:-aiops_its_secret}@mongodb:27017/?directConnection=true&authSource=admin
       - MONGODB_DATABASE=${MONGODB_DATABASE:-aiops_its}
@@ -312,6 +314,7 @@ services:
     container_name: aiops-its-action-runner
     command: uvicorn aiops_its.apps.action_runner:app --host 0.0.0.0 --port 8020
     environment:
+      - TELEMETRY_SOURCES_PATH=${TELEMETRY_SOURCES_PATH:-/app/config/lab/telemetry_sources.yaml}
       - ACTION_RUNNER_TOKEN=${ACTION_RUNNER_TOKEN:-aiops-its-action-runner-local}
       - ACTION_TARGETS_PATH=/app/config/actions/targets.yaml
       - KUBECONFIG=/kube/config
@@ -346,6 +349,7 @@ services:
     command: python -m aiops_its.apps.action_worker
     restart: unless-stopped
     environment:
+      - TELEMETRY_SOURCES_PATH=${TELEMETRY_SOURCES_PATH:-/app/config/lab/telemetry_sources.yaml}
       - ACTION_RUNNER_URL=${ACTION_RUNNER_URL:-http://aiops-its-action-runner:8020}
       - ACTION_RUNNER_TOKEN=${ACTION_RUNNER_TOKEN:-aiops-its-action-runner-local}
       - ACTION_TARGETS_PATH=/app/config/actions/targets.yaml
@@ -422,6 +426,7 @@ services:
     ports:
       - "9101:9101"
     environment:
+      - TELEMETRY_SOURCES_PATH=${TELEMETRY_SOURCES_PATH:-/app/config/lab/telemetry_sources.yaml}
       - PROMETHEUS_URL=http://prometheus:9090
       - LOKI_URL=http://loki:3100
       - LOG_PROFILES_PATH=/app/config/log_profiles.yaml
@@ -459,6 +464,7 @@ services:
         condition: service_healthy
 
   aiopslab-runtime:
+    profiles: ["lab"]
     build:
       context: ../..
       dockerfile: infra/local/Dockerfile.aiopslab-runtime
@@ -469,11 +475,12 @@ services:
     environment:
       - KUBECONFIG=/kube/config
       - LAB_APPLICATIONS_PATH=/app/config/lab/applications
-      - TELEMETRY_SOURCES_PATH=/app/config/lab/telemetry_sources.yaml
+      - TELEMETRY_SOURCES_PATH=${TELEMETRY_SOURCES_PATH:-/app/config/lab/telemetry_sources.yaml}
       - SERVICE_WORKERS=1
     volumes:
       - ${KUBECONFIG_HOST_PATH:-./kubeconfig.placeholder}:/kube/config:ro
       - ../../config/lab:/app/config/lab:ro
+      - ../../infra/aiopslab/observation/tempo:/app/infra/aiopslab/observation/tempo:ro
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:1818/runtime/readiness')\""]
       interval: 5s
@@ -493,7 +500,7 @@ services:
       - AIOPSLAB_RUNTIME_URL=${AIOPSLAB_RUNTIME_URL:-http://aiopslab-runtime:1818}
       - LAB_SUITES_PATH=/app/config/lab/suites
       - LAB_APPLICATIONS_PATH=/app/config/lab/applications
-      - TELEMETRY_SOURCES_PATH=/app/config/lab/telemetry_sources.yaml
+      - TELEMETRY_SOURCES_PATH=${TELEMETRY_SOURCES_PATH:-/app/config/lab/telemetry_sources.yaml}
     volumes:
       - ../../src/backend:/app/src/backend
       - ../../config:/app/config
@@ -501,8 +508,6 @@ services:
       mongodb:
         condition: service_healthy
       aiops-its-api:
-        condition: service_healthy
-      aiopslab-runtime:
         condition: service_healthy
 
 
@@ -549,6 +554,7 @@ services:
     ports:
       - "9103:9103"
     environment:
+      - TELEMETRY_SOURCES_PATH=${TELEMETRY_SOURCES_PATH:-/app/config/lab/telemetry_sources.yaml}
       - ITS_MODULE_ENABLED=${ITS_MODULE_ENABLED:-false}
       - ITS_INVENTORY_BACKEND=${ITS_INVENTORY_BACKEND:-db}
       - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-aiops_its}:${MONGODB_ROOT_PASSWORD:-aiops_its_secret}@mongodb:27017/?directConnection=true&authSource=admin
@@ -594,6 +600,7 @@ services:
     command: python -m aiops_its.apps.chat_session_worker
     restart: unless-stopped
     environment:
+      - TELEMETRY_SOURCES_PATH=${TELEMETRY_SOURCES_PATH:-/app/config/lab/telemetry_sources.yaml}
       - ITS_MODULE_ENABLED=${ITS_MODULE_ENABLED:-false}
       - ITS_INVENTORY_BACKEND=${ITS_INVENTORY_BACKEND:-db}
       - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-aiops_its}:${MONGODB_ROOT_PASSWORD:-aiops_its_secret}@mongodb:27017/?directConnection=true&authSource=admin
@@ -687,6 +694,7 @@ services:
         condition: service_started
 
 volumes:
+  tempo_data:
   mongodb_data:
   mongodb_config:
   mongodb_mongot:

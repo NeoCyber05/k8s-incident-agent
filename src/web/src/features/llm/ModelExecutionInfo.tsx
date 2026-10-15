@@ -7,7 +7,7 @@ interface Props { execution: LlmExecutionSnapshot | null | undefined; compact?: 
 
 const providerName = (provider: string) => provider === 'gemini'
   ? 'Gemini'
-  : provider === 'openai_compatible' ? 'Custom Gateway' : 'LiteLLM';
+  : provider === 'openai_compatible' ? 'Custom Gateway' : provider === 'openrouter' ? 'OpenRouter' : 'LiteLLM';
 
 export const ModelExecutionInfo: React.FC<Props> = ({ execution, compact = false }) => {
   if (!execution) return <span className="llm-execution-empty">Chưa có thông tin model</span>;

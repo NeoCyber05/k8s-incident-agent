@@ -50,12 +50,99 @@ def test_repository_topology_file_is_valid():
     assert topology.site_of("CAM-01") == "nga-tu-so"
 
 
+def test_repository_catalog_declares_device_families():
+    types = load_topology(default_topology_path()).device_types
+    assert {code for code, spec in types.items() if spec.family == "ip_camera"} == {
+        "camera",
+        "traffic_camera",
+        "anpr_camera",
+    }
+    assert types["controller"].family == "signal_controller"
+    assert types["controller"].switch_loss_effect == "unreachable"
+    assert types["vms"].family == "vms"
+    assert types["vms"].switch_loss_effect == "unreachable"
+    assert types["water_level"].family == "sensor"
+
+
 def test_ancestors_are_nearest_first_and_include_power_and_network_paths(topology):
     assert topology.ancestors("CAM-1") == ["SW-1", "CB-1", "UP-1", "s1"]
     assert topology.is_ancestor("CB-1", "CAM-1")
     assert topology.is_ancestor("UP-1", "CAM-1")
     assert not topology.is_ancestor("CAM-2", "CAM-1")
     assert not topology.is_ancestor("CB-2", "CAM-1")
+
+
+def test_immutable_ancestor_lookup_reuses_walk_without_exposing_cached_list(topology, monkeypatch):
+    from unittest.mock import Mock
+
+    walk = Mock(wraps=topology._walk)
+    monkeypatch.setattr(topology, '_walk', walk)
+    upstream = topology.ancestors('CAM-1')
+    assert upstream == ['SW-1', 'CB-1', 'UP-1', 's1']
+    upstream.clear()
+    assert topology.ancestors('CAM-1') == ['SW-1', 'CB-1', 'UP-1', 's1']
+    assert topology.cabinet_of('CAM-1') == 'CB-1'
+    assert walk.call_count == 1
+
+
+def test_replacement_topology_has_independent_ancestry_and_simulator_samples():
+    from aiops_its.its.simulator.engine import FieldSimulator
+
+    original = parse_topology(copy.deepcopy(BASE))
+    assert original.ancestors('CAM-1') == ['SW-1', 'CB-1', 'UP-1', 's1']
+    assert original.cabinet_of('CAM-1') == 'CB-1'
+    edited = copy.deepcopy(BASE)
+    edited['sites']['s1']['cabinets']['CB-1']['switches']['SW-1']['ports'].pop(1)
+    edited['sites']['s2']['cabinets']['CB-2']['switches']['SW-2']['ports'][2] = 'CAM-1'
+    replacement = parse_topology(edited)
+    assert replacement.ancestors('CAM-1') == ['SW-2', 'CB-2', 's2']
+    assert replacement.cabinet_of('CAM-1') == 'CB-2'
+    assert replacement.is_ancestor('CB-2', 'CAM-1')
+    assert not replacement.is_ancestor('CB-1', 'CAM-1')
+    assert original.cabinet_of('CAM-1') == 'CB-1'
+    simulator = FieldSimulator(original, seed=23)
+    simulator.set_topology(replacement)
+    simulator.grid_off('CB-1', ups_remaining_ratio=0)
+    assert simulator.device_up('CAM-1')
+    simulator.grid_off('CB-2', ups_remaining_ratio=0)
+    assert not simulator.device_up('CAM-1')
+
+
+def test_cached_graph_matches_uncached_seeded_snapshots_and_exported_samples():
+    from aiops_its.its.collector.exporter import FieldMetricsCollector
+    from aiops_its.its.simulator.engine import FieldSimulator
+    from aiops_its.its.topology import Topology
+    from aiops_its.benchmarks.its.series import collect_samples
+
+    class UncachedTopology(Topology):
+        def ancestors(self, node_id):
+            return self._walk(node_id, self.parents)
+
+        def cabinet_of(self, node_id):
+            node = self.node(node_id)
+            if node.kind == 'cabinet':
+                return node.id
+            return next((ancestor for ancestor in self.ancestors(node_id)
+                         if self.node(ancestor).kind == 'cabinet'), None)
+
+    cached = parse_topology(copy.deepcopy(BASE))
+    reference = UncachedTopology({node.id: node for node in cached.nodes()}, cached.device_types)
+    simulators = [FieldSimulator(graph, seed=23) for graph in (cached, reference)]
+    collectors = [FieldMetricsCollector(graph, 'simulator') for graph in (cached, reference)]
+    for index in range(12):
+        for simulator in simulators:
+            if index == 2:
+                simulator.device_fail('CAM-1', mode='poe_hang')
+            if index == 4:
+                simulator.reset_poe_port('CAM-1')
+            if index == 7:
+                simulator.grid_off('CB-2', ups_remaining_ratio=0)
+            simulator.advance(5)
+        snapshots = [simulator.snapshot(now=simulator.sim_seconds) for simulator in simulators]
+        assert snapshots[0] == snapshots[1]
+        for collector, snapshot in zip(collectors, snapshots):
+            collector.update(snapshot)
+        assert collect_samples(collectors[0]) == collect_samples(collectors[1])
 
 
 def test_depth_orders_upstream_nodes_first(topology):
@@ -202,3 +289,76 @@ def test_lab_inventory_merges_into_the_seed_topology():
     assert topology.node("CAM-LAB-01").attributes["rtsp_credential_env"] == "LAB_CAM01_RTSP"
     public = topology.node("CAM-LAB-01").as_public_dict()["attributes"]
     assert not {"rtsp_host", "rtsp_path", "rtsp_credential_env"} & set(public)
+
+
+MIXED = {
+    "device_types": {
+        "camera": {"poe_watts": 9.5},
+        "controller": {"poe_watts": 0, "family": "signal_controller"},
+    },
+    "sites": {
+        "s1": {
+            "uplinks": {"UP-1": {"kind": "fiber"}},
+            "cabinets": {
+                "CB-1": {"switches": {"SW-1": {"uplink": "UP-1", "ports": {1: "CAM-1", 2: "TSC-1"}}}}
+            },
+        }
+    },
+    "devices": {"CAM-1": {"type": "camera"}, "TSC-1": {"type": "controller"}},
+}
+
+
+@pytest.fixture
+def mixed():
+    return parse_topology(copy.deepcopy(MIXED))
+
+
+def test_edges_are_typed_from_node_kinds(mixed):
+    edges = {(edge.parent, edge.child): (edge.relation, edge.effect) for edge in mixed.edges()}
+    assert edges[("CB-1", "SW-1")] == ("power", "down")
+    assert edges[("UP-1", "SW-1")] == ("network", "unreachable")
+    assert edges[("SW-1", "CAM-1")] == ("network", "down")
+    assert edges[("SW-1", "TSC-1")] == ("network", "unreachable")
+    assert edges[("CB-1", "TSC-1")] == ("power", "down")
+    assert ("CB-1", "CAM-1") not in edges
+
+
+def test_switch_failure_kills_poe_devices_but_only_isolates_others(mixed):
+    assert mixed.impact("SW-1") == {"SW-1": "down", "CAM-1": "down", "TSC-1": "unreachable"}
+
+
+def test_cabinet_power_failure_takes_everything_down(mixed):
+    assert mixed.impact("CB-1") == {"CB-1": "down", "SW-1": "down", "CAM-1": "down", "TSC-1": "down"}
+
+
+def test_uplink_cut_leaves_everything_running_but_unreachable(mixed):
+    assert mixed.impact("UP-1") == {
+        "UP-1": "down", "SW-1": "unreachable", "CAM-1": "unreachable", "TSC-1": "unreachable"
+    }
+
+
+def test_down_wins_regardless_of_failed_root_order(mixed):
+    expected = {"UP-1": "down", "CB-1": "down", "SW-1": "down", "CAM-1": "down", "TSC-1": "down"}
+    assert mixed.impact(["UP-1", "CB-1"]) == expected
+    assert mixed.impact(["CB-1", "UP-1"]) == expected
+
+
+def test_blast_radius_splits_down_and_unreachable_devices(mixed):
+    radius = mixed.blast_radius("SW-1")
+    assert radius.devices == ("CAM-1", "TSC-1")
+    assert radius.down_devices == ("CAM-1",)
+    assert radius.unreachable_devices == ("TSC-1",)
+    data = radius.as_dict()
+    assert data["down_devices"] == ["CAM-1"]
+    assert data["unreachable_devices"] == ["TSC-1"]
+
+
+def test_node_family_comes_from_catalog(mixed):
+    assert mixed.node("CAM-1").family == "ip_camera"
+    assert mixed.node("TSC-1").family == "signal_controller"
+    assert mixed.node("SW-1").family is None
+
+
+def test_subgraph_lines_state_failure_impact(mixed):
+    lines = mixed.subgraph_lines("SW-1")
+    assert "If this node fails: down=CAM-1; unreachable (still running)=TSC-1" in lines

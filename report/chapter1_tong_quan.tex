@@ -1,0 +1,173 @@
+% ==============================================================================
+% CHƯƠNG 1: GIỚI THIỆU TỔNG QUAN
+% ==============================================================================
+
+\section{Sự chuyển dịch từ Traditional SDLC sang Agentic SDLC}
+
+\subsection{Khái niệm Agentic SDLC và Sự tiến hóa của Vòng đời phát triển phần mềm}
+Mô hình phát triển phần mềm truyền thống (Traditional SDLC) tuân theo quy trình tuyến tính qua các giai đoạn: Requirements $\rightarrow$ Design $\rightarrow$ Implementation $\rightarrow$ Testing $\rightarrow$ Deployment $\rightarrow$ Maintenance. Trong mô hình này, hầu hết mọi công đoạn đều phụ thuộc nặng nề vào sức người và các phiên bàn giao trung gian, dẫn đến độ trễ lớn và rủi ro sai sót do con người.
+
+Với sự bùng nổ của LLM và Agentic AI, ngành công nghệ phần mềm đang chuyển dịch mạnh mẽ sang mô hình \textbf{Agentic SDLC}. Khác với việc chỉ dùng AI như công cụ hỗ trợ gõ code đơn lẻ, trong Agentic SDLC, các \textbf{Autonomous AI Agents} được tích hợp trực tiếp vào từng mắt xích của vòng đời:
+\begin{itemize}
+    \item Con người chuyển dịch vai trò sang vị trí \textbf{Orchestrator trong cơ chế Human-in-the-loop}, chịu trách nhiệm đặt mục tiêu, định hướng và phê duyệt các quyết định quan trọng.
+    \item Các AI Agent đảm nhiệm vai trò cộng tác viên chuyên trách: Story Generation Agent, Design Agent, Coding Agents, Code Review \& QA Agents, CI/CD Pipeline, và SRE \& Observability Agents.
+\end{itemize}
+
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=0.9\textwidth]{images/traditional_vs_agentic_sdlc.png}
+    \caption{Sự chuyển dịch từ mô hình Traditional SDLC sang Agentic SDLC}
+    \label{fig:traditional_vs_agentic_sdlc}
+\end{figure}
+
+\subsection{Trọng tâm nghiên cứu trong vòng đời Agentic SDLC}
+Trong toàn bộ vòng đời Agentic SDLC gồm 6 giai đoạn (từ tiếp nhận yêu cầu, lập trình, kiểm thử đến phát hành như mô tả trong Hình~\ref{fig:agentic_workflow_sdlc}), đề tài này \textbf{tập trung chuyên sâu vào giai đoạn số 6: Operations \& Feedback}. 
+
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=0.95\textwidth]{images/agentic_workflow_sdlc.png}
+    \caption{Vị trí trọng tâm của đề tài tại giai đoạn Operations \& Feedback trong chuỗi Agentic SDLC}
+    \label{fig:agentic_workflow_sdlc}
+\end{figure}
+
+Giai đoạn vận hành đóng vai trò là "chốt chặn cuối cùng" bảo vệ độ tin cậy và tính liên tục của toàn bộ hệ thống dịch vụ. Tuy nhiên, đây cũng là khâu đang bộc lộ nhiều điểm nghẽn nghiêm trọng nhất trong các phương thức giám sát truyền thống.
+
+\section{Thực trạng và Khó khăn của Giám sát Vận hành Truyền thống}
+
+\subsection{Các điểm nghẽn cốt lõi trong giám sát truyền thống}
+Phương thức giám sát vận hành truyền thống dựa trên các ngưỡng cảnh báo tĩnh (Static Thresholds) và bảng biểu chỉ số rời rạc đang đặt ra 4 thách thức lớn đối với công tác điều hành:
+\begin{enumerate}
+    \item \textbf{Cảnh báo quá nhiều nhưng thiếu trọng tâm (Alert Fatigue):} Khi một trục trặc nhỏ xảy ra, hệ thống gửi đi hàng loạt thông báo dồn dập khiến kỹ sư trực ca bị "ngợp", khó xác định ngay đâu là sự cố thực sự cần can thiệp khẩn cấp.
+    \item \textbf{Hoàn toàn bị động, chỉ biết khi sự cố đã bùng phát:} Giám sát hiện tại chủ yếu là "chờ lỗi xảy ra mới báo", thiếu năng lực dự báo sớm các nguy cơ tiềm ẩn (như thiết bị quá nhiệt, ổ đĩa sắp đầy) để đội ngũ vận hành xử lý phòng ngừa từ trước.
+    \item \textbf{Chẩn đoán thủ công và mất nhiều thời gian:} Khi hệ thống gặp trục trặc, kỹ sư phải tự mình mở từng dịch vụ, đọc thủ công hàng nghìn dòng nhật ký lỗi phức tạp để lần tìm nguyên nhân, kéo dài thời gian gián đoạn dịch vụ.
+    \item \textbf{Công cụ rời rạc, thiếu bức tranh tổng thể:} Các chỉ số phần mềm, trạng thái máy chủ và tín hiệu thiết bị ngoại vi nằm ở nhiều phần mềm riêng biệt, khiến việc theo dõi và đánh giá mức độ ảnh hưởng của sự cố bị phân mảnh.
+\end{enumerate}
+
+\subsection{Thiệt hại từ các sự cố vận hành dịch vụ}
+Hậu quả trực tiếp của các điểm nghẽn trên là kéo dài thời gian phát hiện (MTTD) và thời gian phục hồi dịch vụ (MTTR), gây ra những thiệt hại nặng nề đã được các tổ chức nghiên cứu uy tín toàn cầu công bố:
+\begin{itemize}
+    \item \textbf{Chi phí gián đoạn khổng lồ:} Theo báo cáo \textit{Observability Forecast 2025} của New Relic, chi phí trung bình cho mỗi giờ ngừng hoạt động hệ thống đã lên tới \textbf{500.000 USD/giờ}.
+    \item \textbf{Tổn thất doanh thu và năng suất quy mô lớn:} Nghiên cứu \textit{State of Observability 2026} của Splunk khảo sát các doanh nghiệp toàn cầu chỉ ra rằng: các sự cố downtime ngoài kế hoạch làm tiêu tốn trung bình \textbf{3,8\% doanh thu hàng năm} và khiến đội ngũ kỹ sư mất hàng nghìn giờ làm việc mỗi năm chỉ để xử lý sự cố.
+    \item \textbf{Hiệu ứng domino diện rộng:} Sự cố gián đoạn CrowdStrike (tháng 7/2024) do lỗi cập nhật cấu hình gây ảnh hưởng 8,5 triệu máy tính toàn cầu, làm tê liệt giao thông hàng không và bệnh viện với thiệt hại tài chính ước tính vượt \textbf{5,4 tỷ USD} (theo phân tích của Parametrix).
+\end{itemize}
+
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=0.85\textwidth]{images/incident_damage_statistics.png}
+    \caption{Thống kê thiệt hại từ các sự cố vận hành hệ thống theo các báo cáo toàn cầu}
+    \label{fig:incident_damage_statistics}
+\end{figure}
+
+Đối với lĩnh vực hạ tầng công cộng như \textbf{Hệ thống Giao thông Thông minh ITS}, sự cố gián đoạn hệ thống còn kéo theo những hệ lụy khôn lường hơn thế: ùn tắc giao thông diện rộng, mất dữ liệu xử phạt vi phạm và tiềm ẩn nguy cơ tai nạn đe dọa trực tiếp đến an toàn tính mạng của người dân.
+
+\begin{figure}[h]
+    \centering
+    % \includegraphics[width=0.85\textwidth]{images/traditional_monitoring_limitations.png}
+    \vspace{4.5cm}
+    \caption{Những bất cập cốt lõi của phương thức giám sát truyền thống trong giai đoạn vận hành}
+    \label{fig:traditional_monitoring_limitations}
+\end{figure}
+
+\section{Bối cảnh thực tế tại đơn vị thực tập - Viettel Solutions}
+
+\subsection{Đặc thù hạ tầng giao thông thông minh tại đơn vị thực tập}
+Trong thời gian tham gia chương trình Viettel Digital Talent 2026 và thực tập tại \textbf{Phòng Giao thông thông minh - Trung tâm Đô thị số thuộc Tổng công ty Giải pháp Doanh nghiệp Viettel (Viettel Solutions)}, em đã có cơ hội tiếp cận trực tiếp với quy trình quản trị và vận hành Hệ thống Giao thông Thông minh ITS trong thực tế. 
+
+Tại phòng, đội ngũ kỹ sư vận hành đang chịu trách nhiệm quản lý một mạng lưới hạ tầng phân tán rộng lớn với hàng nghìn Field Devices trải rộng trên nhiều tuyến đường:
+
+\begin{itemize}
+    \item \textbf{Hạ tầng camera giao thông RTSP:} Thu nhận hình ảnh trực tiếp từ các nút giao thông, phục vụ phạt nguội, nhận diện biển số và đếm lưu lượng phương tiện.
+    \item \textbf{Cảm biến IoT hiện trường qua MQTT:} Đo đạc các thông số môi trường tại các tủ kỹ thuật ngoài trời như nhiệt độ, độ ẩm, tình trạng điện lưới/UPS và phát hiện mở cửa tủ.
+    \item \textbf{Cabinet và Traffic Controller:} Chứa switch mạng công nghiệp, bộ điều khiển chu kỳ đèn tín hiệu và đường truyền cáp quang kết nối về trung tâm.
+    \item \textbf{Hạ tầng máy chủ tại Trung tâm Điều hành TOC:} Các máy chủ Linux, cơ sở dữ liệu và cụm dịch vụ chạy container đảm nhận việc xử lý dữ liệu và cung cấp API dịch vụ công.
+\end{itemize}
+
+\begin{figure}[h]
+    \centering
+    % \includegraphics[width=0.85\textwidth]{images/its_field_devices_viettel.png}
+    \vspace{4.5cm}
+    \caption{Mạng lưới thiết bị trường và hạ tầng giám sát thực tế tại Phòng Giao thông thông minh - Viettel Solutions}
+    \label{fig:its_field_devices}
+\end{figure}
+
+\subsection{Các khó khăn thực tế ghi nhận trong quá trình thực tập}
+Qua quá trình thực tập và tìm hiểu thực tế tại phòng, em nhận thấy công tác quản lý và vận hành hệ thống ITS hiện nay đang đối mặt với một số khó khăn chung:
+\begin{itemize}
+    \item \textbf{Quy mô thiết bị lớn và phân tán:} Số lượng thiết bị ngoại vi rất nhiều và trải rộng trên diện bàn địa lý lớn, khiến việc theo dõi và kiểm soát trạng thái đồng bộ gặp nhiều khó khăn.
+    \item \textbf{Cảnh báo nhiều nhưng rời rạc:} Lượng cảnh báo phát sinh hàng ngày khá lớn nhưng thiếu sự liên kết, gây quá tải thông tin cho đội ngũ trực ca và khó xác định ngay nguyên nhân chính của sự cố.
+    \item \textbf{Xử lý còn mang tính thủ công và bị động:} Công tác chẩn đoán nguyên nhân phần lớn vẫn diễn ra sau khi sự cố đã xảy ra, tốn thời gian kiểm tra và phụ thuộc nhiều vào kinh nghiệm của kỹ sư.
+    \item \textbf{Công cụ giám sát chưa chuyên biệt cho ITS:} Các công cụ quản lý CNTT thông thường chưa thực sự gắn kết chặt chẽ với các đặc thù nghiệp vụ hạ tầng giao thông thông minh.
+\end{itemize}
+
+\section{Khảo sát các giải pháp thương mại hiện có và Khoảng trống công nghệ}
+
+Trước những thách thức trên, em đã khảo sát các sản phẩm AI SRE và AIOps hiện có trên thị trường thế giới. Các giải pháp thương mại hiện nay được phân chia thành hai nhóm riêng biệt: nhóm dành cho hạ tầng Cloud và nhóm giám sát IoT, với thông tin tổng hợp thể hiện trong Hình~\ref{fig:commercial_solutions_comparison}.
+
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=0.85\textwidth]{images/commercial_solutions_comparison.png}
+    \caption{Khảo sát các giải pháp thương mại hiện có trên thị trường trong mảng Cloud và IoT}
+    \label{fig:commercial_solutions_comparison}
+\end{figure}
+
+Từ kết quả khảo sát, có thể nhận định:
+\begin{itemize}
+    \item \textbf{Nhóm giải pháp Cloud (AWS DevOps Agent, Azure SRE Agent, Datadog Bits AI SRE):} Đã tích hợp các tác nhân AI để tự động hóa điều tra sự cố, tuy nhiên chi phí vận hành rất cao và bị bó hẹp trong hệ sinh thái đám mây của từng nhà cung cấp.
+    \item \textbf{Nhóm giải pháp IoT (AWS IoT Device Defender, Datadog Edge Device, Miovision One):} Đa phần chỉ dừng lại ở việc giám sát trạng thái cơ bản, thiếu vắng năng lực AI Agent tự động điều tra nguyên nhân gốc, hoặc áp dụng mức chi phí trên từng đầu thiết bị rất lớn khi triển khai quy mô diện rộng.
+\end{itemize}
+
+\subsection{Khoảng trống công nghệ: Thị trường tập trung cho Cloud, bỏ ngỏ Domain ITS}
+Từ bức tranh khảo sát trên, có thể nhận thấy một khoảng trống công nghệ và thị trường rất lớn:
+\begin{enumerate}
+    \item \textbf{Các giải pháp thương mại hiện nay chỉ tập trung cho Cloud:} Hầu hết các sản phẩm AI SRE và AIOps đình đám (từ AWS, Azure cho đến Datadog) đều được thiết kế độc quyền cho môi trường điện toán đám mây và máy chủ trung tâm dữ liệu tiêu chuẩn. Chúng chỉ xoay quanh việc theo dõi các microservices web, cụm Kubernetes trên cloud hay các API phần mềm.
+    \item \textbf{Domain ITS hoàn toàn bị bỏ ngỏ:} Lĩnh vực Hệ thống Giao thông Thông minh ITS sở hữu những đặc thù vận hành hoàn toàn khác biệt mà các công cụ Cloud thông thường không thể đáp ứng:
+    \begin{itemize}
+        \item \textit{Phân tán theo không gian địa lý:} Hạ tầng không nằm trong phòng máy máy chủ tập trung mà trải dài trên hàng chục km đường phố ngoài trời, gắn liền với các nút giao thông (Intersections), tuyến hành lang (Corridors) và tủ kỹ thuật ngã tư (Cabinets).
+        \item \textit{Đa dạng thiết bị trường và giao thức ngoại vi:} Hệ thống phải làm việc với các luồng video camera RTSP, dữ liệu cảm biến môi trường/nguồn điện qua MQTT, và các bộ điều khiển tín hiệu đèn giao thông chuyên dụng.
+        \item \textit{Đặc thù ngữ cảnh nghiệp vụ giao thông:} Khi xảy ra sự cố, nguyên nhân thường bắt nguồn từ yếu tố vật lý ngoại cảnh (mất điện lưới, đứt cáp truyền dẫn ngã tư, suy thoái ống kính camera) chứ không chỉ đơn thuần là lỗi mã nguồn phần mềm.
+    \end{itemize}
+    \item \textbf{Rào cản chi phí và tính bảo mật:} Các giải pháp Cloud có chi phí bản quyền quá cao, không khả thi khi nhân với quy mô hàng nghìn thiết bị ngoại vi, đồng thời tiềm ẩn rủi ro an toàn thông tin khi chuyển dữ liệu giao thông nội bộ ra các dịch vụ đám mây công cộng bên ngoài.
+\end{enumerate}
+
+Chính khoảng trống lớn này là động lực thúc đẩy đề tài: Thay vì chạy theo bài toán Cloud chung chung, đề tài tập trung nghiên cứu và xây dựng giải pháp \textbf{AIOps chuyên biệt hóa cho chính Domain ITS}, phục vụ trực tiếp cho bài toán thực tế ghi nhận tại đơn vị thực tập.
+
+\section{Mục tiêu đề tài}
+
+Đề tài hướng tới việc xây dựng một giải pháp vận hành thông minh chuyên sâu cho hạ tầng giao thông ITS tại Viettel Solutions, mang lại các giá trị quản lý rõ ràng:
+
+\begin{enumerate}
+    \item \textbf{Chuyển từ bị động sang chủ động dự báo sớm:} Thay vì đợi thiết bị hỏng hay dịch vụ sập hoàn toàn mới báo động, hệ thống phân tích xu hướng để cảnh báo trước các nguy cơ tiềm ẩn (như thiết bị quá nhiệt, hiệu năng suy giảm), giúp đội ngũ vận hành xử lý phòng ngừa từ sớm trước khi gián đoạn xảy ra.
+    \item \textbf{Chỉ ra đúng nguyên nhân gốc và tối ưu chi phí AI:} Tự động gom hàng trăm cảnh báo rời rạc thành một sự cố duy nhất có kết luận rõ ràng; áp dụng thuật toán khoanh vùng và thu gọn phạm vi điều tra để AI phân tích đúng trọng tâm, vừa chẩn đoán nhanh vừa tiết kiệm tối đa chi phí tiêu hao (tiết kiệm token của mô hình).
+    \item \textbf{Theo dõi trực quan trên bản đồ số và Telegram ChatOps:} Hiển thị toàn bộ hạ tầng và vùng ảnh hưởng của sự cố trực quan trên bản đồ thời gian thực; tích hợp trợ lý ảo qua Telegram giúp cán bộ quản lý và kỹ sư nắm bắt tình hình và nhận cảnh báo ngay trên điện thoại.
+    \item \textbf{Làm chủ công nghệ và tối ưu ngân sách cho đơn vị:} Xây dựng giải pháp chuyên biệt cho domain ITS vận hành hoàn toàn trên hạ tầng nội bộ, bảo vệ an toàn dữ liệu giao thông của tổ chức và tiết kiệm chi phí so với việc thuê các giải pháp đắt đỏ của nước ngoài.
+\end{enumerate}
+
+\begin{figure}[h]
+    \centering
+    % \includegraphics[width=0.85\textwidth]{images/map_and_chatops_preview.png}
+    \vspace{4.5cm}
+    \caption{Trực quan hóa bản đồ số Live Map và giao diện ChatOps Telegram tương tác 2 chiều}
+    \label{fig:map_chatops_preview}
+\end{figure}
+
+\section{Đối tượng và Phạm vi nghiên cứu}
+
+\subsection{Đối tượng nghiên cứu}
+\begin{itemize}
+    \item Quy trình và phương pháp luận AIOps trong kỷ nguyên Agentic SDLC (Anomaly Detection, Event Correlation, RCA, Predictive Maintenance).
+    \item Giao thức truyền thông và thu thập dữ liệu thiết bị trường giao thông: RTSP cho camera, MQTT cho cảm biến tủ kỹ thuật.
+    \item Ứng dụng LLM trong suy luận ngữ cảnh và chẩn đoán sự cố hạ tầng.
+    \item Tương quan dữ liệu đa chiều (Temporal, Topology, Geographic Correlation).
+\end{itemize}
+
+\subsection{Phạm vi nghiên cứu}
+\begin{itemize}
+    \item \textbf{Phạm vi triển khai:} Toàn bộ hệ thống được container hóa bằng Docker Compose, triển khai gọn nhẹ (khoảng 8 container dịch vụ) đảm bảo khả năng chạy ổn định trên môi trường máy chủ cục bộ hoặc máy trạm kỹ sư.
+    \item \textbf{Dữ liệu và Thiết bị mục tiêu:}
+    \begin{itemize}
+        \item Thiết bị camera giám sát luồng video chuẩn RTSP.
+        \item Cảm biến nhiệt độ, độ ẩm, trạng thái nguồn điện của tủ kỹ thuật truyền tin qua MQTT.
+        \item Hạ tầng máy chủ CNTT mẫu kích hoạt cảnh báo qua Prometheus \& Alertmanager.
+    \end{itemize}
+    \item \textbf{Công nghệ AI:} Sử dụng mô hình AI chạy cục bộ (Ollama với các mô hình nguồn mở như Qwen, Llama) hoặc kết nối API mô hình tiên tiến, đảm bảo dữ liệu nhạy cảm không bị rò rỉ ra ngoài mạng nội bộ.
+\end{itemize}

@@ -7,6 +7,7 @@ without any scenario listing those devices explicitly.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 import math
 import random
@@ -68,6 +69,7 @@ class DeviceTruth:
     # slow device among otherwise-comparable peers).
     latency_base_seconds: float = 0.045
     latency_faulted: bool = False
+    rebooting_until: float = 0.0
 
 
 @dataclass
@@ -77,6 +79,7 @@ class SimulatorState:
     uplinks_ok: dict[str, bool] = field(default_factory=dict)
     switches_ok: dict[str, bool] = field(default_factory=dict)
     collector_stalled: bool = False
+    uplink_override: dict[str, str] = field(default_factory=dict)
 
 
 class FieldSimulator:
@@ -117,6 +120,10 @@ class FieldSimulator:
         fresh.devices.update({key: value for key, value in old.devices.items() if key in fresh.devices})
         fresh.uplinks_ok.update({key: value for key, value in old.uplinks_ok.items() if key in fresh.uplinks_ok})
         fresh.switches_ok.update({key: value for key, value in old.switches_ok.items() if key in fresh.switches_ok})
+        fresh.uplink_override = {
+            key: value for key, value in old.uplink_override.items()
+            if key in fresh.switches_ok and value in fresh.uplinks_ok
+        }
         fresh.collector_stalled = old.collector_stalled
         self.state = fresh
 
@@ -156,7 +163,10 @@ class FieldSimulator:
     def switch_up(self, switch_id: str) -> bool:
         node = self.topology.node(switch_id)
         cabinet_id = self.topology.cabinet_of(switch_id)
-        uplinks = [parent for parent in node.parents if self.topology.node(parent).kind == "uplink"]
+        override = self.state.uplink_override.get(switch_id)
+        uplinks = [override] if override else [
+            parent for parent in node.parents if self.topology.node(parent).kind == "uplink"
+        ]
         return (
             self.state.switches_ok[switch_id]
             and cabinet_id is not None
@@ -164,10 +174,15 @@ class FieldSimulator:
             and all(self.state.uplinks_ok[uplink] for uplink in uplinks)
         )
 
-    def device_up(self, device_id: str) -> bool:
+    def device_up(self, device_id: str, switch_status: Mapping[str, bool] | None = None) -> bool:
+        """``switch_status`` lets one observation reuse each switch's derived state."""
         node = self.topology.node(device_id)
         truth = self.state.devices[device_id]
-        if truth.fault != "none" or not self.switch_up(node.parents[0]):
+        if self.sim_seconds < truth.rebooting_until:
+            return False
+        switch_id = node.parents[0]
+        switch_ok = switch_status[switch_id] if switch_status is not None else self.switch_up(switch_id)
+        if truth.fault != "none" or not switch_ok:
             return False
         if truth.flap_period_s > 0:
             return int(self.sim_seconds // truth.flap_period_s) % 2 == 0
@@ -176,11 +191,13 @@ class FieldSimulator:
     def snapshot(self, now: float | None = None) -> FieldSnapshot:
         taken_at = time.time() if now is None else now
         devices: list[DeviceReading] = []
+        # Switch state cannot change within one observation: derive it once per switch.
+        switch_status = {node.id: self.switch_up(node.id) for node in self.topology.nodes("switch")}
         for node in self.topology.devices():
             truth = self.state.devices[node.id]
             switch_id = node.parents[0]
             cabinet_id = self.topology.cabinet_of(node.id) or ""
-            up = self.device_up(node.id)
+            up = self.device_up(node.id, switch_status)
             powered_port = self.cabinet_powered(cabinet_id) and self.state.switches_ok[switch_id]
             spec = node.type_spec
             base_watts = spec.poe_watts if spec is not None else SENSOR_POE_WATTS
@@ -196,9 +213,12 @@ class FieldSimulator:
                 "port": str(node.attributes.get("switch_port", "")),
                 "up": up,
                 "poe_watts": poe_watts,
-                "host_reachable": self.switch_up(switch_id) and truth.fault != "hardware",
+                "host_reachable": (
+                    switch_status[switch_id] and truth.fault != "hardware"
+                    and self.sim_seconds >= truth.rebooting_until
+                ),
             }
-            if node.device_type == "camera":
+            if node.family == "ip_camera":
                 baseline = float(node.attributes.get("baseline_bitrate_kbps", DEFAULT_BITRATE_KBPS))
                 reading["baseline_bitrate_kbps"] = baseline
                 if up:
@@ -242,6 +262,10 @@ class FieldSimulator:
                     elif mode == "seasonal":
                         low, high = profile["normal"]
                         metrics[key] = round((low + high) / 2 + (high - low) / 2 * math.sin(2 * math.pi * elapsed / profile["period_seconds"]), 3)
+                    elif mode == "noisy":
+                        metrics[key] = round(base + profile["amplitude"] * math.sin(
+                            2 * math.pi * elapsed / profile["period_seconds"]
+                        ) + self._rng.gauss(0, profile["noise_std"]), 3)
                     if mode in ("missing", "stuck") and spec.metric("data_age_seconds"):
                         metrics["data_age_seconds"] = max(metrics.get("data_age_seconds", 0), elapsed)
                 if node.device_type == "water_flow":
@@ -280,7 +304,7 @@ class FieldSimulator:
                 switch_id=node.id,
                 site=node.site_id,
                 cabinet_id=self.topology.cabinet_of(node.id) or "",
-                up=self.switch_up(node.id),
+                up=switch_status[node.id],
             )
             for node in self.topology.nodes("switch")
         ]
@@ -345,6 +369,27 @@ class FieldSimulator:
         self._require(switch_id, "switch")
         self.state.switches_ok[switch_id] = False
 
+    def switch_uplink_failover(self, site_id: str) -> dict[str, Any]:
+        """Move switches affected by an uplink outage to a healthy same-site backup."""
+        self._require(site_id, "site")
+        spares = [
+            uplink.id for uplink in self.topology.nodes("uplink")
+            if uplink.site_id == site_id and self.state.uplinks_ok[uplink.id]
+        ]
+        moved: dict[str, str] = {}
+        for switch in self.topology.nodes("switch"):
+            if switch.site_id != site_id or switch.id in self.state.uplink_override:
+                continue
+            primary = [parent for parent in switch.parents if self.topology.node(parent).kind == "uplink"]
+            if not primary or all(self.state.uplinks_ok[parent] for parent in primary):
+                continue
+            spare = next((uplink for uplink in spares if uplink not in primary), None)
+            if spare is None:
+                raise SimulatorError(f"{site_id} has no healthy backup uplink")
+            moved[switch.id] = spare
+        self.state.uplink_override.update(moved)
+        return {"site_id": site_id, "action": "switch_uplink_failover", "moved": moved, "recovered": bool(moved)}
+
     def device_fail(self, device_id: str, mode: DeviceFault = "poe_hang") -> None:
         self._require(device_id, "device")
         if mode not in ("poe_hang", "hardware"):
@@ -353,7 +398,7 @@ class FieldSimulator:
 
     def lens_degrade(self, device_id: str, drop_per_minute: float = 0.01) -> None:
         node = self._require(device_id, "device")
-        if node.device_type != "camera":
+        if node.family != "ip_camera":
             raise SimulatorError(f"{device_id} is not a camera")
         self.state.devices[device_id].lens_drop_per_minute = max(0.0, float(drop_per_minute))
 
@@ -372,7 +417,7 @@ class FieldSimulator:
         """
 
         node = self._require(device_id, "device")
-        if node.device_type != "camera":
+        if node.family != "ip_camera":
             raise SimulatorError(f"{device_id} is not a camera")
         self.state.devices[device_id].latency_faulted = bool(enabled)
 
@@ -396,6 +441,7 @@ class FieldSimulator:
     def metric_profile(
         self, device_id: str, metric: str, mode: str = "missing", *,
         rate_per_second: float = 0.001, period_seconds: float = 600.0,
+        base_value: float | None = None, amplitude: float = 0.0, noise_std: float = 0.0,
     ) -> None:
         """Time-dependent observations, with separate measurement age and reference error.
 
@@ -415,18 +461,21 @@ class FieldSimulator:
         spec = node.type_spec.metric(metric) if node.type_spec else None
         if spec is None or spec.sim_normal is None:
             raise SimulatorError(f"{device_id} has no simulated metric {metric!r}")
-        if mode not in ("missing", "stuck", "drift", "ramp", "seasonal", "clear"):
+        if mode not in ("missing", "stuck", "drift", "ramp", "seasonal", "noisy", "clear"):
             raise SimulatorError(f"unsupported metric profile {mode!r}")
         if not math.isfinite(rate_per_second) or not math.isfinite(period_seconds) or period_seconds <= 0:
             raise SimulatorError("metric profile parameters must be finite; period must be positive")
+        if any(not math.isfinite(v) or v < 0 for v in (amplitude, noise_std)) or (base_value is not None and not math.isfinite(base_value)):
+            raise SimulatorError("base must be finite; amplitude and noise must be finite and nonnegative")
         profiles = self.state.devices[device_id].metric_profiles
         if mode == "clear":
             profiles.pop(metric, None)
             return
         profiles[metric] = {
             "mode": mode, "started_at": self.sim_seconds,
-            "base": sum(spec.sim_normal) / 2, "normal": spec.sim_normal,
+            "base": sum(spec.sim_normal) / 2 if base_value is None else base_value, "normal": spec.sim_normal,
             "rate_per_second": rate_per_second, "period_seconds": period_seconds,
+            "amplitude": amplitude, "noise_std": noise_std,
         }
 
     def recover(self) -> None:
@@ -447,29 +496,44 @@ class FieldSimulator:
             self.state.uplinks_ok[key] = True
         for key in self.state.switches_ok:
             self.state.switches_ok[key] = True
+        self.state.uplink_override.clear()
         self.state.collector_stalled = False
 
     # -- remediation actions (targets of the Action Control Plane) --------
 
-    def reset_poe_port(self, device_id: str) -> dict[str, Any]:
+    @staticmethod
+    def _restart_downtime(downtime_s: float) -> float:
+        try:
+            duration = float(downtime_s)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise SimulatorError("downtime_s must be finite") from exc
+        if not math.isfinite(duration):
+            raise SimulatorError("downtime_s must be finite")
+        return max(0.0, duration)
+
+    def reset_poe_port(self, device_id: str, downtime_s: float = 0.0) -> dict[str, Any]:
         node = self._require(device_id, "device")
         if node.type_spec and (node.type_spec.poe_watts <= 0 or "reset_poe_port" not in node.type_spec.allowed_actions):
             raise SimulatorError(f"PoE reset is not allowed for {device_id}")
+        duration = self._restart_downtime(downtime_s)
         truth = self.state.devices[device_id]
         recovered = truth.fault == "poe_hang"
         if recovered:
             truth.fault = "none"
+        truth.rebooting_until = self.sim_seconds + duration
         return {"device_id": device_id, "action": "reset_poe_port", "recovered": recovered, "up": self.device_up(device_id)}
 
-    def reboot_device(self, device_id: str) -> dict[str, Any]:
+    def reboot_device(self, device_id: str, downtime_s: float = 0.0) -> dict[str, Any]:
         node = self._require(device_id, "device")
         if node.type_spec and "reboot_device" not in node.type_spec.allowed_actions:
             raise SimulatorError(f"Reboot is not allowed for {device_id}")
+        duration = self._restart_downtime(downtime_s)
         truth = self.state.devices[device_id]
         recovered = truth.fault == "poe_hang" or truth.flap_period_s > 0
         truth.flap_period_s = 0.0
         if truth.fault == "poe_hang":
             truth.fault = "none"
+        truth.rebooting_until = self.sim_seconds + duration
         return {"device_id": device_id, "action": "reboot_device", "recovered": recovered, "up": self.device_up(device_id)}
 
     def fault_summary(self) -> dict[str, Any]:

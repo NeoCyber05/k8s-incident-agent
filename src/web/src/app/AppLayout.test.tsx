@@ -59,7 +59,7 @@ describe('AppLayout', () => {
     vi.unstubAllGlobals();
   });
 
-  it('groups the preserved application routes under the operational navigation labels', () => {
+  it('shows ITS-focused routes under the operational navigation labels', () => {
     renderLayout();
 
     expect(screen.getByRole('heading', { name: 'Vận hành' })).toBeInTheDocument();
@@ -84,9 +84,7 @@ describe('AppLayout', () => {
       'Sự cố',
       'Tổng quan',
       'Bản đồ ITS',
-      'Dịch vụ Cloud',
       'Thiết bị ITS',
-      'Mục tiêu vận hành',
       'Trợ lý AI',
     ]);
   });
@@ -117,7 +115,10 @@ describe('AppLayout', () => {
     renderLayout();
 
     fireEvent.click(screen.getByRole('button', { name: /mở điều hướng/i }));
-    expect(screen.getByRole('dialog', { name: /điều hướng/i })).toBeInTheDocument();
+    const drawer = screen.getByRole('dialog', { name: /điều hướng/i });
+    expect(drawer).toBeInTheDocument();
+    expect(within(drawer).queryByRole('link', { name: 'Dịch vụ Cloud' })).not.toBeInTheDocument();
+    expect(within(drawer).queryByRole('link', { name: 'Mục tiêu vận hành' })).not.toBeInTheDocument();
 
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: /điều hướng/i })).not.toBeInTheDocument();
@@ -223,7 +224,7 @@ describe('AppLayout', () => {
     expect(screen.getByText(/telemetry trực tiếp/i)).toBeInTheDocument();
   });
 
-  it('marks ITS and service navigation with attention dots and shows the incident bubble', async () => {
+  it('marks ITS navigation with attention dots and shows the incident bubble', async () => {
     const openIncident = (id: string) => ({
       id,
       title: `Incident ${id}`,
@@ -247,10 +248,10 @@ describe('AppLayout', () => {
     const navigation = screen.getByRole('navigation', { name: 'Điều hướng chính' });
     const incidentsLink = within(navigation).getByRole('link', { name: 'Sự cố' });
     expect(await within(incidentsLink).findByRole('img', { name: '1 sự cố, 1 cảnh báo sớm' })).toBeInTheDocument();
-    expect(within(within(navigation).getByRole('link', { name: 'Bản đồ ITS' })).getByRole('img', { name: '1 sự cố, 1 cảnh báo sớm' })).toBeInTheDocument();
-    expect(within(within(navigation).getByRole('link', { name: 'Dịch vụ Cloud' })).getByRole('img', { name: '1 sự cố' })).toBeInTheDocument();
+    expect(within(within(navigation).getByRole('link', { name: 'Bản đồ ITS' })).getByRole('img', { name: '1 cảnh báo sớm' })).toBeInTheDocument();
+    expect(within(navigation).queryByRole('link', { name: 'Dịch vụ Cloud' })).not.toBeInTheDocument();
     expect(within(within(navigation).getByRole('link', { name: 'Thiết bị ITS' })).getByRole('img', { name: '1 cảnh báo sớm' })).toBeInTheDocument();
-    expect(within(within(navigation).getByRole('link', { name: 'Mục tiêu vận hành' })).getByRole('img', { name: '1 sự cố' })).toBeInTheDocument();
+    expect(within(navigation).queryByRole('link', { name: 'Mục tiêu vận hành' })).not.toBeInTheDocument();
     expect(within(within(navigation).getByRole('link', { name: 'Tổng quan' })).queryByRole('img')).not.toBeInTheDocument();
 
     expect(screen.getByRole('button', { name: '1 sự cố, 1 cảnh báo sớm. Mở danh sách sự cố' })).toHaveAttribute('data-tone', 'real');

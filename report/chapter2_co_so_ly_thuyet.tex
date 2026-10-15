@@ -1,0 +1,54 @@
+% ==============================================================================
+% CHƯƠNG 2: CƠ SỞ LÝ THUYẾT VÀ CÔNG NGHỆ LIÊN QUAN
+% ==============================================================================
+
+\section{Tổng quan về Observability}
+
+\subsection{Khái niệm Observability trong hệ thống hiện đại}
+Trong kỹ nghệ phần mềm và quản trị hạ tầng, Observability là mức độ mà trạng thái bên trong của một hệ thống có thể được suy luận thông qua các dữ liệu đầu ra bên ngoài của nó. Khác với hoạt động giám sát truyền thống (Monitoring) chỉ kiểm tra tính sẵn sàng (Up/Down checks), Observability cho phép kỹ sư vận hành trả lời câu hỏi: \textit{"Tại sao hệ thống lại xảy ra sự cố đó?"} ngay cả với những trạng thái lỗi chưa từng gặp trước đây.
+
+\subsection{Ba trụ cột Observability và mở rộng cho miền IoT/ITS}
+Hệ thống quan sát toàn diện dựa trên ba loại dữ liệu telemetry kết hợp với phần mở rộng chuyên biệt cho lĩnh vực giao thông:
+\begin{itemize}
+    \item \textbf{Metrics:} Các giá trị số được tổng hợp theo Time-series, ví dụ: tỷ lệ sử dụng CPU/RAM, số lượng yêu cầu mỗi giây (RPS), độ trễ phản hồi (P95/P99 latency), tỷ lệ mã lỗi HTTP 5xx.
+    \item \textbf{Logs:} Các bản ghi timestamped text hoặc JSON mô tả chi tiết các sự kiện rời rạc diễn ra trong ứng dụng, cung cấp thông điệp lỗi và stack trace ngoại lệ.
+    \item \textbf{Distributed Traces:} Theo dõi trọn vẹn request lifecycle khi đi qua mạng lưới microservices. Mỗi trace gồm nhiều spans, chỉ rõ thời gian thực thi và điểm nghẽn tại từng chặng.
+    \item \textbf{IoT/ITS Telemetry:} Trong hệ thống giao thông thông minh, dữ liệu quan sát được mở rộng bao gồm trạng thái kết nối camera RTSP, tốc độ khung hình (FPS), frame drop rate, nhiệt độ cabinet ngoài hiện trường và dữ liệu cảm biến phương tiện qua giao thức MQTT.
+\end{itemize}
+
+\section{AIOps và Bài toán Root Cause Analysis (RCA)}
+
+\subsection{Khái niệm AIOps}
+AIOps là việc ứng dụng trí tuệ nhân tạo, học máy và phân tích dữ liệu lớn để tự động hóa và nâng cao hiệu quả các quy trình vận hành CNTT. Mục tiêu cốt lõi của AIOps bao gồm:
+\begin{itemize}
+    \item Lọc và gom cụm cảnh báo (Alert Deduplication \& Clustering) nhằm triệt tiêu bão cảnh báo.
+    \item Phát hiện bất thường (Anomaly Detection) trên chuỗi số liệu vận hành thời gian thực.
+    \item Tự động hóa phân tích nguyên nhân gốc rễ (Root Cause Analysis - RCA).
+    \item Đề xuất và điều phối hành động khắc phục sự cố (Remediation).
+\end{itemize}
+
+\subsection{Thách thức của bài toán RCA trong kiến trúc phân tán}
+Khi một dịch vụ gốc gặp lỗi (thường gọi là "Patient-0"), lỗi này nhanh chóng lan truyền qua các lời gọi API sang hàng loạt dịch vụ hạ nguồn, kích hoạt hàng chục cảnh báo cùng lúc. Người vận hành dễ bị phân tâm bởi các triệu chứng bề mặt thay vì tìm ra nút khởi phát sự cố. Bài toán RCA hướng tới việc xác định chính xác thành phần gốc rễ và bản chất lỗi kỹ thuật trong thời gian ngắn nhất.
+
+\section{Mô hình LLM và AI Agent trong Vận hành}
+
+\subsection{Vai trò của LLM trong vận hành hệ thống}
+Các mô hình LLM sở hữu khả năng đọc hiểu ngữ nghĩa vượt trội, cho phép tóm tắt nhanh hàng trăm dòng log lỗi phức tạp, đối chiếu thông tin với tài liệu quy trình vận hành (Runbook) và giải thích nguyên nhân sự cố bằng ngôn ngữ tự nhiên mạch lạc.
+
+\subsection{AI Agent và Vòng lặp ReAct}
+Một LLM thuần túy chỉ có thể sinh văn bản thụ động. Để chuyển hóa thành một \textbf{AI Agent} có khả năng hỗ trợ vận hành, mô hình được tích hợp vòng lặp ReAct (Reason $\rightarrow$ Act $\rightarrow$ Observe):
+\begin{enumerate}
+    \item \textbf{Reason:} Phân tích ngữ cảnh sự cố hiện tại và xác định thông tin còn thiếu.
+    \item \textbf{Act:} Kích hoạt các công cụ (Tools/APIs) như truy vấn Prometheus, lấy log từ Loki, kiểm tra trạng thái Pod.
+    \item \textbf{Observe:} Tiếp nhận dữ liệu trả về từ công cụ và đánh giá kết quả để đưa ra kết luận hoặc bước đi tiếp theo.
+\end{enumerate}
+
+\section{Hệ sinh thái công nghệ sử dụng trong đề tài}
+
+Để hiện thực hóa giải pháp, đề tài ứng dụng các công nghệ tiêu chuẩn trong ngành:
+\begin{itemize}
+    \item \textbf{Thu thập và Lưu trữ dữ liệu quan sát:} Prometheus (Metrics), Grafana Loki (Logs tập trung), Grafana Tempo (Distributed Traces), và Eclipse Mosquitto (MQTT Broker cho cảm biến IoT).
+    \item \textbf{Nền tảng hạ tầng:} Docker \& Kubernetes (quản lý cụm microservices thực nghiệm).
+    \item \textbf{Khung phát triển ứng dụng:} Python FastAPI (Backend xử lý dữ liệu và thuật toán hiệu năng cao), Next.js / Tailwind CSS (Bảng điều khiển vận hành), và Telegram Bot API.
+    \item \textbf{Cơ sở dữ liệu:} MongoDB và PostgreSQL (lưu trữ trạng thái sự cố, Digital Twin thiết bị và lịch sử vận hành).
+\end{itemize}

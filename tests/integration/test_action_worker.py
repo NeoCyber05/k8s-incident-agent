@@ -3,8 +3,6 @@ from __future__ import annotations
 from unittest.mock import AsyncMock
 
 import pytest
-from aiops_its.platform_kernel.mongo import commit_unit
-
 from aiops_its.actions.domain import (
     ActionFailureCode,
     ActionProposalSource,
@@ -12,7 +10,6 @@ from aiops_its.actions.domain import (
     TargetRef,
 )
 from aiops_its.actions.executors.base import ExecutorResult
-from aiops_its.actions.models import ActionRequestModel
 from aiops_its.actions.repository import ActionRepository
 from aiops_its.actions.service import ActionService, PreconditionGateway
 from aiops_its.actions.worker import (
@@ -22,7 +19,6 @@ from aiops_its.actions.worker import (
     VerificationResult,
 )
 
-import aiops_its.actions.models  # noqa: F401
 
 TARGET = TargetRef(
     cluster="primary",
@@ -74,10 +70,10 @@ async def approved_request(session_factory):
 
 
 async def mutate_persisted_arguments_for_attack(repo: ActionRepository, request_id: str) -> None:
-    model = await repo.session.get(ActionRequestModel, request_id)
-    assert model is not None
-    model.arguments = {**dict(model.arguments or {}), "replicas": 9}
-    await commit_unit(repo.session)
+    request = await repo.get(request_id)
+    assert request is not None
+    request.arguments = {**dict(request.arguments or {}), "replicas": 9}
+    await repo.save(request)
 
 
 @pytest.mark.asyncio
@@ -136,15 +132,12 @@ async def test_worker_persists_verifying_state_to_database(session_factory, runn
     assert observed_state_during_verify is ActionState.VERIFYING
 
     # Check that audit log contains 'verifying'
-    from aiops_its.actions.models import ActionAuditModel
-    from sqlalchemy import select
     async with session_factory() as session:
-        audits = (await session.scalars(
-            select(ActionAuditModel)
-            .where(ActionAuditModel.action_request_id == req.id)
-            .order_by(ActionAuditModel.sequence)
-        )).all()
-        event_types = [a.event_type for a in audits]
+        audits = [
+            doc
+            async for doc in session.action_audit_events.find({"action_request_id": req.id}).sort("sequence", 1)
+        ]
+        event_types = [a["event_type"] for a in audits]
         assert "verifying" in event_types
 
 
