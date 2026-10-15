@@ -5,7 +5,7 @@
 [![Docker](https://img.shields.io/badge/docker-compose%20v2-blue.svg)](https://docs.docker.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](#)
 [![Alert Noise Reduction](https://img.shields.io/badge/Noise%20Reduction-61.5%25-success.svg)](benchmark/results/latest-offline/summary.md)
-[![Top-1 RCA](https://img.shields.io/badge/Top--1%20RCA-100%25-brightgreen.svg)](benchmark/results/latest-offline/summary.md)
+[![IoT benchmark](https://img.shields.io/badge/IoT%20benchmark-synthetic%20replay-blue.svg)](docs/operations/iot-domain-benchmark.md)
 
 ---
 
@@ -94,17 +94,22 @@ make benchmark-its-smoke
 # Full benchmark
 make benchmark-its
 
-# IoT challenge benchmark
+# IoT challenge: 300 ca, mỗi ca một lượt; --repeats là tùy chọn
 make benchmark-iot
 ```
 
-### Kết quả Benchmark chuẩn
+### Kết quả lịch sử ITS named (06/10/2026, bộ chấm v1)
+
+Replay offline 14 ca, 12 ca chấm định vị node và 2 ca chấm phục hồi.
+Các điểm dưới đây dùng ranking sau hội tụ; không đại diện cho challenge IoT
+300 ca, RCA đầy đủ hay pipeline live. Bộ chấm v2 tách phát hiện đúng lỗi khỏi
+có sự kiện và chấm quyết định đầu; xem [định nghĩa](docs/operations/iot-domain-benchmark.md).
 
 | Chỉ số | Baseline | Rule Correlation | AIOps-ITS |
 |---|:---:|:---:|:---:|
 | **Số cảnh báo** | 39 | 19 | **15** |
 | **Giảm nhiễu** | 0.0% | 51.3% | **61.5%** |
-| **Top-1 RCA** | 91.7% | 100.0% | **100.0%** |
+| **Top-1 định vị node sau hội tụ** | 91.7% | 100.0% | **100.0%** |
 | **MTTR trung bình** | — | — | **10.0s** |
 | **Phục hồi thành công** | — | — | **100.0%** |
 

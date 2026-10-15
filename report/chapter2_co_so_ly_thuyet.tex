@@ -2,95 +2,53 @@
 % CHƯƠNG 2: CƠ SỞ LÝ THUYẾT VÀ CÔNG NGHỆ LIÊN QUAN
 % ==============================================================================
 
-\section{Tổng quan về Observability và Ba trụ cột quan sát}
+\section{Tổng quan về Observability}
 
-\subsection{Khái niệm Khả năng quan sát (Observability)}
-Trong kỹ nghệ phần mềm và vận hành hệ thống hiện đại, khả năng quan sát (Observability) được định nghĩa là mức độ mà trạng thái bên trong của một hệ thống có thể được suy ra thông qua các dữ liệu đầu ra bên ngoài của nó. Khác với hoạt động giám sát truyền thống (Monitoring) chỉ kiểm tra xem một thành phần có đang hoạt động hay không (Up/Down checks), Observability cho phép kỹ sư trả lời câu hỏi \textit{"Tại sao hệ thống lại xảy ra sự cố đó?"} ngay cả với những trạng thái lỗi chưa từng gặp trước đây.
+\subsection{Khái niệm Observability trong hệ thống hiện đại}
+Trong kỹ nghệ phần mềm và quản trị hạ tầng, Observability là mức độ mà trạng thái bên trong của một hệ thống có thể được suy luận thông qua các dữ liệu đầu ra bên ngoài của nó. Khác với hoạt động giám sát truyền thống (Monitoring) chỉ kiểm tra tính sẵn sàng (Up/Down checks), Observability cho phép kỹ sư vận hành trả lời câu hỏi: \textit{"Tại sao hệ thống lại xảy ra sự cố đó?"} ngay cả với những trạng thái lỗi chưa từng gặp trước đây.
 
-\subsection{Ba trụ cột truyền thống và mở rộng cho IoT/ITS}
+\subsection{Ba trụ cột Observability và mở rộng cho miền IoT/ITS}
+Hệ thống quan sát toàn diện dựa trên ba loại dữ liệu telemetry kết hợp với phần mở rộng chuyên biệt cho lĩnh vực giao thông:
 \begin{itemize}
-    \item \textbf{Metrics (Chỉ số định lượng):} Là các giá trị số được tổng hợp và ghi nhận theo chuỗi thời gian (Time-series data), ví dụ: tỉ lệ sử dụng CPU/RAM, số lượng yêu cầu mỗi giây (RPS), độ trễ phản hồi (P95/P99 latency), tỉ lệ lỗi HTTP 5xx.
-    \item \textbf{Logs (Nhật ký sự kiện):} Là các bản ghi có dấu thời gian (timestamped text/JSON) mô tả các sự kiện rời rạc diễn ra trong ứng dụng. Logs cung cấp chi tiết ngữ cảnh tại thời điểm xảy ra ngoại lệ (Stack trace, Error payload).
-    \item \textbf{Traces (Dấu vết phân tán):} Theo dõi hành trình của một yêu cầu (Request lifecycle) khi nó đi qua mạng lưới nhiều vi dịch vụ khác nhau. Mỗi Trace bao gồm nhiều nhịp (Spans), chỉ rõ thời gian xử lý và điểm nghẽn tại từng dịch vụ.
-    \item \textbf{Mở rộng - IoT/Edge Telemetry:} Trong ngữ cảnh ITS, dữ liệu quan sát được mở rộng bao gồm trạng thái kết nối thiết bị ngoại vi, chu kỳ pha đèn tín hiệu (Traffic Light Phase), chất lượng luồng camera (FPS, bitrate) và dữ liệu cảm biến phương tiện qua giao thức MQTT.
+    \item \textbf{Metrics:} Các giá trị số được tổng hợp theo Time-series, ví dụ: tỷ lệ sử dụng CPU/RAM, số lượng yêu cầu mỗi giây (RPS), độ trễ phản hồi (P95/P99 latency), tỷ lệ mã lỗi HTTP 5xx.
+    \item \textbf{Logs:} Các bản ghi timestamped text hoặc JSON mô tả chi tiết các sự kiện rời rạc diễn ra trong ứng dụng, cung cấp thông điệp lỗi và stack trace ngoại lệ.
+    \item \textbf{Distributed Traces:} Theo dõi trọn vẹn request lifecycle khi đi qua mạng lưới microservices. Mỗi trace gồm nhiều spans, chỉ rõ thời gian thực thi và điểm nghẽn tại từng chặng.
+    \item \textbf{IoT/ITS Telemetry:} Trong hệ thống giao thông thông minh, dữ liệu quan sát được mở rộng bao gồm trạng thái kết nối camera RTSP, tốc độ khung hình (FPS), frame drop rate, nhiệt độ cabinet ngoài hiện trường và dữ liệu cảm biến phương tiện qua giao thức MQTT.
 \end{itemize}
 
-\begin{figure}[h]
-    \centering
-    % \includegraphics[width=0.7\textwidth]{images/ch2_observability_pillars.png}
-    \caption{Ba trụ cột Observability và mở rộng dữ liệu ngoại vi IoT/ITS}
-    \label{fig:ch2_observability_pillars}
-\end{figure}
+\section{AIOps và Bài toán Root Cause Analysis (RCA)}
 
-\section{AIOps và Bài toán Phân tích nguyên nhân gốc rễ (RCA)}
+\subsection{Khái niệm AIOps}
+AIOps là việc ứng dụng trí tuệ nhân tạo, học máy và phân tích dữ liệu lớn để tự động hóa và nâng cao hiệu quả các quy trình vận hành CNTT. Mục tiêu cốt lõi của AIOps bao gồm:
+\begin{itemize}
+    \item Lọc và gom cụm cảnh báo (Alert Deduplication \& Clustering) nhằm triệt tiêu bão cảnh báo.
+    \item Phát hiện bất thường (Anomaly Detection) trên chuỗi số liệu vận hành thời gian thực.
+    \item Tự động hóa phân tích nguyên nhân gốc rễ (Root Cause Analysis - RCA).
+    \item Đề xuất và điều phối hành động khắc phục sự cố (Remediation).
+\end{itemize}
 
-\subsection{Khái niệm AIOps (Artificial Intelligence for IT Operations)}
-AIOps là việc ứng dụng trí tuệ nhân tạo, học máy và xử lý ngôn ngữ tự nhiên để tự động hóa và nâng cao hiệu quả các quy trình vận hành CNTT. AIOps bao gồm các giai đoạn:
+\subsection{Thách thức của bài toán RCA trong kiến trúc phân tán}
+Khi một dịch vụ gốc gặp lỗi (thường gọi là "Patient-0"), lỗi này nhanh chóng lan truyền qua các lời gọi API sang hàng loạt dịch vụ hạ nguồn, kích hoạt hàng chục cảnh báo cùng lúc. Người vận hành dễ bị phân tâm bởi các triệu chứng bề mặt thay vì tìm ra nút khởi phát sự cố. Bài toán RCA hướng tới việc xác định chính xác thành phần gốc rễ và bản chất lỗi kỹ thuật trong thời gian ngắn nhất.
+
+\section{Mô hình LLM và AI Agent trong Vận hành}
+
+\subsection{Vai trò của LLM trong vận hành hệ thống}
+Các mô hình LLM sở hữu khả năng đọc hiểu ngữ nghĩa vượt trội, cho phép tóm tắt nhanh hàng trăm dòng log lỗi phức tạp, đối chiếu thông tin với tài liệu quy trình vận hành (Runbook) và giải thích nguyên nhân sự cố bằng ngôn ngữ tự nhiên mạch lạc.
+
+\subsection{AI Agent và Vòng lặp ReAct}
+Một LLM thuần túy chỉ có thể sinh văn bản thụ động. Để chuyển hóa thành một \textbf{AI Agent} có khả năng hỗ trợ vận hành, mô hình được tích hợp vòng lặp ReAct (Reason $\rightarrow$ Act $\rightarrow$ Observe):
 \begin{enumerate}
-    \item Lọc và gom cụm cảnh báo (Alert Deduplication & Clustering) nhằm giảm thiểu bão cảnh báo.
-    \item Phát hiện bất thường (Anomaly Detection) trên dữ liệu chuỗi thời gian.
-    \item Phân tích nguyên nhân gốc rễ (Root Cause Analysis - RCA).
-    \item Đề xuất và tự động hóa khắc phục sự cố (Auto-remediation).
+    \item \textbf{Reason:} Phân tích ngữ cảnh sự cố hiện tại và xác định thông tin còn thiếu.
+    \item \textbf{Act:} Kích hoạt các công cụ (Tools/APIs) như truy vấn Prometheus, lấy log từ Loki, kiểm tra trạng thái Pod.
+    \item \textbf{Observe:} Tiếp nhận dữ liệu trả về từ công cụ và đánh giá kết quả để đưa ra kết luận hoặc bước đi tiếp theo.
 \end{enumerate}
-
-\subsection{Bài toán phân tích nguyên nhân gốc rễ (RCA) trong hệ thống phân tán}
-Khi một dịch vụ gốc gặp lỗi (gọi là "Patient-0"), lỗi này thường lan truyền qua các lời gọi RPC/HTTP sang các dịch vụ hạ nguồn (Downstream services), gây ra hàng loạt cảnh báo đồng thời. Bài toán RCA nhằm mục tiêu tìm ra đúng thành phần khởi phát và bản chất kỹ thuật của lỗi trong thời gian ngắn nhất, thay vì chỉ ghi nhận các triệu chứng bề mặt.
-
-\section{Mô hình Ngôn ngữ Lớn (LLM) và Tác nhân AI (AI Agent)}
-
-\subsection{Sự tiến hóa của LLM trong vận hành hệ thống}
-Các Mô hình Ngôn ngữ Lớn như GPT-4, Gemini, Claude có khả năng đọc hiểu ngữ nghĩa vượt trội, phân tích các tệp nhật ký phức tạp, tóm tắt các sự kiện và hiểu cú pháp của nhiều ngôn ngữ cấu hình hạ tầng (YAML, Dockerfile, Terraform, Bash).
-
-\subsection{Khái niệm AI Agent và Cơ chế gọi công cụ (Tool / Function Calling)}
-Một LLM thuần túy chỉ có thể sinh văn bản. Để trở thành một \textbf{AI Agent}, mô hình được trang bị vòng lặp suy luận (Reasoning Loop như ReAct: Reason - Act - Observe) và khả năng tương tác với thế giới bên ngoài thông qua các công cụ (Tools/APIs):
-\begin{itemize}
-    \item Agent phân tích câu hỏi hoặc sự cố của người dùng.
-    \item Agent quyết định gọi công cụ nào (ví dụ: truy vấn Prometheus, lấy log từ Loki, kiểm tra trạng thái Pod Kubernetes).
-    \item Agent nhận kết quả phản hồi từ công cụ và tiếp tục suy luận đưa ra kết luận hoặc hành động tiếp theo.
-\end{itemize}
-
-\subsection{Giao thức Model Context Protocol (MCP) và Kiến trúc an toàn}
-Giao thức Model Context Protocol (MCP) do Anthropic chuẩn hóa cung cấp giao diện chuẩn để kết nối LLM với các nguồn dữ liệu bên ngoài. Đồng thời, đối với việc vận hành hệ thống, mô hình Agent bắt buộc phải có cơ chế \textbf{Human-in-the-loop (HITL)}: các hành động đọc (Read-only) có thể tự động thực hiện, nhưng các hành động thay đổi trạng thái (Mutating actions như restart pod, rollback container, đổi pha đèn) bắt buộc phải tạo phiếu đề xuất (Proposal) và chờ người vận hành cấp quyền.
-
-\section{Kỹ thuật suy luận kết hợp Đồ thị và LLM (Graph-Augmented LLM)}
-
-\subsection{Hạn chế của phương pháp RAG truyền thống trong RCA}
-Kỹ thuật RAG truyền thống dựa vào việc tìm kiếm vector tương đồng (Vector similarity) trên các tài liệu văn bản. Phương pháp này không hiệu quả khi chẩn đoán lỗi phân tán vì nó bỏ qua cấu trúc topo liên kết phụ thuộc (Dependency Topology) giữa các dịch vụ.
-
-\subsection{Động cơ GALA (Graph-Augmented LLM Analysis)}
-Phương pháp GALA kết hợp sức mạnh của hai thế giới:
-\begin{itemize}
-    \item \textbf{Đồ thị liên kết (Topological & Call Dependency Graph):} Biểu diễn cấu trúc mạng lưới dịch vụ, cho phép lần theo chuỗi lan truyền lỗi từ hạ nguồn về thượng nguồn để tìm tập ứng viên nguyên nhân tiềm năng.
-    \item \textbf{LLM Reasoning:} Nhận tập dữ liệu trích xuất từ đồ thị (metrics, logs của các node liên quan) để lập luận và xếp hạng nguyên nhân gốc rễ chính xác nhất (Top-1 RCA).
-\end{itemize}
-
-\begin{figure}[h]
-    \centering
-    % \includegraphics[width=0.7\textwidth]{images/ch2_gala_concept.png}
-    \caption{Mô hình kết hợp Đồ thị phụ thuộc và LLM trong chẩn đoán sự cố}
-    \label{fig:ch2_gala_concept}
-\end{figure}
 
 \section{Hệ sinh thái công nghệ sử dụng trong đề tài}
 
-\subsection{Công nghệ Giám sát và Quan sát}
+Để hiện thực hóa giải pháp, đề tài ứng dụng các công nghệ tiêu chuẩn trong ngành:
 \begin{itemize}
-    \item \textbf{Prometheus \& Alertmanager:} Thu thập số liệu metrics và định nghĩa quy tắc cảnh báo.
-    \item \textbf{Grafana Loki:} Thu thập và tìm kiếm log tập trung với cú pháp LogQL hiệu năng cao.
-    \item \textbf{Grafana Tempo:} Lưu trữ và phân tích dấu vết phân tán (Distributed Tracing).
-    \item \textbf{Grafana Alloy / OpenTelemetry Collector:} Bộ thu thập và chuyển tiếp telemetry đa năng.
-\end{itemize}
-
-\subsection{Công nghệ IoT và Xử lý sự kiện}
-\begin{itemize}
-    \item \textbf{Eclipse Mosquitto (MQTT Broker):} Giao thức truyền tin pub/sub nhẹ, chuyên dụng cho cảm biến IoT ngoài hiện trường.
-    \item \textbf{RTSP (Real-Time Streaming Protocol):} Tiếp nhận và xử lý luồng dữ liệu hình ảnh từ camera giao thông.
-\end{itemize}
-
-\subsection{Hạ tầng Container và Cơ sở dữ liệu}
-\begin{itemize}
-    \item \textbf{Docker \& Docker Compose:} Đóng gói và chạy các dịch vụ nền tảng cục bộ.
-    \item \textbf{Kubernetes & Kind (Kubernetes in Docker):} Triển khai cụm microservices thực nghiệm cho môi trường AIOpsLab.
-    \item \textbf{MongoDB & PostgreSQL:} Lưu trữ trạng thái sự cố, bản sao số thiết bị (Digital Twin), và lịch sử vận hành.
-    \item \textbf{Python FastAPI & Next.js/React:} Xây dựng Backend điều hành hiệu năng cao và giao diện điều phối trực quan.
+    \item \textbf{Thu thập và Lưu trữ dữ liệu quan sát:} Prometheus (Metrics), Grafana Loki (Logs tập trung), Grafana Tempo (Distributed Traces), và Eclipse Mosquitto (MQTT Broker cho cảm biến IoT).
+    \item \textbf{Nền tảng hạ tầng:} Docker \& Kubernetes (quản lý cụm microservices thực nghiệm).
+    \item \textbf{Khung phát triển ứng dụng:} Python FastAPI (Backend xử lý dữ liệu và thuật toán hiệu năng cao), Next.js / Tailwind CSS (Bảng điều khiển vận hành), và Telegram Bot API.
+    \item \textbf{Cơ sở dữ liệu:} MongoDB và PostgreSQL (lưu trữ trạng thái sự cố, Digital Twin thiết bị và lịch sử vận hành).
 \end{itemize}
