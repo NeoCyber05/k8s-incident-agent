@@ -89,13 +89,13 @@ export const MetricTimeSeriesChart: React.FC<MetricTimeSeriesChartProps> = ({
 
     return {
       allPoints: parsedSeries,
-      minVal: adjustedMin,
-      maxVal: adjustedMax,
+      minVal: unit === '%' ? 0 : adjustedMin,
+      maxVal: unit === '%' ? 100 : adjustedMax,
       minTime: minT === Infinity ? 0 : minT,
       maxTime: maxT === -Infinity ? 1 : maxT,
       stats: { current, peak, avg },
     };
-  }, [series]);
+  }, [series, unit]);
 
   const width = 600;
   const padding = { top: 20, right: 24, bottom: 28, left: 52 };
@@ -114,6 +114,7 @@ export const MetricTimeSeriesChart: React.FC<MetricTimeSeriesChartProps> = ({
   };
 
   const formatValue = (num: number) => {
+    if (unit === '%') return num.toLocaleString('vi-VN', { maximumFractionDigits: 2 });
     if (num >= 1000000) return `${(num / 1000000).toFixed(2)}M`;
     if (num >= 1000) return `${(num / 1000).toFixed(1)}k`;
     if (num >= 10) return num.toFixed(1);
@@ -124,13 +125,13 @@ export const MetricTimeSeriesChart: React.FC<MetricTimeSeriesChartProps> = ({
 
   const formatTime = (epochSec: number) => {
     const d = new Date(epochSec * 1000);
-    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    return d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
   };
 
   const hasData = allPoints.some((s) => s.points.length > 0);
 
   // Y-axis grid ticks (4 intervals)
-  const yTicks = [0, 0.33, 0.66, 1].map((ratio) => {
+  const yTicks = (unit === '%' ? [0, 0.25, 0.5, 0.75, 1] : [0, 0.33, 0.66, 1]).map((ratio) => {
     const val = minVal + (maxVal - minVal) * ratio;
     return {
       y: getY(val),
@@ -171,15 +172,15 @@ export const MetricTimeSeriesChart: React.FC<MetricTimeSeriesChartProps> = ({
         {hasData && (
           <div className="metric-chart-stats">
             <span className="stat-pill">
-              <span className="stat-label">Current:</span>
+              <span className="stat-label">Hiện tại:</span>
               <strong>{formatValue(stats.current)} {unit}</strong>
             </span>
             <span className="stat-pill">
-              <span className="stat-label">Peak:</span>
+              <span className="stat-label">Cao nhất:</span>
               <strong>{formatValue(stats.peak)} {unit}</strong>
             </span>
             <span className="stat-pill">
-              <span className="stat-label">Avg:</span>
+              <span className="stat-label">Trung bình:</span>
               <strong>{formatValue(stats.avg)} {unit}</strong>
             </span>
           </div>
@@ -195,6 +196,7 @@ export const MetricTimeSeriesChart: React.FC<MetricTimeSeriesChartProps> = ({
           <svg
             viewBox={`0 0 ${width} ${height}`}
             className="metric-svg"
+            style={{ height }}
             preserveAspectRatio="none"
             onMouseLeave={() => setHoverIndex(null)}
           >

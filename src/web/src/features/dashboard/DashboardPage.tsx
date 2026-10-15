@@ -77,9 +77,7 @@ export const DashboardPage: React.FC = () => {
   return (
     <div className="dashboard-page">
       <PageHeader
-        eyebrow="Không gian giám sát"
         title="Tổng quan vận hành"
-        description="Theo dõi tín hiệu, mở biểu đồ và đi thẳng đến dữ liệu cần kiểm tra."
         actions={
           <div className="dashboard-header-actions">
             <select className="select dashboard-header-select" aria-label="Khoảng thời gian" value={timeRangeMinutes} onChange={event => setTimeRangeMinutes(Number(event.target.value))}>

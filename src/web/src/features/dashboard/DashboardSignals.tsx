@@ -20,7 +20,7 @@ const SIGNALS = [
 ] as const;
 
 const TRENDS = [
-  { key: 'device_availability', label: 'Kết nối ITS', unit: '%', query: '100 * avg(its_device_up)' },
+  { key: 'device_availability', label: 'Thiết bị trực tuyến', unit: '%', query: '100 * avg(its_device_up)' },
   ...SIGNALS,
 ] as const;
 
@@ -47,7 +47,7 @@ export function DashboardSignals({ data, pending, failed, timeRangeMinutes, refr
     refetchInterval: refreshInterval || false,
   });
   const available = !pending && !failed && data;
-  const title = signal?.label ?? 'Nguồn dữ liệu';
+  const title = signal?.label ?? 'Endpoint Prometheus';
   const trendHistory = useQuery({
     queryKey: ['dashboard', 'signal', trend.key, timeRangeMinutes],
     queryFn: () => {
@@ -80,38 +80,40 @@ export function DashboardSignals({ data, pending, failed, timeRangeMinutes, refr
     </section>
 
     <div className="dashboard-analytics-grid">
-      <section className="dash-panel dashboard-trends" aria-label="Diễn biến chỉ số">
-        <header className="dash-panel-head"><div><span className="dashboard-section-kicker">Metrics theo thời gian</span><h2>Diễn biến chỉ số</h2></div>
+      <section className="dash-panel dashboard-trends" aria-label="Chỉ số theo thời gian">
+        <header className="dash-panel-head"><h2>Chỉ số theo thời gian</h2>
           <span className="dashboard-window">{timeRangeMinutes < 60 ? `${timeRangeMinutes} phút` : `${timeRangeMinutes / 60} giờ`} gần nhất</span>
         </header>
         <div className="dashboard-trend-tabs" aria-label="Chọn chỉ số biểu đồ">
           {TRENDS.map(item => <button type="button" key={item.key} aria-pressed={trendKey === item.key}
             onClick={() => setTrendKey(item.key)}>{item.label}</button>)}
         </div>
+        {trendKey === 'device_availability' && <p className="dashboard-chart-caption">Tỷ lệ thiết bị ITS trực tuyến trong số thiết bị có dữ liệu giám sát.</p>}
         {trendHistory.isPending ? <StatePanel state="loading" title="Đang tải diễn biến chỉ số" /> : trendHistory.isError ?
           <StatePanel state="error" title="Không tải được diễn biến chỉ số" description={trendHistory.error.message}
             action={<button type="button" className="button" onClick={() => trendHistory.refetch()}>Thử lại diễn biến</button>} /> :
           <MetricTimeSeriesChart series={trendHistory.data?.result ?? []} unit={trend.unit} title={trend.label} height={230} />}
       </section>
 
-      <section className="dash-panel dashboard-coverage" aria-label="Độ phủ thu thập metrics">
-        <header className="dash-panel-head"><div><span className="dashboard-section-kicker">Trạng thái thu thập</span><h2>Đích giám sát</h2></div>
-          <button type="button" className="dashboard-text-button" aria-label="Xem chi tiết đích giám sát" onClick={() => setSelection('sources')}><ArrowUpRight size={16} /></button>
+      <section className="dash-panel dashboard-coverage" aria-label="Trạng thái endpoint Prometheus">
+        <header className="dash-panel-head"><div><span className="dashboard-section-kicker">Prometheus</span><h2>Trạng thái endpoint</h2></div>
+          <button type="button" className="dashboard-text-button" aria-label="Xem endpoint Prometheus" onClick={() => setSelection('sources')}><ArrowUpRight size={16} /></button>
         </header>
+        <p className="dashboard-chart-caption">Theo kết quả scrape gần nhất của Prometheus.</p>
         <div className="dashboard-donut-wrap">
-          <svg viewBox="0 0 160 160" className="dashboard-donut" role="img" aria-label={available && total > 0 ? `${targetCounts.up} hoạt động, ${targetCounts.down} lỗi thu thập, ${targetCounts.unknown} chưa rõ` : 'Chưa có dữ liệu đích giám sát'}>
+          <svg viewBox="0 0 160 160" className="dashboard-donut" role="img" aria-label={available && total > 0 ? `${targetCounts.up} UP, ${targetCounts.down} DOWN, ${targetCounts.unknown} UNKNOWN` : 'Chưa có dữ liệu endpoint'}>
             <circle cx="80" cy="80" r="65" className="dashboard-donut-track" />
             {available && total > 0 && (['up', 'down', 'unknown'] as const).map((health, index, keys) => <circle key={health} cx="80" cy="80" r="65" pathLength="100"
               className="dashboard-donut-segment" data-health={health} strokeDasharray={`${targetCounts[health] / total * 100} 100`}
               strokeDashoffset={-keys.slice(0, index).reduce((sum, key) => sum + targetCounts[key] / total * 100, 0)} />)}
           </svg>
-          <div className="dashboard-donut-center"><strong>{pending ? '…' : upPercent == null ? 'N/A' : `${upPercent}%`}</strong><span>thu thập thành công</span></div>
+          <div className="dashboard-donut-center"><strong>{pending ? '…' : upPercent == null ? 'N/A' : `${upPercent}%`}</strong><span>endpoint UP</span></div>
         </div>
         <ul className="dashboard-coverage-legend">
-          {([['up', 'Hoạt động'], ['down', 'Lỗi thu thập'], ['unknown', 'Chưa rõ']] as const).map(([key, label]) =>
+          {([['up', 'UP'], ['down', 'DOWN'], ['unknown', 'UNKNOWN']] as const).map(([key, label]) =>
             <li key={key} data-health={key}><span>{label}</span><strong>{available ? targetCounts[key] : 'Chưa có'}</strong></li>)}
         </ul>
-        <button type="button" className="dashboard-coverage-detail" onClick={() => setSelection('sources')}>Kiểm tra {available ? total : ''} đích giám sát <ArrowUpRight size={13} /></button>
+        <button type="button" className="dashboard-coverage-detail" onClick={() => setSelection('sources')}>Xem {available ? total : ''} endpoint <ArrowUpRight size={13} /></button>
       </section>
     </div>
 
@@ -130,11 +132,11 @@ export function DashboardSignals({ data, pending, failed, timeRangeMinutes, refr
           <MetricTimeSeriesChart series={history.data?.result ?? []} unit={signal.unit} title={signal.label} height={240} />}
         <details className="dashboard-query-detail"><summary>Biểu thức truy vấn</summary><code>{signal.query}</code></details>
       </> : <>
-        <h3>Đích thu thập metrics</h3>
-        {data.targets.items.length === 0 ? <p className="muted">Chưa có đích giám sát.</p> : <ul className="dashboard-target-list">
+        <h3>Endpoint metrics</h3>
+        {data.targets.items.length === 0 ? <p className="muted">Chưa có endpoint giám sát.</p> : <ul className="dashboard-target-list">
           {data.targets.items.map(target => <li key={`${target.job}/${target.instance}`}>
             <div><strong>{target.job}</strong><span className="dashboard-target-status" data-state={target.health.toLowerCase()}>{target.health.toUpperCase()}</span></div>
-            <code>{target.instance}</code><small>Lần thu thập: {target.last_scrape ? new Date(target.last_scrape).toLocaleString('vi-VN') : 'Chưa có'} · {target.last_duration_ms.toLocaleString('vi-VN')} ms</small>
+            <code>{target.instance}</code><small>Scrape gần nhất: {target.last_scrape ? new Date(target.last_scrape).toLocaleString('vi-VN') : 'Chưa có'} · {target.last_duration_ms.toLocaleString('vi-VN')} ms</small>
           </li>)}
         </ul>}
         <Link className="button" to="/cloud-topology"><Network size={15} />Mở sơ đồ dịch vụ<ArrowUpRight size={14} /></Link>

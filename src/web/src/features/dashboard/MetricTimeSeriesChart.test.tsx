@@ -4,6 +4,21 @@ import { MetricTimeSeriesChart } from './MetricTimeSeriesChart';
 import type { MetricSeries } from '../../api/types';
 
 describe('MetricTimeSeriesChart', () => {
+  it('keeps a constant 100 percent series on a 0 to 100 percent axis', () => {
+    const { container } = render(<MetricTimeSeriesChart series={[{ metric: {}, values: [[100, '100'], [110, '100']] }]} unit="%" />);
+    const ticks = Array.from(container.querySelectorAll('.chart-grid-row text'), label => Number(label.textContent?.replace('%', '').trim()));
+    expect(ticks).toEqual([0, 25, 50, 75, 100]);
+    expect(container.querySelector('svg.metric-svg')).toHaveStyle({ height: '200px' });
+  });
+
+  it('recalculates the axis when the unit changes without changing samples', () => {
+    const series: MetricSeries[] = [{ metric: {}, values: [[100, '100'], [110, '100']] }];
+    const { container, rerender } = render(<MetricTimeSeriesChart series={series} unit="%" />);
+    rerender(<MetricTimeSeriesChart series={series} unit="ms" />);
+    const ticks = Array.from(container.querySelectorAll('.chart-grid-row text'), label => parseFloat(label.textContent ?? ''));
+    expect(Math.max(...ticks)).toBeGreaterThan(100);
+  });
+
   it('renders honest empty state when there are no metric samples in time range', () => {
     const emptySeries: MetricSeries[] = [];
     render(
