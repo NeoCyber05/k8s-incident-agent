@@ -113,7 +113,7 @@ export const DashboardPage: React.FC = () => {
       />
 
       <DashboardSignals data={data} pending={isPending} failed={isError} timeRangeMinutes={timeRangeMinutes} refreshInterval={refreshInterval}
-        onLogs={() => { setActiveTab('logs'); document.getElementById('dashboard-explorers')?.scrollIntoView({ block: 'start' }); }} onRetry={() => refetch()} />
+        onRetry={() => refetch()} />
 
       <div className="dashboard-operational-grid">
         <section className="dash-panel" aria-label="Áp lực sự cố">
