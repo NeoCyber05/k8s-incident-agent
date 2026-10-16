@@ -13,7 +13,6 @@
 ## Mục lục
 
 - [Tổng quan](#tổng-quan)
-- [Tính năng chính](#tính-năng-chính)
 - [Kiến trúc](#kiến-trúc)
 - [Công nghệ](#công-nghệ)
 - [Cấu trúc thư mục](#cấu-trúc-thư-mục)
@@ -30,45 +29,22 @@ AIOps-ITS hợp nhất tín hiệu từ thiết bị hiện trường ITS (camer
 2. **Điều tra**: engine **GALA+** kết hợp đồ thị phụ thuộc với LLM để kiểm chứng giả thuyết trên metrics, logs và traces, rồi đưa ra kết luận kèm chứng cứ và độ tin cậy.
 3. **Phối hợp**: kỹ sư trao đổi với Agent ngay trong workspace sự cố hoặc qua Telegram. Mọi hành động khắc phục đều cần phê duyệt trước khi thực thi.
 
-## Tính năng chính
-
-| Năng lực | Mô tả |
-|---|---|
-| **GALA+ RCA** | Định vị nguyên nhân gốc (patient-zero) bằng suy luận đồ thị và LLM, điều tra đa giả thuyết song song, trích dẫn chứng cứ có kiểm chứng. |
-| **Workspace điều tra** | Sơ đồ điều tra trực quan, báo cáo RCA và trao đổi với Agent trên cùng một màn hình. |
-| **ITS Field Gateway** | Thu thập telemetry thiết bị qua MQTT và RTSP, bản đồ vận hành và kho thiết bị theo vị trí. |
-| **Smart Alerting** | Cảnh báo dự báo và theo mùa vụ, giảm cảnh báo nhiễu trước khi tạo sự cố. |
-| **Hành động có kiểm soát** | Đề xuất khắc phục kèm điều kiện tiên quyết, phê duyệt hai bước và kiểm chứng sau thực thi. |
-| **Telegram ChatOps** | Nhận sự cố, tra cứu mục tiêu và phê duyệt hành động trực tiếp từ Telegram. |
-| **Quan sát đầy đủ** | Tích hợp sẵn Prometheus, Alertmanager, Loki, Grafana Tempo và Alloy. |
-
 ## Kiến trúc
 
-```mermaid
-flowchart LR
-    subgraph Sources[Nguồn tín hiệu]
-        F[Thiết bị ITS<br/>MQTT / RTSP]
-        K[Microservices<br/>Kubernetes]
-    end
-    subgraph Obs[Quan sát]
-        P[Prometheus<br/>Alertmanager]
-        L[Loki]
-        T[Tempo]
-    end
-    subgraph Core[AIOps-ITS]
-        A[Alert & Incident<br/>Correlation]
-        G[GALA+ RCA<br/>LangGraph + LLM]
-        C[Incident Assistant]
-        X[Controlled Actions]
-    end
-    F --> P
-    K --> P & L & T
-    P --> A --> G --> C
-    L & T --> G
-    C --> X
-    C <--> W[Web Console]
-    C <--> TG[Telegram]
-```
+### Kiến trúc tổng quan hệ thống
+
+![Kiến trúc tổng quan hệ thống AIOps-ITS](docs/img/system-architecture.png)
+
+Prometheus thu metrics từ hạ tầng và thiết bị ITS; Grafana Alloy đẩy traces sang Tempo và logs sang Loki. Rule Engine (Prometheus rules kết hợp thuật toán dự báo) sinh cảnh báo qua Alertmanager, webhook gom nhóm cảnh báo thành sự cố và lưu vào MongoDB. AIOps Agent điều tra trên metrics, traces, logs và runbooks, rồi đưa kết quả tới kỹ sư qua Web UI và Telegram.
+
+### Agent Pipeline
+
+![Pipeline điều tra của AIOps Agent](docs/img/agent-pipeline.png)
+
+1. **Initial Hypothesis Generation**: xếp hạng sơ bộ theo metrics và traces, hợp nhất bằng Weighted RRF để chọn Top-3 ứng viên.
+2. **Pod-Centric Context Synthesis**: mã hoá metrics, dựng đồ thị phụ thuộc con và chắt lọc log lỗi thành diagnostic bundle.
+3. **Graph-Guided Agentic Investigation**: các Investigator Agent điều tra song song trên đồ thị phụ thuộc, truy vấn thêm ngữ cảnh và runbook khi cần.
+4. **Diagnostic Synthesis and Incident Response**: Diagnostic Agent tổng hợp, Citation Gate kiểm chứng chứng cứ, rồi xuất xếp hạng nguyên nhân gốc, tóm tắt sự cố và đề xuất hành động.
 
 ## Công nghệ
 
