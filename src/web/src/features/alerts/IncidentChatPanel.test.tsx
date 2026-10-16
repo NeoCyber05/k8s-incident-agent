@@ -71,10 +71,7 @@ describe('IncidentChatPanel', () => {
     renderPanel({ status: 'OPEN', session_id: 'session-1' });
 
     expect(await screen.findByRole('region', { name: 'Thảo luận sự cố' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Mở toàn màn hình' })).toHaveAttribute(
-      'href',
-      '/assistant/session-1',
-    );
+    expect(screen.queryByRole('link', { name: 'Mở toàn màn hình' })).not.toBeInTheDocument();
     expect(await screen.findByText('@operator')).toBeInTheDocument();
     expect(screen.getByText('Kiểm tra lỗi DB')).toBeInTheDocument();
   });

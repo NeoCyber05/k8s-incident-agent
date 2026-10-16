@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
-import { FileText, MessageSquare, RotateCw, Server, Sparkles } from 'lucide-react';
+import { FileText, Maximize2, MessageSquare, Minimize2, RotateCw, Server, Sparkles } from 'lucide-react';
 import { fetchAlertDetail, reanalyzeAlert } from '../../api/client';
 import { Evidence, RcaRun } from '../../api/types';
 import { PageHeader } from '../../components/PageHeader';
@@ -69,6 +69,7 @@ export const AlertDetailPage: React.FC = () => {
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<LeftTab | null>(null);
   const [draft, setDraft] = useState<ChatDraft | null>(null);
+  const [expanded, setExpanded] = useState(false);
   const { data: alert, isLoading, error, refetch, isFetching } = useQuery({
     queryKey: ['alert', id],
     queryFn: () => (id ? fetchAlertDetail(id) : Promise.reject(new Error('No alert ID'))),
@@ -132,6 +133,7 @@ export const AlertDetailPage: React.FC = () => {
     ? (prompt: string) => {
         setDraft({ text: prompt, nonce: Date.now() });
         setTab('chat');
+        setExpanded(false);
       }
     : undefined;
 
@@ -257,6 +259,16 @@ export const AlertDetailPage: React.FC = () => {
             {item.label}
           </button>
         ))}
+        <button
+          type="button"
+          className="inv-tabs-expand"
+          aria-pressed={expanded}
+          aria-label={expanded ? 'Thu gọn, hiện sơ đồ điều tra' : 'Mở rộng khung, ẩn sơ đồ điều tra'}
+          title={expanded ? 'Thu gọn' : 'Mở rộng'}
+          onClick={() => setExpanded((value) => !value)}
+        >
+          {expanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+        </button>
       </div>
       {/* Panels stay mounted so an in-flight chat stream survives tab switches. */}
       {alert.incident ? (
@@ -349,6 +361,7 @@ export const AlertDetailPage: React.FC = () => {
       <SplitPane
         left={leftPane}
         right={<InvestigationCanvas alert={alert} run={run} liveTrace={liveTrace} onAsk={ask} />}
+        leftOnly={expanded}
       />
     </div>
   );

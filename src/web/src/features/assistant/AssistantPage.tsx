@@ -1,8 +1,10 @@
 import type { SessionEventItem } from './sessionTypes';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { type InfiniteData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowDown, Menu, Radar, RotateCw } from 'lucide-react';
+import { PageHeader } from '../../components/PageHeader';
+import { fetchIncident, incidentKeys } from '../incidents/api';
 import { AssistantTimeline } from './AssistantTimeline';
 import { AgentActivity } from './AgentActivity';
 import { ChatComposer } from './ChatComposer';
@@ -23,7 +25,7 @@ import type {
   AssistantStreamEvent,
   TimelineItem,
 } from './types';
-import type { ChatSessionSummary, SessionListResponse } from './sessionTypes';
+import type { ChatSessionSummary, SessionListResponse, SessionScope } from './sessionTypes';
 import { toolLabel } from './toolPresentation';
 import { fetchChatModelOptions, updateSessionModel } from '../llm/api';
 import { ModelPicker } from '../llm/ModelPicker';
@@ -36,6 +38,9 @@ export const sessionKeys = {
   detail: (id: string) => ['chat-sessions', 'detail', id] as const,
   events: (id: string) => ['chat-sessions', 'events', id] as const,
 };
+
+// Incident chats live in the incident workspace; this page lists free-form chats only.
+const SESSION_FILTERS = { kind: 'ADHOC' };
 
 // Distance from the bottom (px) within which new output keeps following the conversation.
 const STICK_TO_BOTTOM_THRESHOLD = 120;
@@ -68,6 +73,9 @@ export const AssistantPage: React.FC = () => {
   const { sessionId } = useParams<{ sessionId?: string }>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const [searchParams] = useSearchParams();
+  const targetId = searchParams.get('target');
+  const newScope: SessionScope = targetId ? { type: 'TARGET', target_id: targetId } : { type: 'SYSTEM' };
 
   const [isRailCollapsed, setIsRailCollapsed] = useState(false);
   const [input, setInput] = useState('');
@@ -94,8 +102,8 @@ export const AssistantPage: React.FC = () => {
     hasNextPage,
     isFetchingNextPage,
   } = useInfiniteQuery({
-    queryKey: sessionKeys.list({}),
-    queryFn: ({ pageParam }) => fetchSessions(pageParam ? { cursor: pageParam } : undefined),
+    queryKey: sessionKeys.list(SESSION_FILTERS),
+    queryFn: ({ pageParam }) => fetchSessions({ ...SESSION_FILTERS, ...(pageParam ? { cursor: pageParam } : {}) }),
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) => lastPage.next_cursor ?? null,
     refetchInterval: 5_000,
@@ -109,6 +117,14 @@ export const AssistantPage: React.FC = () => {
     refetchInterval: 3_000,
   });
   const activeSession = activeSessionData ?? sessions.find((s) => s.id === sessionId);
+  // Incident conversations live in the incident workspace next to the RCA graph.
+  const incidentId = activeSession?.kind === 'INCIDENT' ? activeSession.incident_id : null;
+  const { data: linkedIncident } = useQuery({
+    queryKey: incidentKeys.detail(incidentId!),
+    queryFn: () => fetchIncident(incidentId!),
+    enabled: Boolean(incidentId),
+  });
+  const workspaceAlertId = linkedIncident?.alerts[0]?.id;
   const modelOptionsQuery = useQuery({
     queryKey: ['llm', 'chat-options'],
     queryFn: fetchChatModelOptions,
@@ -210,7 +226,7 @@ export const AssistantPage: React.FC = () => {
   const handleNewSession = async () => {
     try {
       setIsCreatingSession(true);
-      const newSession = await createSession({ type: 'SYSTEM' }, draftSelection);
+      const newSession = await createSession(newScope, draftSelection);
       queryClient.invalidateQueries({ queryKey: sessionKeys.all });
       navigate(`/assistant/${newSession.id}`);
     } catch (err) {
@@ -309,7 +325,7 @@ export const AssistantPage: React.FC = () => {
     let targetSessionId = sessionId;
     if (!targetSessionId) {
       try {
-        const newSession = await createSession({ type: 'SYSTEM' }, draftSelection);
+        const newSession = await createSession(newScope, draftSelection);
         targetSessionId = newSession.id;
         queryClient.invalidateQueries({ queryKey: sessionKeys.all });
         navigate(`/assistant/${newSession.id}`, { replace: true });
@@ -350,7 +366,7 @@ export const AssistantPage: React.FC = () => {
                 queryClient.setQueryData(sessionKeys.detail(targetSessionId), (old: any) =>
                   old ? { ...old, title: nextTitle } : old,
                 );
-                queryClient.setQueryData<SessionPages>(sessionKeys.list({}), (old) =>
+                queryClient.setQueryData<SessionPages>(sessionKeys.list(SESSION_FILTERS), (old) =>
                   renameInPages(old, targetSessionId!, nextTitle),
                 );
               }
@@ -361,7 +377,7 @@ export const AssistantPage: React.FC = () => {
         controller.signal,
       );
       queryClient.invalidateQueries({ queryKey: sessionKeys.detail(targetSessionId) });
-      queryClient.invalidateQueries({ queryKey: sessionKeys.list({}) });
+      queryClient.invalidateQueries({ queryKey: sessionKeys.list(SESSION_FILTERS) });
       queryClient.invalidateQueries({ queryKey: sessionKeys.events(targetSessionId) });
     } catch (streamError) {
       if (!controller.signal.aborted) {
@@ -385,135 +401,143 @@ export const AssistantPage: React.FC = () => {
     }
   };
 
+  if (workspaceAlertId) return <Navigate to={`/alerts/${workspaceAlertId}`} replace />;
+
+  const title = activeSession?.title || 'Phân tích vận hành';
+  const scopeTarget = activeSession?.scope.type === 'TARGET' ? activeSession.scope.target_id : sessionId ? null : targetId;
+
   return (
-    <div className="assistant-shell">
-      <SessionRail
-        sessions={sessions}
-        activeSessionId={sessionId}
-        onSelectSession={(s) => navigate(`/assistant/${s.id}`)}
-        onNewSession={handleNewSession}
-        onArchiveSession={handleArchiveSession}
-        isCreating={isCreatingSession}
-        collapsed={isRailCollapsed}
-        hasMore={Boolean(hasNextPage)}
-        isLoadingMore={isFetchingNextPage}
-        onLoadMore={() => void fetchNextPage()}
+    <div className="investigation-page assistant-workspace">
+      <nav className="investigation-breadcrumb" aria-label="Đường dẫn">
+        <Link to="/assistant">Trợ lý AI</Link>
+        {sessionId ? (
+          <>
+            <span aria-hidden="true">/</span>
+            <span>{title}</span>
+          </>
+        ) : null}
+      </nav>
+
+      <PageHeader
+        title={title}
+        description={scopeTarget ? <>Phạm vi mục tiêu <b className="mono">{scopeTarget}</b></> : undefined}
       />
 
-      <div className="assistant-page">
-        <button
-          type="button"
-          className="assistant-rail-toggle"
-          aria-expanded={!isRailCollapsed}
-          aria-label="Danh sách phiên làm việc"
-          onClick={() => setIsRailCollapsed((prev) => !prev)}
-        >
-          <Menu size={14} style={{ marginRight: 6 }} />
-          {isRailCollapsed ? 'Hiện danh sách phiên' : 'Ẩn danh sách phiên'}
-        </button>
-
-        <header className="assistant-header">
-          <div className="assistant-title-lockup">
-            <span className="assistant-header-icon">
-              <Radar size={17} />
-            </span>
-            <div>
-              {activeSession?.kind === 'INCIDENT' ? (
-                <p className="assistant-eyebrow">Sự cố vận hành</p>
-              ) : null}
-              <h1>{activeSession?.title || 'Phân tích vận hành'}</h1>
-            </div>
-          </div>
-        </header>
-
-        {activeSession?.status === 'ARCHIVED' && (
-          <div className="assistant-banner-archived" role="status">
-            <span>Phiên này đã được lưu trữ do không hoạt động.</span>
-            <button
-              type="button"
-              className="assistant-banner-action-btn"
-              onClick={handleActivateSession}
-            >
-              Tiếp tục cuộc hội thoại
-            </button>
-          </div>
-        )}
-
-        {activeSession?.status === 'CLOSED' && (
-          <div className="assistant-banner-closed" role="status">
-            <span>Phiên sự cố này đã kết thúc và được lưu trữ phục vụ đối soát.</span>
-          </div>
-        )}
-
-        {busyError && (
-          <div className="assistant-banner-busy" role="alert">
-            <span>
-              Phiên làm việc đang bận xử lý yêu cầu khác (Run ID: {busyError.activeRunId || 'đang chạy'}). Vui lòng chờ...
-            </span>
-          </div>
-        )}
-
-        <div className="assistant-chat-region">
-          <main className="assistant-chat-scroll" ref={scrollerRef} onScroll={handleChatScroll}>
-            {timeline.length === 0 ? (
-              <section className="assistant-empty-state" aria-label="Bắt đầu phiên điều tra">
-                <span className="assistant-empty-mark">
-                  <Radar size={22} />
-                </span>
-                <h2>Bắt đầu một phiên điều tra.</h2>
-                <div className="assistant-suggestions">
-                  {SUGGESTIONS.map((suggestion) => (
-                    <button
-                      type="button"
-                      key={suggestion}
-                      onClick={() => setInput(suggestion)}
-                    >
-                      {suggestion}
-                      <RotateCw size={13} />
-                    </button>
-                  ))}
-                </div>
-              </section>
-            ) : (
-              <div className="assistant-conversation">
-                <AssistantTimeline items={timeline} onActionUpdated={handleActionUpdated} />
-                {running ? <AgentActivity phase={activityPhase} /> : null}
-              </div>
-            )}
-          </main>
-          {showJumpToLatest ? (
-            <button type="button" className="assistant-jump-latest" onClick={scrollToLatest}>
-              <ArrowDown size={13} />
-              <span>Về tin mới nhất</span>
-            </button>
-          ) : null}
-        </div>
-
-        {error ? (
-          <div className="assistant-error-banner" role="alert">
-            {error}
-          </div>
-        ) : null}
-
-        <ChatComposer
-          value={input}
-          disabled={activeSession?.status === 'CLOSED'}
-          running={running}
-          onChange={setInput}
-          onSubmit={() => void send()}
-          onCancel={() => controllerRef.current?.abort()}
-          modelSelector={(
-            <ModelPicker
-              value={sessionId ? activeSession?.llm_selection ?? null : draftSelection}
-              options={modelOptions}
-              disabled={running || activeSession?.status === 'CLOSED' || modelOptionsQuery.isLoading || Boolean(modelOptionsQuery.error)}
-              pending={pendingModelSessionId === sessionId}
-              error={modelOptionsQuery.error ? 'error' : null}
-              onRetry={() => void modelOptionsQuery.refetch()}
-              onChange={(selection) => void handleModelChange(selection)}
-            />
-          )}
+      <div className="assistant-shell">
+        <SessionRail
+          sessions={sessions}
+          activeSessionId={sessionId}
+          onSelectSession={(s) => navigate(`/assistant/${s.id}`)}
+          onNewSession={handleNewSession}
+          onArchiveSession={handleArchiveSession}
+          isCreating={isCreatingSession}
+          collapsed={isRailCollapsed}
+          hasMore={Boolean(hasNextPage)}
+          isLoadingMore={isFetchingNextPage}
+          onLoadMore={() => void fetchNextPage()}
         />
+
+        <div className="assistant-page">
+          <button
+            type="button"
+            className="assistant-rail-toggle"
+            aria-expanded={!isRailCollapsed}
+            aria-label="Danh sách phiên làm việc"
+            onClick={() => setIsRailCollapsed((prev) => !prev)}
+          >
+            <Menu size={14} style={{ marginRight: 6 }} />
+            {isRailCollapsed ? 'Hiện danh sách phiên' : 'Ẩn danh sách phiên'}
+          </button>
+
+          {activeSession?.status === 'ARCHIVED' && (
+            <div className="assistant-banner-archived" role="status">
+              <span>Phiên này đã được lưu trữ do không hoạt động.</span>
+              <button
+                type="button"
+                className="assistant-banner-action-btn"
+                onClick={handleActivateSession}
+              >
+                Tiếp tục cuộc hội thoại
+              </button>
+            </div>
+          )}
+
+          {activeSession?.status === 'CLOSED' && (
+            <div className="assistant-banner-closed" role="status">
+              <span>Phiên sự cố này đã kết thúc và được lưu trữ phục vụ đối soát.</span>
+            </div>
+          )}
+
+          {busyError && (
+            <div className="assistant-banner-busy" role="alert">
+              <span>
+                Phiên làm việc đang bận xử lý yêu cầu khác (Run ID: {busyError.activeRunId || 'đang chạy'}). Vui lòng chờ...
+              </span>
+            </div>
+          )}
+
+          <div className="assistant-chat-region">
+            <main className="assistant-chat-scroll" ref={scrollerRef} onScroll={handleChatScroll}>
+              {timeline.length === 0 ? (
+                <section className="assistant-empty-state" aria-label="Bắt đầu phiên điều tra">
+                  <span className="assistant-empty-mark">
+                    <Radar size={22} />
+                  </span>
+                  <h2>Bắt đầu một phiên điều tra.</h2>
+                  <div className="assistant-suggestions">
+                    {SUGGESTIONS.map((suggestion) => (
+                      <button
+                        type="button"
+                        key={suggestion}
+                        onClick={() => setInput(suggestion)}
+                      >
+                        {suggestion}
+                        <RotateCw size={13} />
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              ) : (
+                <div className="assistant-conversation">
+                  <AssistantTimeline items={timeline} onActionUpdated={handleActionUpdated} />
+                  {running ? <AgentActivity phase={activityPhase} /> : null}
+                </div>
+              )}
+            </main>
+            {showJumpToLatest ? (
+              <button type="button" className="assistant-jump-latest" onClick={scrollToLatest}>
+                <ArrowDown size={13} />
+                <span>Về tin mới nhất</span>
+              </button>
+            ) : null}
+          </div>
+
+          {error ? (
+            <div className="assistant-error-banner" role="alert">
+              {error}
+            </div>
+          ) : null}
+
+          <ChatComposer
+            value={input}
+            disabled={activeSession?.status === 'CLOSED'}
+            running={running}
+            onChange={setInput}
+            onSubmit={() => void send()}
+            onCancel={() => controllerRef.current?.abort()}
+            modelSelector={(
+              <ModelPicker
+                value={sessionId ? activeSession?.llm_selection ?? null : draftSelection}
+                options={modelOptions}
+                disabled={running || activeSession?.status === 'CLOSED' || modelOptionsQuery.isLoading || Boolean(modelOptionsQuery.error)}
+                pending={pendingModelSessionId === sessionId}
+                error={modelOptionsQuery.error ? 'error' : null}
+                onRetry={() => void modelOptionsQuery.refetch()}
+                onChange={(selection) => void handleModelChange(selection)}
+              />
+            )}
+          />
+        </div>
       </div>
     </div>
   );

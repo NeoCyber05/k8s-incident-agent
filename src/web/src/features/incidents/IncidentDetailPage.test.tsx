@@ -114,9 +114,9 @@ describe('IncidentDetailPage', () => {
     // Estimated activity marker
     expect(screen.getByText('Thời điểm gần nhất (ước tính)')).toBeInTheDocument();
 
-    // Assistant session link when session_id is present
-    const assistantLink = screen.getByRole('link', { name: /mở phiên trợ lý ai/i });
-    expect(assistantLink).toHaveAttribute('href', '/assistant/session-abc-123');
+    // Incident chat lives in the alert workspace next to the investigation graph
+    const workspaceLink = screen.getByRole('link', { name: /mở workspace điều tra/i });
+    expect(workspaceLink).toHaveAttribute('href', '/alerts/alert-a');
   });
 
   it('renders missing subject honestly when primary_subject is unknown', async () => {
