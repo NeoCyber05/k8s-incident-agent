@@ -1,6 +1,6 @@
 """LangGraph production RCA graph with ReAct investigation loop.
 
-Implements DEVOPS_AI_AGENT_SYNTHESIS principles:
+Design principles:
 - ReAct Loop: Reason -> Act (Tool Call) -> Observe -> Synthesize
 - Standardized Tools Layer (Prometheus, Loki, Runbook Search)
 - Grounded citations and verification

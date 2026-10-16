@@ -1,6 +1,6 @@
 """Standardized Tools Layer for AIOps-ITS AI Agent.
 
-Adheres to DEVOPS_AI_AGENT_SYNTHESIS design:
+Tools:
 - QueryPrometheusTool
 - QueryLokiTool
 - SearchRunbooksTool

@@ -1,3 +1,0 @@
-backend
-sample_service
-web

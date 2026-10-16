@@ -1,6 +1,6 @@
 # ITS telemetry history trên MongoDB
 
-Thiết kế: [MongoDB Phase 1](../superpowers/specs/2026-10-08-mongodb-operational-data-platform-design.md). Phase 1 đã triển khai và kiểm chứng trên stack simulator ngày 2026-10-08; xem [báo cáo kiểm chứng và giới hạn](its-telemetry-mongodb-verification-2026-10-08.md).
+Thiết kế: [MongoDB Phase 1](../superpowers/specs/2026-10-08-mongodb-operational-data-platform-design.md). Phase 1 đã triển khai và kiểm chứng trên stack simulator ngày 2026-10-08.
 
 ## Luồng dữ liệu và cấu hình
 

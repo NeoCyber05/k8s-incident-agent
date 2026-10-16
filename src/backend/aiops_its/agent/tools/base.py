@@ -1,6 +1,6 @@
 """Base contracts and registry for standardized agent tools.
 
-Follows Chapter 2 principles of DEVOPS_AI_AGENT_SYNTHESIS:
+Tool contract rules:
 1. Names follow standard verb_noun naming.
 2. Structured Pydantic descriptions for LLM tool selection.
 3. Safe execution with structured error reporting (no unhandled exceptions).

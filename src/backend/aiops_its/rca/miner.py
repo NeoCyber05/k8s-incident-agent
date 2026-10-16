@@ -1,7 +1,6 @@
 """Drain-style Log Pattern Mining, Novelty Detection, and Spike Scoring.
 
-Implements the SRE Agent Monitoring philosophy 'Learn Normal, Flag New'
-(DEVOPS_AI_AGENT_SYNTHESIS Chapter 4):
+Implements the SRE monitoring philosophy 'Learn Normal, Flag New':
 - Drain-style variable masking into normalized templates (<*>).
 - Long-term pattern catalog with EWMA frequency baselines.
 - Classification into NEW_PATTERN (novel anomaly), SPIKE (Z >= 3.0 sigma),

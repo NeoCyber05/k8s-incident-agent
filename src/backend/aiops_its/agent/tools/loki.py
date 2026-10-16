@@ -1,6 +1,6 @@
 """Standardized Loki log search tool for AI Agent.
 
-Adheres to Chapter 2 & Chapter 3 of DEVOPS_AI_AGENT_SYNTHESIS:
+Conventions:
 - Verb_noun name: query_loki_logs
 - Pydantic schema with descriptive fields
 - Log redaction and semantic excerpt formatting
