@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any, Dict, List, Optional, Union
 import numpy as np
 import pandas as pd
@@ -194,3 +195,31 @@ class FCADLDetector:
         """Run FC-ADL detection on a dictionary of metric name -> value list."""
         df = pd.DataFrame(series)
         return self.detect_dataframe(df, config=config)
+
+
+
+class StaticSigmaRuleDetector:
+    """Baseline: one fixed Prometheus-style deviation rule per series, no clustering or learning.
+
+    Per series: ``abs(x - avg_over_time(x[ref])) > sigma * stddev_over_time(x[ref])`` held for
+    ``for_samples`` consecutive scrapes, with the first half of the window as reference.
+    """
+
+    def __init__(self, sigma: float = 3.0, for_samples: int = 2) -> None:
+        self.sigma = sigma
+        self.for_samples = for_samples
+
+    def detect(self, frame: pd.DataFrame) -> DetectionResult:
+        started = time.perf_counter()
+        numeric = frame.select_dtypes(include=[np.number])
+        split = len(numeric) // 2
+        reference, window = numeric.iloc[:split], numeric.iloc[split:]
+        breach = ((window - reference.mean()).abs() > self.sigma * reference.std(ddof=0)).astype(int)
+        sustained = breach.rolling(self.for_samples).sum() >= self.for_samples
+        fired = [str(column) for column in numeric.columns if bool(sustained[column].any())]
+        return DetectionResult(
+            has_anomaly=bool(fired),
+            execution_time_seconds=time.perf_counter() - started,
+            top_anomalous_services=fired,
+            metadata={"rule_type": "static_sigma", "sigma": self.sigma, "for_samples": self.for_samples},
+        )

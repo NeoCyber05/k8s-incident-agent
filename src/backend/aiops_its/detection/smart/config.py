@@ -123,7 +123,7 @@ class ForecastSpec(_BaseMonitorSpec):
     kind: Literal["forecast"] = "forecast"
     algorithm: Literal["robust_linear"]
 
-    metric_family: Literal["thermal", "storage", "network"]
+    metric_family: Literal["thermal", "storage", "network", "memory", "resource"]
     limit: float | None = None
     limit_source: str = Field(min_length=1)
     fit_window_seconds: int = Field(gt=0)

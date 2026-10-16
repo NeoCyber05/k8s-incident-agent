@@ -38,6 +38,18 @@ class TelegramActionTransitionRecorder:
         card_repo = TelegramActionCardRepository(session)
 
         if hasattr(session, "__getitem__"):
+            session_id = (request.source_correlation_ids or {}).get("session_id")
+            if session_id and isinstance(session, AsyncDatabase):
+                from aiops_its.actions.schemas import ActionPublicResponse
+                from aiops_its.chat_sessions.proactive_events import append_agent_event_once
+
+                await append_agent_event_once(
+                    session, session_id=session_id,
+                    event_key=f"action:{request.id}:{request.lock_version}",
+                    event_type="action_proposed",
+                    payload={**ActionPublicResponse.from_request(request).model_dump(mode="json"), "action_id": request.id},
+                    run_id=(request.source_correlation_ids or {}).get("chat_run_id"), now=now,
+                )
             cursor = session["telegram_action_cards"].find({"action_request_id": request.id})
             existing_cards = [doc async for doc in cursor]
             for card in existing_cards:
@@ -145,6 +157,40 @@ class TelegramActionTransitionRecorder:
                 return [(c_id, anchor, s_id) for c_id, (anchor, s_id) in chat_map.items()]
 
         return []
+
+
+async def reconcile_pending_action_cards(db: AsyncDatabase, *, limit: int = 20) -> int:
+    """Repair proposals created before their Telegram notification acquired a binding."""
+    recorder = TelegramActionTransitionRecorder()
+    allowed = [str(chat_id) for chat_id in recorder.allowed_chat_ids]
+    if not allowed:
+        return 0
+    cursor = await db.action_requests.aggregate([
+        {"$match": {"state": ActionState.AWAITING_APPROVAL.value, "source_correlation_ids.session_id": {"$type": "string"}}},
+        {"$lookup": {
+            "from": "chat_channel_bindings", "localField": "source_correlation_ids.session_id",
+            "foreignField": "session_id", "as": "binding",
+        }},
+        {"$unwind": "$binding"},
+        {"$match": {"binding.channel": "TELEGRAM", "binding.external_chat_id": {"$in": allowed}}},
+        {"$lookup": {
+            "from": "telegram_action_cards", "let": {"action": "$_id", "chat": "$binding.external_chat_id"},
+            "pipeline": [{"$match": {"$expr": {"$and": [
+                {"$eq": ["$action_request_id", "$$action"]},
+                {"$eq": [{"$toString": "$chat_id"}, "$$chat"]},
+            ]}}}], "as": "card",
+        }},
+        {"$match": {"card": {"$size": 0}}},
+        {"$group": {"_id": "$_id"}},
+        {"$limit": limit},
+    ])
+    count = 0
+    async for doc in cursor:
+        request = await ActionRepository(db).get(doc["_id"])
+        if request and request.state == ActionState.AWAITING_APPROVAL:
+            await recorder.record(db, request)
+            count += 1
+    return count
 
 
 def build_runtime_action_service(session: Any) -> ActionService:

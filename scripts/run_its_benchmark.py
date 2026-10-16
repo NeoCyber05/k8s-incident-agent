@@ -1,11 +1,8 @@
 """ITS Scientific Benchmark Suite CLI.
 
-    uv run python scripts/run_its_benchmark.py                                  # offline, suite full, 3 repeats
+    uv run python scripts/run_its_benchmark.py                                  # live, suite named; needs the ./scripts/up.ps1 stack
     uv run python scripts/run_its_benchmark.py --suite smoke                    # quick sanity run
-    uv run python scripts/run_its_benchmark.py --suite iot                      # 300 cases, one run each
     uv run python scripts/run_its_benchmark.py --category timing negative --repeats 5
-    uv run python scripts/run_its_benchmark.py --llm --suite named              # offline + real LLM agent
-    uv run python scripts/run_its_benchmark.py --mode live --suite named        # needs the ./scripts/up.ps1 stack
     uv run python scripts/run_its_benchmark.py --mode hardware --hardware-cases rtsp_hang grid_loss
 
 Exit code 0 on a completed run (even with invalid cases), 2 on configuration
@@ -55,29 +52,24 @@ from aiops_its.benchmarks.its.catalog import (  # noqa: E402
     lab_twin_topology,
     load_benchmark_config,
     select_cases,
-    twin_cases,
 )
 from aiops_its.benchmarks.its.hardware import HardwareDriver, lab_publisher_from_env  # noqa: E402
 from aiops_its.benchmarks.its.live import LiveDriver, LiveSettings, PreconditionError  # noqa: E402
 from aiops_its.benchmarks.its.metrics import aggregate  # noqa: E402
 from aiops_its.benchmarks.its.models import AIOPS, CATEGORIES, SYSTEM_ORDER, RunResult  # noqa: E402
-from aiops_its.benchmarks.its.offline import OfflineDriver  # noqa: E402
 from aiops_its.benchmarks.its.report import write_report  # noqa: E402
-from aiops_its.benchmarks.its.rules import UNSUPPORTED_RULES  # noqa: E402
 from aiops_its.its.topology import Topology, default_topology_path, load_topology  # noqa: E402
 from aiops_its.its.fleet import fleet_metadata  # noqa: E402
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="ITS Scientific Benchmark Suite")
-    parser.add_argument("--mode", choices=["offline", "live", "hardware", "both"], default=None)
+    parser.add_argument("--mode", choices=["live", "hardware"], default=None)
     parser.add_argument("--suite", choices=list(SUITES), default=None)
     parser.add_argument('--fleet-profile', choices=['small', 'city', 'stress'], default=None)
-    parser.add_argument("--scenarios", nargs="+", help="case ids or prefixes, e.g. power_fail gen/uplink_cut")
+    parser.add_argument("--scenarios", nargs="+", help="case ids or prefixes, e.g. power_fail hw/rtsp_hang")
     parser.add_argument("--category", nargs="+", choices=list(CATEGORIES))
     parser.add_argument("--repeats", type=int)
-    parser.add_argument("--seed", type=int)
-    parser.add_argument("--llm", action="store_true", help="offline: run the real LLM incident agent per incident")
     parser.add_argument("--model", default=None, help="LiteLLM model id (default: LLM_MODEL)")
     parser.add_argument("--systems", nargs="+", choices=list(SYSTEM_ORDER))
     parser.add_argument("--hardware-cases", nargs="+")
@@ -120,15 +112,7 @@ async def run_modes(
     mode: str, selection: Selection, config, topology: Topology, args: argparse.Namespace
 ) -> list[RunResult]:
     runs: list[RunResult] = []
-    if mode in ("offline", "both"):
-        llm = None
-        if args.llm:
-            from aiops_its.benchmarks.its.llm_rca import LlmRca
-
-            llm = LlmRca(args.model)
-        driver = OfflineDriver(config, topology=topology, llm=llm, progress=print_progress)
-        runs += await driver.run(selection.cases, selection.repeats)
-    if mode in ("live", "both"):
+    if mode == "live":
         async with httpx.AsyncClient(timeout=30.0) as client:
             driver = LiveDriver(live_settings(args), topology, client=client, progress=print_progress)
             runs += await driver.run(selection.cases, selection.repeats)
@@ -144,10 +128,6 @@ async def run_modes(
                 progress=print_progress,
             )
             runs += await driver.run(selection.cases, selection.repeats)
-        if not args.dry_run:
-            wanted = {case.case_id.split("/", 1)[1] for case in selection.cases}
-            twins = [case for case in twin_cases(config, lab) if case.twin_of in wanted]
-            runs += await OfflineDriver(config, topology=topology, progress=print_progress).run(twins, 1)
     return runs
 
 
@@ -164,11 +144,8 @@ def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     args = parse_args(argv)
-    suite = args.suite or ("hardware" if args.mode == "hardware" else "full")
-    mode = args.mode or ("hardware" if suite == "hardware" else "offline")
-    if suite == "iot" and mode != "offline":
-        print("Suite iot hiện chỉ hỗ trợ offline replay; chưa có adapter live cho metric profiles.", file=sys.stderr)
-        return 2
+    suite = args.suite or ("hardware" if args.mode == "hardware" else "named")
+    mode = args.mode or ("hardware" if suite == "hardware" else "live")
     if (mode == "hardware") != (suite == "hardware"):
         print("--mode hardware chỉ chạy với --suite hardware (và ngược lại).", file=sys.stderr)
         return 2
@@ -183,14 +160,11 @@ def main(argv: list[str] | None = None) -> int:
             scenarios=args.scenarios,
             categories=args.category,
             hardware_names=args.hardware_cases,
-            seed=args.seed,
             repeats=args.repeats,
         )
     except BenchmarkConfigError as exc:
         print(f"Cấu hình benchmark không hợp lệ: {exc}", file=sys.stderr)
         return 2
-    if mode in ("live", "both") and suite == "full":
-        print("Cảnh báo: live chỉ chạy các ca named (~3 phút/ca); ca sinh tự động sẽ bị bỏ qua.", flush=True)
 
     started = datetime.now(timezone.utc)
     try:
@@ -204,9 +178,9 @@ def main(argv: list[str] | None = None) -> int:
     aggregates = aggregate(runs, systems, config.pricing)
     from aiops_its.platform_kernel.config import settings
 
-    lab = lab_twin_topology(config) if any(case.source in ('hardware', 'twin') for case in selection.cases) else None
+    lab = lab_twin_topology(config) if mode == 'hardware' else None
     scoped_fleets = {}
-    if mode != 'hardware' and any(case.source not in ('hardware', 'twin') for case in selection.cases):
+    if mode != 'hardware':
         scoped_fleets['demo'] = fleet_metadata(topology, args.fleet_profile)
     if lab is not None:
         scoped_fleets['hardware_lab'] = fleet_metadata(lab, 'hardware_lab')
@@ -217,29 +191,23 @@ def main(argv: list[str] | None = None) -> int:
         "git_sha": git_sha(),
         "mode": mode,
         "suite": suite,
-        "seed": args.seed if args.seed is not None else config.seed,
+        "seed": config.seed,
         "repeats": selection.repeats,
         "cases": len(selection.cases),
         "systems": systems,
-        "model": (args.model or settings.LLM_MODEL) if (args.llm or mode != "offline") else None,
-        "unsupported_rules": sorted(UNSUPPORTED_RULES),
-        "dropped_cases": [{"case_id": case_id, "reason": reason} for case_id, reason in selection.dropped],
+        "model": args.model or settings.LLM_MODEL,
         "pricing": config.pricing,
     }
-    from aiops_its.benchmarks.its.iot import intervention_fingerprint
     device_coverage: Counter[str] = Counter()
     for case in selection.cases:
-        case_topology = lab if case.source in ('hardware', 'twin') else topology
+        case_topology = lab if case.source == 'hardware' else topology
         device_coverage.update({case_topology.node(s.target).device_type for s in case.steps if s.target in case_topology and case_topology.node(s.target).kind == "device"})
     metadata.update({
-        "evidence_level": "synthetic_replay" if mode == "offline" else "live_pipeline_or_hardware",
-        "seed_offsets": [7919 * i for i in range(selection.repeats)],
+        "evidence_level": "live_pipeline_or_hardware",
         "scoring_version": 2,
         "localization_target": "node_only",
-        "localization_timing": "first_notification_plus_30s" if mode == "offline" else "live_result",
-        "llm_evidence_mode": "deterministic_topology_assisted" if args.llm else None,
+        "localization_timing": "live_result",
         "coverage": {
-            "unique_interventions": len({intervention_fingerprint(c) for c in selection.cases}),
             "difficulty": dict(Counter(c.difficulty for c in selection.cases)),
             "observation_kind": dict(Counter(c.observation_kind for c in selection.cases)),
             "device_types": dict(device_coverage),

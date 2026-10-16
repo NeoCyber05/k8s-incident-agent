@@ -51,9 +51,8 @@ def is_predictive_run(run: LabRun) -> bool:
         return True
     if run.scenario_id in {"thermal_forecast_prevention", "ups_forecast_prevention"}:
         return True
-    for alert_name in run.expected_alert_names:
-        if "predicted" in alert_name.lower():
-            return True
+    if run.expected_alert_names and all("predicted" in name.lower() for name in run.expected_alert_names):
+        return True
     if run.prediction_evidence is not None:
         return True
     return False

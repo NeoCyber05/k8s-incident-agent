@@ -17,6 +17,7 @@ import pytest
 from aiops_its.apps.api import create_app
 from aiops_its.lab.api import StartLabRunRequest
 from aiops_its.lab.domain import CheckResult
+from aiops_its.lab.iot_runtime_client import IotRuntimeClient
 from aiops_its.lab.runtime_client import AIOpsLabRuntimeClient, AIOpsLabRuntimeError
 from aiops_its.platform_kernel.config import settings
 from aiops_its.telemetry.prometheus import PrometheusClient
@@ -34,7 +35,11 @@ def test_ui_request_cannot_choose_runtime_url() -> None:
 
 
 @pytest.fixture
-async def lab_client_and_factory(mongo_db):
+async def lab_client_and_factory(mongo_db, monkeypatch):
+    async def no_simulator_owner(self):
+        return None
+
+    monkeypatch.setattr(IotRuntimeClient, "owner", no_simulator_owner)
     app = create_app(db=mongo_db)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         yield client, mongo_db

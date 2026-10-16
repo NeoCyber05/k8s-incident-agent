@@ -498,6 +498,10 @@ services:
       - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-aiops_its}:${MONGODB_ROOT_PASSWORD:-aiops_its_secret}@mongodb:27017/?directConnection=true&authSource=admin
       - MONGODB_DATABASE=${MONGODB_DATABASE:-aiops_its}
       - AIOPSLAB_RUNTIME_URL=${AIOPSLAB_RUNTIME_URL:-http://aiopslab-runtime:1818}
+      - PROMETHEUS_URL=http://prometheus:9090
+      - LAB_ALERTMANAGER_URL=http://alertmanager:9093
+      - ITS_SIMULATOR_URL=${ITS_SIMULATOR_URL:-http://its-simulator:9106}
+      - ITS_SIMULATOR_TOKEN=${ITS_SIMULATOR_TOKEN:-}
       - LAB_SUITES_PATH=/app/config/lab/suites
       - LAB_APPLICATIONS_PATH=/app/config/lab/applications
       - TELEMETRY_SOURCES_PATH=${TELEMETRY_SOURCES_PATH:-/app/config/lab/telemetry_sources.yaml}

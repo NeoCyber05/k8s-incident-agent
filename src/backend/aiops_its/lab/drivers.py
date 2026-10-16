@@ -196,13 +196,15 @@ class IotRuntimeDriver:
         )
 
     async def verify_baseline(self, run: LabRun) -> ObservationSnapshot:
-        return await observe_iot_run(run, prometheus_client=self.prometheus_client)
+        return await observe_iot_run(run, prometheus_client=self.prometheus_client, topology=self.topology_provider())
 
     async def start(self, run: LabRun) -> RuntimeReceipt:
-        # For IoT runs problem_id carries the simulator scenario name (see
-        # lab/models.py's IoT fixtures); there is no Kubernetes namespace/app
-        # concept to route on instead.
-        return await self.iot_client.start(run.id, run.problem_id, run.target_id, self.default_ttl_seconds)
+        from aiops_its.lab.runner import load_configured_lab_catalog
+
+        scenario = load_configured_lab_catalog().get_scenario(run.suite_id, run.scenario_id)
+        # Previously queued runs stored the public problem ID instead of the dispatch name.
+        dispatch = scenario.simulator_scenario if run.problem_id == scenario.public_metadata.problem_id else run.problem_id
+        return await self.iot_client.start(run.id, dispatch, run.target_id, self.default_ttl_seconds)
 
     async def status(self, run: LabRun) -> RuntimeReceipt:
         return await self.iot_client.status(run.id)
@@ -220,7 +222,7 @@ class IotRuntimeDriver:
         # Release only after *this driver* has itself observed a normal
         # recovery snapshot -- never the simulator's own /state truth, and
         # never just because the caller asked to move on.
-        snapshot = await observe_iot_run(run, prometheus_client=self.prometheus_client)
+        snapshot = await observe_iot_run(run, prometheus_client=self.prometheus_client, topology=self.topology_provider())
         if not snapshot.normal:
             raise IotDriverError(
                 f"run {run.id!r} cannot release the simulator session before an observed-normal "

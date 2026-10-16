@@ -596,6 +596,7 @@ export interface LabRun {
   manual_investigation?: boolean;
   manual_hold_seconds?: number;
   recovery_requested?: boolean;
+  cleanup_required?: boolean;
   baseline_observation?: LabObservationSnapshot | null;
   current_observation?: LabObservationSnapshot | null;
   recovery_observations?: LabObservationSnapshot[];
@@ -613,6 +614,7 @@ export interface LabRun {
 export interface LabRunsResponse {
   items: LabRun[];
   total: number;
+  simulator_error?: string;
 }
 
 export interface StartLabRunRequest {

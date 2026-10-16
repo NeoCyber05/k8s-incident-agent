@@ -41,6 +41,8 @@ class GalaConfig(BaseModel):
     rrf_epsilon: float = Field(default=60, gt=0, allow_inf_nan=False)
     investigation_mode: Literal["direct_synthesis", "graph_investigator"] = "direct_synthesis"
     max_null_ratio: float = Field(default=0.2, ge=0.0, le=1.0, allow_inf_nan=False)
+    # Add |mean shift| to the FC-ADL restart vector; needs baseline-scaled series (ITS field), off for Cloud.
+    fcadl_level_shift: bool = False
     modality_weights: dict[str, float] = Field(
         default_factory=lambda: {"fcadl": 0.5, "strix": 0.5}
     )

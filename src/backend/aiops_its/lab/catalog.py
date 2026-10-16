@@ -180,6 +180,9 @@ class LabCatalog:
         return suite.scenarios
 
     def get_scenario(self, suite_id: str, scenario_id: str) -> LabScenario:
+        # Saved predictive runs keep their original suite ID after the catalog merge.
+        if suite_id == "predictive-demo":
+            suite_id = "iot-demo"
         scenario = self._scenario_by_key.get((suite_id, scenario_id))
         if scenario is None:
             raise LabScenarioNotFoundError(

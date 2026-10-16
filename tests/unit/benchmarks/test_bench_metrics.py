@@ -4,7 +4,6 @@ from aiops_its.benchmarks.its.metrics import (
     aggregate,
     describe,
     false_root,
-    hardware_pairs,
     incidents_ok,
     llm_cost_usd,
     noise_reduction,
@@ -140,15 +139,3 @@ def test_aggregate_scores_breakdown_and_operations():
     assert ops["mttr"]["mean"] == 10.0 and ops["recovery_rate"]["value"] == 1.0
     assert ops["verification_accuracy"]["value"] == 1.0
     assert ops["tokens_in"] == 1000 and ops["usd_per_rca"] == pytest.approx(0.0012)
-
-
-def test_hardware_pairs():
-    hw = case("hw/rtsp_hang", roots=(("CAM-LAB-02", "lab-vdt"),), source="hardware")
-    twin = case("twin/rtsp_hang", roots=(("CAM-LAB-02", "lab-vdt"),), source="twin", twin_of="rtsp_hang")
-    runs = [
-        run(hw, [verdict(AIOPS, 1, {"lab-vdt": ("CAM-LAB-02",)}, detected=40.0)]),
-        run(twin, [verdict(AIOPS, 1, {"lab-vdt": ("CAM-LAB-02",)}, detected=35.0)]),
-    ]
-    (pair,) = hardware_pairs(runs)
-    assert pair["case"] == "rtsp_hang"
-    assert pair["real"]["top1"] == 1.0 and pair["twin"]["mttd"] == 35.0

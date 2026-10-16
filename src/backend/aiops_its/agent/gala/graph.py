@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import Sequence
+from typing import Any, Sequence
 
 from pydantic import BaseModel, Field
 
@@ -87,6 +87,14 @@ class DirectSuggestedAction(BaseModel):
     action: str = Field(..., max_length=300)
     reason: str = Field(...)
     risk: str = Field(default="LOW")
+    tool: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "Optional registered remediation the operator can approve: {name, target: {resource_kind, resource_name}, arguments}. "
+            "name is one of restart_workload, scale_workload {replicas}, rollout_undo, patch_service_target_port {port}, "
+            "delete_failed_pod {pod_name}. Leave null when no listed action directly fixes the root cause."
+        ),
+    )
 
 
 class DirectSynthesisOutput(BaseModel):
@@ -463,6 +471,7 @@ async def run_direct_synthesis(
                     action=sa.action[:300],
                     reason=sa.reason,
                     risk=sa.risk if sa.risk in ("LOW", "MEDIUM", "HIGH") else "LOW",  # type: ignore[arg-type]
+                    tool=sa.tool,
                 )
                 for sa in out.suggested_actions
             ] or [

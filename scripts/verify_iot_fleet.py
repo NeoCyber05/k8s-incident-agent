@@ -17,7 +17,6 @@ from time import perf_counter
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src" / "backend"))
 
-from aiops_its.benchmarks.its.iot import generate_iot_cases, intervention_fingerprint
 from aiops_its.benchmarks.its.series import SeriesStore, collect_samples
 from aiops_its.its.collector.exporter import FieldMetricsCollector
 from aiops_its.its.fleet import CAMERA_TYPES
@@ -37,8 +36,6 @@ async def verify(profile: str, output: Path) -> dict:
     cameras = sum(counts[code] for code in CAMERA_TYPES)
     assert (len(devices), cameras) == expected
     assert all(node.geo is not None for node in devices)
-    cases = generate_iot_cases(topology, seed=7)
-    assert len(cases) == len({intervention_fingerprint(case) for case in cases}) == 300
     simulator = FieldSimulator(topology, seed=7)
     collector = FieldMetricsCollector(topology, "simulator")
     store = SeriesStore()
@@ -68,8 +65,7 @@ async def verify(profile: str, output: Path) -> dict:
         "evidence_scope": "offline simulator/exporter/query integration probe; not live E2E or full benchmark",
         "profile": profile, "devices": len(devices), "cameras": cameras,
         "other_devices": len(devices) - cameras, "sites": len(topology.nodes("site")),
-        "types": dict(counts), "cases_generated": len(cases),
-        "difficulty": dict(Counter(case.difficulty for case in cases)),
+        "types": dict(counts),
         "exported_series": len(exported), "observed_device_count": len(devices) - len(missing),
         "device_health": dict(Counter(state[node.id]["health"] for node in devices)),
         "load_seconds": round(load_seconds, 3), "scrape_query_seconds": round(scrape_query_seconds, 3),

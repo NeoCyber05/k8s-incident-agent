@@ -217,7 +217,7 @@ class LabRunner:
         run = LabRun.create(
             suite_id=scenario.suite_id,
             scenario_id=scenario.scenario_id,
-            problem_id=scenario.public_metadata.problem_id,
+            problem_id=scenario.simulator_scenario,
             telemetry_source=IOT_TELEMETRY_SOURCE,
             environment=environment,
             execution_mode="telemetry",

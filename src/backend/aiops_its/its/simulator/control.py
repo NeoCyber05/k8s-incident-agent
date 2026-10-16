@@ -107,6 +107,13 @@ class SimulatorControl:
 
     # -- mutating session lifecycle --------------------------------------
 
+    async def owner(self) -> RuntimeReceipt | None:
+        """Read ownership without advancing TTL or changing simulator state."""
+        async with self.runtime.lock:
+            run_id, _generation = self.store.get_owner()
+            row = self.store.get_session(run_id) if run_id else None
+            return row_to_receipt(row) if row is not None else None
+
     async def start(
         self, run_id: str, scenario_name: str, target_id: str | None, ttl_seconds: int
     ) -> RuntimeReceipt:
@@ -205,6 +212,9 @@ class SimulatorControl:
 
     async def release(self, run_id: str, generation: str) -> None:
         async with self.runtime.lock:
+            previous = self.store.get_session(run_id)
+            if previous is not None and previous["generation"] == generation and previous["phase"] == "released":
+                return
             row = self._require_owner(run_id, generation)
             if row["phase"] not in ("recovered", "interrupted"):
                 raise SimulatorControlError(

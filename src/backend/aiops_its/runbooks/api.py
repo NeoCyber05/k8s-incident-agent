@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
+from tempfile import NamedTemporaryFile
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile, status
@@ -18,7 +19,7 @@ import yaml
 
 from aiops_its.agent.tools.runbooks import RunbookDocument, default_runbooks_dir, get_runbook_registry
 from aiops_its.integrations.api import authenticate_integrations_admin
-from aiops_its.runbooks.schemas import RunbookDetail, RunbookListItem, detail_view, list_item_view
+from aiops_its.runbooks.schemas import RunbookContentUpdate, RunbookDetail, RunbookListItem, detail_view, list_item_view
 
 runbooks_router = APIRouter(
     prefix="/api/v1/runbooks",
@@ -137,6 +138,51 @@ async def upload_runbook(
     doc = RunbookDocument.from_file(target_path)
     assert doc is not None  # we just wrote valid, parseable text
     return detail_view(doc)
+
+
+@runbooks_router.patch("/{runbook_id}")
+async def update_runbook(
+    runbook_id: str,
+    body: RunbookContentUpdate,
+    directory: Path = Depends(get_runbooks_dir),
+) -> RunbookDetail:
+    doc = _find_by_id(directory, runbook_id)
+    if doc is None:
+        raise HTTPException(status_code=404, detail=f"Không tìm thấy runbook {runbook_id!r}")
+    path = doc.filepath.resolve()
+    if not path.is_relative_to(directory.resolve()):
+        raise HTTPException(status_code=422, detail="Đường dẫn runbook không hợp lệ")
+    original = path.read_text(encoding="utf-8")
+    current = RunbookDocument.from_text(original, doc.filepath)
+    if current.content != body.expected_content:
+        raise HTTPException(status_code=409, detail="Runbook đã thay đổi. Tải lại trang để xem bản mới trước khi lưu.")
+    content = body.content.strip()
+    if not content:
+        raise HTTPException(status_code=422, detail="Nội dung runbook không được để trống")
+    match = _FRONTMATTER_RE.match(original)
+    if match:
+        header = original[:match.start(2)]
+    else:
+        metadata = list_item_view(current).model_dump(exclude_none=True)
+        header = "---\n" + yaml.safe_dump(metadata, allow_unicode=True, sort_keys=False) + "---\n"
+    text = header + content + "\n"
+    if len(text.encode("utf-8")) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=422, detail=f"Runbook vượt quá giới hạn {MAX_UPLOAD_BYTES} bytes")
+    # Replace only after the complete file is written, so a failed write preserves the original.
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, suffix=".tmp", delete=False) as temp:
+        temp_path = Path(temp.name)
+        try:
+            temp.write(text)
+        except OSError:
+            temp.close()
+            temp_path.unlink(missing_ok=True)
+            raise
+    try:
+        temp_path.replace(path)
+    finally:
+        temp_path.unlink(missing_ok=True)
+    get_runbook_registry(directory).invalidate()
+    return detail_view(RunbookDocument.from_text(text, doc.filepath))
 
 
 @runbooks_router.delete("/{runbook_id}", status_code=status.HTTP_204_NO_CONTENT)

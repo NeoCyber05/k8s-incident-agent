@@ -33,7 +33,7 @@ const mockSuites = {
     },
     {
       suite_id: 'iot-demo',
-      name: 'ITS IoT Demo',
+      name: 'ITS Demo',
       description: 'Physical-world ITS narratives.',
       scenario_count: 1,
     },
@@ -187,6 +187,100 @@ describe('LabPage', () => {
     );
   };
 
+  it.each(['QUEUED', 'INJECTED', 'FAILED'])('stops %s runs, including failed runs that still own the simulator', async (state) => {
+    const run = labRun({ state, ...(state === 'FAILED' ? { cleanup_required: true } : {}) });
+    vi.mocked(labApi.fetchLabRun).mockResolvedValue(run);
+    vi.mocked(labApi.cancelLabRun).mockImplementation(async () => {
+      const recovering = { ...run, state: 'RECOVERING' };
+      vi.mocked(labApi.fetchLabRun).mockResolvedValue(recovering);
+      return recovering;
+    });
+    renderComponent('/lab?run=run-uuid-1234');
+    fireEvent.click(await screen.findByRole('button', { name: 'Dừng mô phỏng' }));
+    await waitFor(() => expect(labApi.cancelLabRun).toHaveBeenCalledWith(run.run_id));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Dừng mô phỏng' })).toBeDisabled());
+    expect(screen.getByText(/Đang khôi phục và kiểm tra/)).toBeInTheDocument();
+  });
+
+  it('shows the simulator owner even while a different failed run is selected and allows retrying stop', async () => {
+    const owner = labRun({ run_id: 'blocked-owner', scenario_id: 'cabinet-power', domain: 'iot', state: 'FAILED', cleanup_required: true });
+    vi.mocked(labApi.fetchActiveLabRuns).mockResolvedValue({ items: [owner], total: 1 });
+    vi.mocked(labApi.fetchLabRun).mockResolvedValue(labRun({ state: 'FAILED', domain: 'iot' }));
+    vi.mocked(labApi.cancelLabRun).mockRejectedValueOnce(new Error('Không kết nối được simulator'));
+    renderComponent('/lab?run=run-uuid-1234');
+    await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
+    expect(await screen.findByText('blocked-owner')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Inject kịch bản này/ })).toBeEnabled();
+    fireEvent.change(screen.getByLabelText('Chọn bộ mô phỏng'), { target: { value: 'iot-demo' } });
+    await screen.findByRole('heading', { name: 'Camera Collector Gap' });
+    expect(await screen.findByText('blocked-owner')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Inject kịch bản này/ })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Dừng mô phỏng' }));
+    expect(await screen.findByText('Không kết nối được simulator')).toBeInTheDocument();
+    vi.mocked(labApi.cancelLabRun).mockImplementationOnce(async () => {
+      vi.mocked(labApi.fetchActiveLabRuns).mockResolvedValue({ items: [], total: 0 });
+      return { ...owner, state: 'RECOVERING' };
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Dừng mô phỏng' }));
+    await waitFor(() => expect(labApi.cancelLabRun).toHaveBeenLastCalledWith('blocked-owner'));
+    await waitFor(() => expect(screen.getByRole('button', { name: /Inject kịch bản này/ })).toBeEnabled());
+  });
+
+  it('keeps polling terminal owners until cleanup releases the simulator', async () => {
+    const owner = labRun({ state: 'FAILED', cleanup_required: true });
+    vi.mocked(labApi.fetchLabRun).mockResolvedValueOnce(owner).mockResolvedValue(labRun({ state: 'FAILED', cleanup_required: false }));
+    renderComponent('/lab?run=run-uuid-1234');
+    expect(await screen.findByRole('button', { name: 'Dừng mô phỏng' })).toBeEnabled();
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Dừng mô phỏng' })).not.toBeInTheDocument(), { timeout: 4000 });
+    expect(vi.mocked(labApi.fetchActiveLabRuns).mock.calls.length).toBeGreaterThan(1);
+  });
+
+  it('blocks IoT starts when simulator ownership cannot be checked', async () => {
+    vi.mocked(labApi.fetchActiveLabRuns).mockRejectedValue(new Error('Simulator không phản hồi'));
+    renderComponent();
+    await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
+    fireEvent.change(screen.getByLabelText('Chọn bộ mô phỏng'), { target: { value: 'iot-demo' } });
+    await screen.findByRole('heading', { name: 'Camera Collector Gap' });
+    expect(await screen.findByText('Không kiểm tra được phiên mô phỏng')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Inject kịch bản này/ })).toBeDisabled();
+  });
+
+  it('keeps Cloud usable while simulator ownership is unavailable and blocks IoT starts', async () => {
+    vi.mocked(labApi.fetchActiveLabRuns).mockResolvedValue({ items: [], total: 0, simulator_error: 'Simulator offline' });
+    renderComponent();
+    await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
+    expect(await screen.findByText('Simulator offline')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Inject kịch bản này/ })).toBeEnabled();
+    fireEvent.change(screen.getByLabelText('Chọn bộ mô phỏng'), { target: { value: 'iot-demo' } });
+    await screen.findByRole('heading', { name: 'Camera Collector Gap' });
+    expect(screen.getByRole('button', { name: /Inject kịch bản này/ })).toBeDisabled();
+  });
+
+  it('can stop an IoT owner from the Cloud catalogue without fetching an undefined tracked run', async () => {
+    const owner = labRun({ domain: 'iot', state: 'FAILED', cleanup_required: true });
+    vi.mocked(labApi.fetchActiveLabRuns).mockResolvedValue({ items: [owner], total: 1 });
+    vi.mocked(labApi.cancelLabRun).mockImplementationOnce(async () => {
+      vi.mocked(labApi.fetchActiveLabRuns).mockResolvedValue({ items: [], total: 0 });
+      return { ...owner, state: 'RECOVERING' };
+    });
+    renderComponent();
+    fireEvent.click(await screen.findByRole('button', { name: 'Dừng mô phỏng' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Dừng mô phỏng' })).not.toBeInTheDocument());
+    expect(labApi.fetchLabRun).not.toHaveBeenCalled();
+  });
+
+  it('allows retrying stop after requested recovery fails and leaves the terminal owner locked', async () => {
+    const owner = labRun({ domain: 'iot', state: 'FAILED', cleanup_required: true, recovery_requested: true });
+    vi.mocked(labApi.fetchActiveLabRuns).mockResolvedValue({ items: [owner], total: 1 });
+    vi.mocked(labApi.fetchLabRun).mockResolvedValue(owner);
+    vi.mocked(labApi.cancelLabRun).mockResolvedValue({ ...owner, state: 'RECOVERING' });
+    renderComponent('/lab?run=run-uuid-1234');
+    const stopButton = await screen.findByRole('button', { name: 'Dừng mô phỏng' });
+    expect(stopButton).toBeEnabled();
+    fireEvent.click(stopButton);
+    await waitFor(() => expect(labApi.cancelLabRun).toHaveBeenCalledWith(owner.run_id));
+  });
+
   it('renders the mô phỏng catalogue without production proof wording', async () => {
     renderComponent();
 
@@ -336,10 +430,19 @@ describe('LabPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /inject kịch bản này/i }));
 
     expect(await screen.findByText('running')).toBeInTheDocument();
-    expect(screen.getByText('Đang chạy mô phỏng')).toBeInTheDocument();
+    expect(screen.getByText('Đang dừng và khôi phục mô phỏng')).toBeInTheDocument();
     expect(screen.getByText(/Benchmark queued\./)).toBeInTheDocument();
     expect(screen.getByText('Khôi phục: PENDING')).toBeInTheDocument();
     expect(screen.getByText('QUEUED')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['WAITING_FOR_TARGET', 'Đang chờ thiết bị hoặc dịch vụ sẵn sàng'],
+    ['VERIFYING_BASELINE', 'Đang kiểm tra dữ liệu ban đầu'],
+  ])('shows the actual preparation phase for %s', async (state, title) => {
+    vi.mocked(labApi.fetchLabRun).mockResolvedValue(labRun({ state }));
+    renderComponent('/lab?run=run-uuid-1234');
+    expect(await screen.findByRole('heading', { name: title })).toBeInTheDocument();
   });
 
   it('shows the observed timeline and evidence alongside the raw transition log', async () => {
@@ -426,11 +529,11 @@ describe('LabPage', () => {
     expect(await screen.findByText('held')).toBeInTheDocument();
     expect(screen.getByText('Lỗi đang được giữ để điều tra')).toBeInTheDocument();
 
-    const recoverButton = screen.getByRole('button', { name: /khôi phục ngay/i });
+    const recoverButton = screen.getByRole('button', { name: 'Dừng mô phỏng' });
     fireEvent.click(recoverButton);
 
     await waitFor(() => {
-      expect(labApi.recoverLabRun).toHaveBeenCalledWith('run-uuid-1234');
+      expect(labApi.cancelLabRun).toHaveBeenCalledWith('run-uuid-1234');
     });
   });
 
@@ -446,7 +549,7 @@ describe('LabPage', () => {
     renderComponent('/lab?run=run-uuid-1234');
 
     expect(await screen.findByText('held')).toBeInTheDocument();
-    const recoverButton = screen.getByRole('button', { name: /đang khôi phục/i });
+    const recoverButton = screen.getByRole('button', { name: 'Dừng mô phỏng' });
     expect(recoverButton).toBeDisabled();
     expect(screen.getByText('Khôi phục: PENDING')).toBeInTheDocument();
   });
@@ -718,6 +821,6 @@ describe('LabPage', () => {
 
     await waitFor(() => expect(labApi.fetchLabRun).toHaveBeenCalledWith('run-uuid-1234'));
     expect(await screen.findByText('running')).toBeInTheDocument();
-    expect(labApi.fetchActiveLabRuns).not.toHaveBeenCalled();
+    expect(labApi.fetchActiveLabRuns).toHaveBeenCalled();
   });
 });

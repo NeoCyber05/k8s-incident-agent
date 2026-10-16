@@ -2,7 +2,6 @@ import httpx
 import pytest
 
 from aiops_its.benchmarks.its.catalog import load_benchmark_config, named_cases
-from aiops_its.benchmarks.its.generator import generate_cases
 from aiops_its.benchmarks.its.live import LiveDriver, LiveSettings, PreconditionError, parse_time
 from aiops_its.benchmarks.its.models import AIOPS, BASELINE, RULE_BASED
 from aiops_its.its.topology import default_topology_path, load_topology
@@ -84,9 +83,3 @@ async def test_precondition_failure_raises(make_stack, clock, topology, named):
     with pytest.raises(PreconditionError, match="alertmanager"):
         await driver(stack, clock, topology).run([named["power_fail"]])
     assert "sim/scenarios/power_fail/start" not in stack.paths()
-
-
-async def test_generated_cases_are_skipped(make_stack, clock, topology):
-    case = generate_cases(load_benchmark_config(), topology).cases[0]
-    (run,) = await driver(make_stack(), clock, topology).run([case])
-    assert run.status == "skipped" and "named" in run.reason

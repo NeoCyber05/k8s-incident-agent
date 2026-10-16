@@ -150,7 +150,7 @@ async def test_p01_thermal_forecast_prevention_flow(async_session_factory):
         # Create LabRun
         run = LabRun(
             id="run-p01-test",
-            suite_id="predictive-demo",
+            suite_id="iot-demo",
             scenario_id="thermal_forecast_prevention",
             problem_id="prob-p01",
             domain="iot",
@@ -241,7 +241,7 @@ async def test_p02_ups_forecast_prevention_flow(async_session_factory):
     async with async_session_factory() as session:
         run = LabRun(
             id="run-p02-test",
-            suite_id="predictive-demo",
+            suite_id="iot-demo",
             scenario_id="ups_forecast_prevention",
             problem_id="prob-p02",
             domain="iot",

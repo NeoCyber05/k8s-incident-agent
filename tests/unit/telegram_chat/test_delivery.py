@@ -20,13 +20,13 @@ class FakeTelegramClient:
         self.sent: list[dict] = []
         self.edited: list[dict] = []
 
-    async def send_message(self, chat_id: str, text: str) -> TelegramDeliveryReceipt:
+    async def send_message(self, chat_id: str, text: str, **kwargs) -> TelegramDeliveryReceipt:
         message_id = str(len(self.sent) + 1)
-        self.sent.append({"chat_id": chat_id, "text": text, "message_id": message_id})
+        self.sent.append({"chat_id": chat_id, "text": text, "message_id": message_id, **kwargs})
         return TelegramDeliveryReceipt(message_id=message_id, status="SENT")
 
-    async def edit_message(self, chat_id: str, message_id: str, text: str) -> TelegramDeliveryReceipt:
-        self.edited.append({"chat_id": chat_id, "message_id": message_id, "text": text})
+    async def edit_message(self, chat_id: str, message_id: str, text: str, **kwargs) -> TelegramDeliveryReceipt:
+        self.edited.append({"chat_id": chat_id, "message_id": message_id, "text": text, **kwargs})
         return TelegramDeliveryReceipt(message_id=message_id, status="SENT")
 
 
@@ -187,6 +187,18 @@ async def test_long_answer_is_split_without_exceeding_telegram_limit():
     delivered = [client.edited[-1]["text"], *[item["text"] for item in client.sent[1:]]]
     assert "".join(delivered) == long_answer
     assert all(len(item) <= 4096 for item in delivered)
+
+
+@pytest.mark.asyncio
+async def test_streamed_answer_and_final_answer_use_telegram_html():
+    client = FakeTelegramClient()
+    delivery = TelegramTimelineDelivery(client, FakeToolMessages(), chat_id=2001, update_id=501, edit_interval_seconds=0)
+    await delivery.consume(event(1, "answer_started", {}))
+    await delivery.consume(event(2, "answer_delta", {"content": "### Hiện trạng\n**Nguồn:** `power < 1`"}))
+    assert client.edited[-1]["parse_mode"] == "HTML"
+    await delivery.flush()
+    assert client.edited[-1]["text"] == "<b>Hiện trạng</b>\n\n<b>Nguồn:</b> <code>power &lt; 1</code>"
+    assert client.edited[-1]["parse_mode"] == "HTML"
 
 
 def test_split_telegram_text_prefers_paragraph_boundary():

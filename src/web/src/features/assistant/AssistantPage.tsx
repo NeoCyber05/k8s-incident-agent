@@ -1,3 +1,4 @@
+import type { SessionEventItem } from './sessionTypes';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { type InfiniteData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -16,10 +17,9 @@ import {
   SessionApiError,
   streamSession,
 } from './sessionApi';
-import { reduceAssistantEvent } from './reduceAssistantEvent';
+import { mergeSessionTimeline } from './mergeSessionTimeline';
 import type {
   ActionTimelineItem,
-  AssistantEventType,
   AssistantStreamEvent,
   TimelineItem,
 } from './types';
@@ -82,6 +82,8 @@ export const AssistantPage: React.FC = () => {
   const [pendingModelSessionId, setPendingModelSessionId] = useState<string | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
   const orderRef = useRef(0);
+  const streamedEventsRef = useRef<AssistantStreamEvent[]>([]);
+  const persistedEventsRef = useRef<SessionEventItem[]>([]);
   const scrollerRef = useRef<HTMLElement | null>(null);
   // Captures the operator's intent at scroll time: reading older output pauses auto-follow.
   const stickToBottomRef = useRef(true);
@@ -96,6 +98,7 @@ export const AssistantPage: React.FC = () => {
     queryFn: ({ pageParam }) => fetchSessions(pageParam ? { cursor: pageParam } : undefined),
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) => lastPage.next_cursor ?? null,
+    refetchInterval: 5_000,
   });
   const sessions: ChatSessionSummary[] = sessionPages?.pages.flatMap((page) => page.items) ?? [];
 
@@ -103,6 +106,7 @@ export const AssistantPage: React.FC = () => {
     queryKey: sessionKeys.detail(sessionId!),
     queryFn: () => fetchSession(sessionId!),
     enabled: Boolean(sessionId),
+    refetchInterval: 3_000,
   });
   const activeSession = activeSessionData ?? sessions.find((s) => s.id === sessionId);
   const modelOptionsQuery = useQuery({
@@ -116,35 +120,23 @@ export const AssistantPage: React.FC = () => {
     queryKey: sessionKeys.events(sessionId!),
     queryFn: () => fetchSessionEvents(sessionId!),
     enabled: Boolean(sessionId),
+    refetchInterval: 3_000,
   });
 
-  // Derive initial timeline from persisted events
   useEffect(() => {
-    if (!sessionId) {
-      setTimeline((prev) => (prev.length > 0 ? [] : prev));
-      setBusyError(null);
-      setError(null);
-      return;
-    }
-    if (serverEvents && serverEvents.length > 0) {
-      let derived: TimelineItem[] = [];
-      for (const ev of serverEvents) {
-        derived = reduceAssistantEvent(derived, {
-          session_id: ev.session_id,
-          run_id: ev.run_id || '',
-          sequence: ev.sequence,
-          timestamp: ev.created_at,
-          type: ev.type as AssistantEventType,
-          payload: ev.payload,
-          actor_source: ev.actor_source,
-          actor_id: ev.actor_id,
-        });
-      }
-      setTimeline(derived);
-      orderRef.current = Math.max(0, ...serverEvents.map((e) => e.sequence)) + 1;
-    } else {
-      setTimeline((prev) => (prev.length > 0 ? [] : prev));
-    }
+    streamedEventsRef.current = [];
+    persistedEventsRef.current = [];
+    setTimeline([]);
+    orderRef.current = 0;
+    setBusyError(null);
+    setError(null);
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (!serverEvents) return;
+    persistedEventsRef.current = serverEvents;
+    setTimeline((items) => mergeSessionTimeline(items, serverEvents, streamedEventsRef.current));
+    orderRef.current = Math.max(orderRef.current, ...serverEvents.map((event) => event.sequence + 1));
   }, [serverEvents, sessionId]);
 
   const scrollToLatest = useCallback(() => {
@@ -251,6 +243,7 @@ export const AssistantPage: React.FC = () => {
   };
 
   const applyEvent = (event: AssistantStreamEvent) => {
+    streamedEventsRef.current.push(event);
     if (
       event.type === 'agent_message' ||
       event.type === 'tool_started' ||
@@ -266,7 +259,7 @@ export const AssistantPage: React.FC = () => {
       event.type === 'run_started' ||
       event.type === 'run_completed'
     ) {
-      setTimeline((items) => reduceAssistantEvent(items, event));
+      setTimeline((items) => mergeSessionTimeline(items, persistedEventsRef.current, streamedEventsRef.current));
     }
     switch (event.type) {
       case 'run_started':

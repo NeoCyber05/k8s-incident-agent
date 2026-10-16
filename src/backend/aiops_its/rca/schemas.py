@@ -36,6 +36,11 @@ class SuggestedAction(BaseModel):
     action: str = Field(..., max_length=300, description="Recommended operator diagnostic or mitigation check")
     reason: str = Field(..., description="Rationale for why this action should be performed")
     risk: Literal["LOW", "MEDIUM", "HIGH"] = Field(..., description="Action risk level")
+    # Loose dict on purpose: a malformed tool must not fail the whole RCA; ActionMapper validates it later.
+    tool: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="Optional registered remediation: {name, target: {resource_kind, resource_name}, arguments}",
+    )
 
 
 HypothesisStatus = Literal["VALIDATED", "INCONCLUSIVE", "INVALIDATED"]

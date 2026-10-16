@@ -17,7 +17,8 @@ groups:
           summary: "High error ratio detected for {{ $labels.application }}/{{ $labels.service }}"
           runbook_hint: inspect_application_error_signals
       - alert: AIOpsLabHighLatency
-        expr: app:http_request_duration:p95 > 1
+        # consul serves long-poll blocking queries (minutes by design), so its p95 is not user latency.
+        expr: app:http_request_duration:p95{service!="consul"} > 1
         for: 30s
         labels:
           application: "{{ $labels.application }}"

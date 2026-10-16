@@ -72,14 +72,24 @@ export async function fetchSessionEvents(
   sessionId: string,
   afterSequence: number = 0,
 ): Promise<SessionEventItem[]> {
-  const response = await fetch(
-    `/api/v1/chat/sessions/${sessionId}/events?after_sequence=${afterSequence}`,
-    { headers: { Accept: 'application/json' } },
-  );
-  if (!response.ok) {
-    throw new Error(`Failed to fetch events for session ${sessionId}: ${response.status}`);
+  const events: SessionEventItem[] = [];
+  const pageSize = 100;
+  let cursor = afterSequence;
+  while (true) {
+    const response = await fetch(
+      `/api/v1/chat/sessions/${sessionId}/events?after_sequence=${cursor}&limit=${pageSize}`,
+      { headers: { Accept: 'application/json' } },
+    );
+    if (!response.ok) {
+      throw new Error(`Failed to fetch events for session ${sessionId}: ${response.status}`);
+    }
+    const page = await response.json() as SessionEventItem[];
+    events.push(...page);
+    if (page.length < pageSize) return events;
+    const nextCursor = Math.max(...page.map((event) => event.sequence));
+    if (nextCursor <= cursor) throw new Error(`Session event cursor did not advance for ${sessionId}`);
+    cursor = nextCursor;
   }
-  return response.json() as Promise<SessionEventItem[]>;
 }
 
 export async function updateSessionScope(

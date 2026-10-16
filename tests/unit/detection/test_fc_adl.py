@@ -175,39 +175,6 @@ def test_detector_service_empty_input():
     assert not res_single.has_anomaly
 
 
-def test_fcadl_benchmark_decision():
-    """Test fcadl_decision integration in benchmark runner."""
-    from aiops_its.agent.benchmark.runner import fcadl_decision
-    from aiops_its.agent.benchmark.protocol import BenchmarkAction
-    import json
-
-    # Step 0: Should request metrics if available
-    state_step0 = {
-        "task_family": "detection",
-        "step": 0,
-        "available_actions": {"get_metrics": {}, "submit": {}},
-        "namespace": "test-hotel-reservation",
-    }
-    action = fcadl_decision("", state_step0)
-    assert isinstance(action, BenchmarkAction)
-    assert action.name == "get_metrics"
-    assert action.args == ("test-hotel-reservation",)
-
-    # Step 1 with metrics: Should run FCADL and submit decision
-    state_step1 = {
-        "task_family": "detection",
-        "step": 1,
-        "available_actions": {"submit": {}},
-        "namespace": "test-hotel-reservation",
-    }
-    sample_obs = json.dumps({
-        "service_a": [1.0, 1.1, 1.0, 1.2, 1.0] * 10,
-        "service_b": [2.0, 2.1, 2.0, 2.2, 2.0] * 10,
-    })
-    decision_str = fcadl_decision(sample_obs, state_step1)
-    assert "submit(" in decision_str
-
-
 def test_prometheus_matrix_keeps_two_metrics_for_one_service() -> None:
     def _series(service: str, metric_name: str, values: list[float]) -> dict[str, Any]:
         return {

@@ -3,7 +3,7 @@ from collections.abc import Callable
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timezone
 import time
-from typing import Optional
+from typing import Any, Optional
 import uuid
 
 import prometheus_client

@@ -1,3 +1,4 @@
+import type { SessionEventItem } from '../assistant/sessionTypes';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
@@ -9,10 +10,9 @@ import { ChatComposer } from '../assistant/ChatComposer';
 import type { QuickPrompt } from '../assistant/ChatComposer';
 import { KnownServicesContext } from '../assistant/serviceMentions';
 import { fetchSessionEvents, streamSession } from '../assistant/sessionApi';
-import { reduceAssistantEvent } from '../assistant/reduceAssistantEvent';
+import { mergeSessionTimeline } from '../assistant/mergeSessionTimeline';
 import type {
   ActionTimelineItem,
-  AssistantEventType,
   AssistantStreamEvent,
   TimelineItem,
 } from '../assistant/types';
@@ -53,6 +53,8 @@ export const IncidentChatPanel: React.FC<IncidentChatPanelProps> = ({
   const [error, setError] = useState<string | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
   const orderRef = useRef(0);
+  const streamedEventsRef = useRef<AssistantStreamEvent[]>([]);
+  const persistedEventsRef = useRef<SessionEventItem[]>([]);
   const servicesKey = services.join('|');
   const knownServices = useMemo(() => new Set(services.filter(Boolean)), [servicesKey]);
 
@@ -81,29 +83,22 @@ export const IncidentChatPanel: React.FC<IncidentChatPanelProps> = ({
     queryKey: ['chat-sessions', 'events', incident.session_id],
     queryFn: () => fetchSessionEvents(incident.session_id),
     enabled: Boolean(incident.session_id),
+    refetchInterval: 3_000,
   });
 
   useEffect(() => {
-    if (serverEvents && serverEvents.length > 0) {
-      let derived: TimelineItem[] = [];
-      for (const ev of serverEvents) {
-        derived = reduceAssistantEvent(derived, {
-          session_id: ev.session_id,
-          run_id: ev.run_id || '',
-          sequence: ev.sequence,
-          timestamp: ev.created_at,
-          type: ev.type as AssistantEventType,
-          payload: ev.payload,
-          actor_source: ev.actor_source,
-          actor_id: ev.actor_id,
-        });
-      }
-      setTimeline(derived);
-      orderRef.current = Math.max(0, ...serverEvents.map((e) => e.sequence)) + 1;
-    } else {
-      setTimeline((prev) => (prev.length > 0 ? [] : prev));
-    }
-  }, [serverEvents]);
+    streamedEventsRef.current = [];
+    persistedEventsRef.current = [];
+    setTimeline([]);
+    orderRef.current = 0;
+  }, [incident.session_id]);
+
+  useEffect(() => {
+    if (!serverEvents) return;
+    persistedEventsRef.current = serverEvents;
+    setTimeline((items) => mergeSessionTimeline(items, serverEvents, streamedEventsRef.current));
+    orderRef.current = Math.max(orderRef.current, ...serverEvents.map((event) => event.sequence + 1));
+  }, [serverEvents, incident.session_id]);
 
   const nextSequence = () => {
     const sequence = orderRef.current;
@@ -124,6 +119,7 @@ export const IncidentChatPanel: React.FC<IncidentChatPanelProps> = ({
   }, []);
 
   const applyEvent = (event: AssistantStreamEvent) => {
+    streamedEventsRef.current.push(event);
     if (
       event.type === 'agent_message' ||
       event.type === 'tool_started' ||
@@ -137,7 +133,7 @@ export const IncidentChatPanel: React.FC<IncidentChatPanelProps> = ({
       event.type === 'answer_delta' ||
       event.type === 'error'
     ) {
-      setTimeline((items) => reduceAssistantEvent(items, event));
+      setTimeline((items) => mergeSessionTimeline(items, persistedEventsRef.current, streamedEventsRef.current));
     }
     switch (event.type) {
       case 'run_started':

@@ -24,6 +24,11 @@ class RunbookDetail(RunbookListItem):
     content: str
 
 
+class RunbookContentUpdate(BaseModel):
+    content: str
+    expected_content: str
+
+
 def list_item_view(doc: RunbookDocument) -> RunbookListItem:
     return RunbookListItem(
         id=doc.id,

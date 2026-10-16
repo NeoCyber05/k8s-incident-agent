@@ -39,6 +39,20 @@ describe('IncidentChatPanel', () => {
     vi.clearAllMocks();
   });
 
+  it('receives proactive incident messages while idle without an operator prompt', async () => {
+    vi.mocked(sessionApi.fetchSessionEvents).mockResolvedValueOnce([]).mockResolvedValue([
+      {
+        id: 'proactive-1', session_id: 'session-1', sequence: 1, type: 'agent_message',
+        payload: { content: 'Đã phát hiện mất nguồn CB-01. Đang phân tích bằng chứng.' },
+        actor_source: 'AGENT', actor_id: 'rca', created_at: '2026-10-17T00:00:00Z',
+      },
+    ]);
+    renderPanel();
+    expect(await screen.findByText('Đã phát hiện mất nguồn CB-01. Đang phân tích bằng chứng.', {}, { timeout: 4_500 })).toBeInTheDocument();
+    expect(sessionApi.streamSession).not.toHaveBeenCalled();
+    expect(screen.getByRole('textbox')).toHaveValue('');
+  });
+
   it('shows one shared timeline and durable deep link', async () => {
     const mockEvents: SessionEventItem[] = [
       {

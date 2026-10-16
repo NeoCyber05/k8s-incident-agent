@@ -52,6 +52,12 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 export const listRunbooks = () => request<{ items: RunbookListItem[] }>('');
 export const fetchRunbook = (id: string) => request<RunbookDetail>(`/${encodeURIComponent(id)}`);
 export const deleteRunbook = (id: string) => request<void>(`/${encodeURIComponent(id)}`, { method: 'DELETE' });
+export const updateRunbook = (id: string, content: string, expectedContent: string) =>
+  request<RunbookDetail>(`/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content, expected_content: expectedContent }),
+  });
 
 export function uploadRunbook(file: File, overwrite = false) {
   const form = new FormData();

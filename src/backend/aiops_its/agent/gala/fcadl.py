@@ -314,6 +314,8 @@ class FcAdlLocalizer:
 
         # Personalization vector p0 from anomaly variance / shift
         vars_diff = np.abs(df_abnormal.values.std(axis=0) - df_normal.values.std(axis=0))
+        if self.config.fcadl_level_shift:
+            vars_diff = vars_diff + np.abs(df_abnormal.values.mean(axis=0) - df_normal.values.mean(axis=0))
         if np.sum(vars_diff) > 1e-12:
             p0 = vars_diff / np.sum(vars_diff)
         else:

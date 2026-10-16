@@ -1,9 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fetchLabReadiness, fetchScenarioReadiness, fetchActiveLabRuns, startLabRun } from './api';
+import { fetchLabReadiness, fetchScenarioReadiness, fetchActiveLabRuns, startLabRun, cancelLabRun } from './api';
 
 describe('lab API client', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('shows the server reason when a stop request is rejected', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, statusText: 'Conflict', json: async () => ({ detail: 'Simulator session ownership changed' }) }));
+    await expect(cancelLabRun('run-1')).rejects.toThrow('Simulator session ownership changed');
   });
 
   it('loads runtime and Kubernetes readiness from the lab boundary', async () => {

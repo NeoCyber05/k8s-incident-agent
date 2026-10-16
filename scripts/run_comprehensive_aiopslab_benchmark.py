@@ -1,6 +1,6 @@
 """Comprehensive AIOpsLab Benchmark Runner:
 Evaluating Full 4 Tasks:
-1. Detection (FC-ADL & Changepoint Detection vs Baseline)
+1. Detection (SmartAlert Multi-Algorithm vs Baseline)
 2. Localization (With Dependency Graph vs Without Dependency Graph)
 3. Analysis / RCA (Direct Synthesis 1-shot vs Graph Investigator Multi-Agent) using OpenRouter z-ai/glm-5.3-flash
 4. Mitigation (Direct Synthesis vs Graph Investigator) using OpenRouter z-ai/glm-5.3-flash
@@ -370,7 +370,7 @@ async def run_benchmark():
             has_anomaly=True,
             detected=detected_anom,
             is_correct=(detected_anom is True),
-            method="FC-ADL + Changepoint",
+            method="SmartAlert (Multi-Algorithm)",
             duration_s=round(d_dur, 3),
         ))
         print(f"  ► Task 1 [Detection]:    Detected={detected_anom} (Expected=True) [{'PASS' if detected_anom else 'FAIL'}] in {d_dur:.3f}s")

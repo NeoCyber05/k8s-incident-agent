@@ -6,13 +6,15 @@ Tài liệu này hướng dẫn chi tiết quy trình chuẩn bị, kịch bản
 
 ## 1. Tổng Quan & Nguyên Tắc Cốt Lõi
 
+Trang Mô phỏng có hai bộ: **AIOpsLab** và **ITS Demo**. ITS Demo gộp 6 kịch bản IoT và 2 kịch bản dự báo; không còn bộ ITS Predictive Demo riêng.
+
 ### Phân Định Rõ Ràng Nguồn Dữ Liệu
 - **Cloud Lab Thật (C01, C02):** Chạy trực tiếp trên cụm ứng dụng vi dịch vụ thực tế (Hotel Reservation, Social Network). Sự cố tác động vào cấu hình Kubernetes Service, targetPort hoặc container image thật.
 - **IoT Telemetry Mô Phỏng (I01 - I06, P01, P02):** Thiết bị ITS (tủ kỹ thuật, camera, cảm biến môi trường) được mô phỏng vật lý bởi `FieldSimulator`, nhưng phát telemetry số đo theo thời gian thực vào hệ thống thu thập, Prometheus, Alertmanager và công cụ phân tích RCA thật.
 - **Không Giả Lập Kết Quả:** Tiến độ trên Timeline dựa 100% vào bằng chứng quan sát thực tế (Observed Evidence), không sử dụng thanh tiến độ ảo tăng theo thời gian (No fake timer progress). Missing metrics được giữ nguyên trạng thái vắng mặt, không tự ý gán bằng 0.
 
 ### Thứ Tự Demo Khuyến Nghị
-Thứ tự khuyến nghị cho buổi trình diễn dài 15–20 phút:
+Thứ tự khuyến nghị sau khi hệ thống đã được chuẩn bị và diễn tập:
 $$\mathbf{C02} \longrightarrow \mathbf{P01} \longrightarrow \mathbf{P02 \text{ (hoặc } I04)}$$
 
 1. **C02 (Cloud - Social Network TargetPort Mismatch):** Mở đầu trực quan, minh họa khả năng phát hiện lỗi hạ tầng mạng Kubernetes và khoanh vùng nguyên nhân gốc rễ (RCA) trong môi trường microservices phức tạp.
@@ -48,6 +50,8 @@ Báo cáo chi tiết dạng JSON nguyên tử sẽ được lưu tự động v�
 
 ## 3. Các Bước Chuẩn Bị Trước Buổi Demo (Pre-Demo Checklist)
 
+Thời gian chờ bên dưới tính từ khi fault injection được xác nhận (`OBSERVING`), không tính `WAITING_FOR_TARGET`. Chờ target/baseline tối đa 300 giây; cảm biến đứng số có ngân sách cảnh báo 480 giây, dự báo nhiệt 1200 giây.
+
 ### 3.1. Khởi động hệ thống
 1. Kiểm tra các dịch vụ cơ bản qua Docker Compose:
    ```powershell
@@ -60,10 +64,12 @@ Báo cáo chi tiết dạng JSON nguyên tử sẽ được lưu tự động v�
    pnpm --dir src/web dev
    ```
 
+Để chạy P01, bật cả profile `smart-alerting`; lab worker phải truy cập được Prometheus/Alertmanager/simulator bằng địa chỉ nội bộ container. Sau khi cập nhật mã hoặc cấu hình, cần nạp lại các dịch vụ bị ảnh hưởng trước khi diễn tập.
+
 ### 3.2. Chuẩn bị đặc biệt cho kịch bản Dự Báo P01 (Bắt buộc)
 > [!IMPORTANT]
 > Thuật toán `robust_linear` của P01 yêu cầu dữ liệu lịch sử chuỗi thời gian thực tế để tính toán ít nhất 20 điểm gốc hindcast (hindcast origins) và đánh giá độ ổn định của đường xu hướng.
-> **Yêu cầu:** Simulator cần được bật và thu thập telemetry bình thường trước buổi demo tối thiểu **35–45 phút**. Tuyệt đối không dùng dữ liệu dựng sẵn (fixture) vì hệ thống sẽ từ chối xác nhận nếu thiếu bằng chứng lịch sử Prometheus thực tế.
+> **Yêu cầu:** Simulator cần được bật và thu thập telemetry bình thường trước buổi demo tối thiểu **90 phút, và chỉ bắt đầu khi readiness báo lịch sử/quality gate READY**. Tuyệt đối không dùng dữ liệu dựng sẵn (fixture) vì hệ thống sẽ từ chối xác nhận nếu thiếu bằng chứng lịch sử Prometheus thực tế.
 
 ---
 
@@ -126,7 +132,7 @@ Báo cáo chi tiết dạng JSON nguyên tử sẽ được lưu tự động v�
 
 ### I04: SENS-WL-01 - Mực Nước Tăng Vượt Ngưỡng Báo Động
 - **Mã kịch bản:** `iot-demo` / `water_level_rise`
-- **Miền:** IoT Cảm biến | **Thời gian chờ dự kiến:** 45 – 60s
+- **Miền:** IoT Cảm biến | **Thời gian chờ dự kiến:** khoảng 90–120s để xuất hiện cảnh báo critical
 - **Hiện tượng:** Cảm biến mực nước thủy văn phát hiện mực nước dâng với tốc độ 0.01 m/s vượt ngưỡng an toàn 0.6 m.
 - **Diễn biến:** Cảnh báo nguy cơ môi trường kích hoạt (`ITSDeviceMetricCritical`, meaning=environment).
 - **Bằng chứng quan sát:** `its_device_water_level_m` tăng dần vượt 0.6m; chỉ số sức khỏe của thiết bị (device health) vẫn ở mức tốt 100%.
@@ -148,7 +154,7 @@ Báo cáo chi tiết dạng JSON nguyên tử sẽ được lưu tự động v�
 
 ### I06: its-devices - Collector Gián Đoạn, Dữ Liệu Mất Độ Tươi
 - **Mã kịch bản:** `iot-demo` / `collector_gap`
-- **Miền:** IoT Thu thập | **Thời gian chờ dự kiến:** 60 – 90s
+- **Miền:** IoT Thu thập | **Thời gian chờ dự kiến:** khoảng 90–120s khi collector ngừng poll
 - **Hiện tượng:** Bộ thu thập dữ liệu `its-devices` bị gián đoạn tiến trình cào dữ liệu (scrape stall).
 - **Diễn biến:** Các số đo bị mất độ tươi trên diện rộng. Cảnh báo `ITSCollectorDown` xuất hiện.
 - **Bằng chứng quan sát:** `its_collector_last_poll_timestamp_seconds` dừng cập nhật, thời gian trễ tăng vượt ngưỡng 60s.
@@ -158,8 +164,8 @@ Báo cáo chi tiết dạng JSON nguyên tử sẽ được lưu tự động v�
 ---
 
 ### P01: CB-01 - Dự Báo Tăng Nhiệt Độ Tủ ITS Trước Khi Vượt Ngưỡng 65°C
-- **Mã kịch bản:** `predictive-demo` / `thermal_forecast_prevention`
-- **Miền:** Dự báo thông minh (Smart Forecast) | **Thời gian chờ dự kiến:** 60 – 120s
+- **Mã kịch bản:** `iot-demo` / `thermal_forecast_prevention`
+- **Miền:** Dự báo thông minh (Smart Forecast) | **Thời gian chờ dự kiến:** khoảng 8–12 phút sau tiêm lỗi, khi lịch sử đã READY (ước tính; cần diễn tập E2E)
 - **Hiện tượng:** Tải nhiệt trong tủ tăng dần với tốc độ 2.0°C/phút hướng tới ngưỡng tới hạn 65°C.
 - **Diễn biến:** Thuật toán hồi quy `robust_linear` tính toán độ dốc (slope) và phát hiện xu hướng vượt ngưỡng ở chân trời 1800 giây. Cảnh báo `ITSCabinetThermalForecastPredicted` phát ra khi nhiệt độ thực tế mới chỉ ở mức 48–52°C (< 65°C), cung cấp khoảng thời gian đón đầu (Lead Time > 0).
 - **Bằng chứng quan sát:** `PredictionEvidence` với các trường: `slope_per_second`, `central_eta_seconds`, dải tin cậy `prediction_lower` - `prediction_upper`.
@@ -168,8 +174,8 @@ Báo cáo chi tiết dạng JSON nguyên tử sẽ được lưu tự động v�
 
 ---
 
-### P02: CB-01 - Dự Báo Cạn Kiệt Pin UPS Trước Khi Thiết Bị Offline
-- **Mã kịch bản:** `predictive-demo` / `ups_forecast_prevention`
+### P02: CB-02 - Dự Báo Cạn Kiệt Pin UPS Trước Khi Thiết Bị Offline
+- **Mã kịch bản:** `iot-demo` / `ups_forecast_prevention`
 - **Miền:** Dự báo tuyến tính PromQL | **Thời gian chờ dự kiến:** 60 – 90s
 - **Hiện tượng:** Mất điện lưới với dung lượng pin UPS còn 30%. Hàm `predict_linear()` trong PromQL ngoại suy thời điểm pin cạn kiệt.
 - **Diễn biến:** Cảnh báo `ITSCabinetUpsExhaustionPredicted` kích hoạt trong khi tất cả các camera phía sau tủ vẫn đang hoạt động bình thường trên nguồn pin.
@@ -204,10 +210,10 @@ Nếu trang `/lab` hiển thị thông báo kịch bản bị khóa (Disabled):
   ```
 - **IoT scenarios:** Kiểm tra endpoint simulator:
   ```powershell
-  curl http://localhost:8001/state
+  curl http://localhost:9106/state
   ```
 - **Predictive P01:** Kiểm tra telemetry lịch sử của tủ CB-01 trong Prometheus:
   ```promql
-  count_over_time(its_cabinet_temperature_celsius{cabinet="CB-01"}[30m])
+  smart_monitor_data_ready{monitor_id="cabinet-thermal-forecast",entity_id="CB-01",segment="simulator"}
   ```
-  Nếu số lượng mẫu chưa đủ 30 phút, tiếp tục để stack chạy nền tích lũy telemetry trước khi bắt đầu kịch bản.
+  Chỉ bắt đầu khi metric bằng 1 và readiness của kịch bản đạt. Monitor nhiệt simulator dùng cửa sổ fit 20 phút, horizon 30 phút, ít nhất 20 hindcast origins và 3 lần xác nhận liên tiếp; thời gian warm-up còn phụ thuộc độ đầy đủ/chất lượng dữ liệu. Không backfill lịch sử để vượt gate.

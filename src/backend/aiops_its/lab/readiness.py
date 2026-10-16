@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 import math
+import time
 
 import httpx
 
@@ -39,8 +40,9 @@ def resolve_iot_target(scenario: LabScenario, topology: Topology) -> str | None:
     """Resolve ``scenario.target_ref`` to a stable simulator-backed topology node ID.
 
     Matches on node kind, simulator telemetry source, optional site/device
-    type, optional metric capability and -- for devices -- the presence of at
-    least one allowed recovery action. When ``target_ref.node_id`` is set it
+    type and optional metric capability. Simulator recovery also clears passive
+    sensor profiles, so field recovery actions are not required.
+    When ``target_ref.node_id`` is set it
     must independently satisfy every constraint (an operator-pinned target
     can never bypass the simulator-only / capability checks); otherwise the
     lexicographically-smallest matching node ID is returned so the same
@@ -66,11 +68,6 @@ def resolve_iot_target(scenario: LabScenario, topology: Topology) -> str | None:
             for node in candidates
             if node.type_spec is not None and node.type_spec.metric(target_ref.metric) is not None
         ]
-    if target_ref.kind == "device":
-        candidates = [
-            node for node in candidates if node.type_spec is not None and node.type_spec.allowed_actions
-        ]
-
     if target_ref.node_id is not None:
         return target_ref.node_id if any(node.id == target_ref.node_id for node in candidates) else None
 
@@ -205,7 +202,7 @@ async def check_iot_readiness(
     client = prometheus_client or PrometheusClient(source_id="its-devices", base_url=settings.PROMETHEUS_URL)
     checks: list[CheckResult] = []
 
-    if scenario.target_ref is not None:
+    if scenario.target_ref is not None and scenario.target_ref.kind != "collector":
         target_id = resolve_iot_target(scenario, topology)
         checks.append(
             CheckResult(
@@ -243,6 +240,27 @@ async def check_iot_readiness(
             )
         )
         if pred_ref.algorithm == "robust_linear":
+            checks.append(await _check_scrape_job(client, "its-smart-alerting", label="Smart forecast worker"))
+            selector = (
+                f'monitor_id="{pred_ref.monitor_id}",entity_id="{target_id}",'
+                'source_id="vietops-local",segment="simulator",environment="pilot",'
+                'application_id="its-traffic-network"'
+            )
+            for metric, key, message in (
+                ("smart_monitor_owns_thermal_action", "predictive_alert_mode", "Forecast monitor must be enabled in alert mode"),
+                ("smart_monitor_data_ready", "predictive_history_ready", "Forecast history and quality gates must be READY"),
+                ("smart_monitor_evaluation_timestamp_seconds", "predictive_evaluation_fresh", "Forecast evaluation must be recent"),
+            ):
+                try:
+                    rows = await client.query(f'{metric}{{{selector}}}')
+                    values = [float(row["value"][1]) for row in rows]
+                    if key == "predictive_evaluation_fresh":
+                        met = bool(values) and all(math.isfinite(v) and -5 <= time.time() - v <= 120 for v in values)
+                    else:
+                        met = bool(values) and all(v == 1.0 for v in values)
+                except (PrometheusQueryError, TypeError, ValueError, KeyError, IndexError):
+                    met = False
+                checks.append(CheckResult(key=key, met=met, message=message))
             temp_val = None
             if target_id:
                 try:
@@ -271,8 +289,8 @@ async def check_iot_readiness(
                 checks.append(
                     CheckResult(
                         key="predictive_pre_breach_baseline",
-                        met=True,
-                        message="target temperature metric ready for predictive observation",
+                        met=False,
+                        message="target temperature metric is missing or unreadable",
                     )
                 )
         elif pred_ref.algorithm == "predict_linear":
@@ -304,8 +322,8 @@ async def check_iot_readiness(
                 checks.append(
                     CheckResult(
                         key="predictive_battery_reserve",
-                        met=True,
-                        message="UPS battery metric ready for predictive observation",
+                        met=False,
+                        message="UPS battery metric is missing or unreadable",
                     )
                 )
 

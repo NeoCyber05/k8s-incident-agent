@@ -93,14 +93,31 @@ async def test_collect_p01_evidence_from_smart_snapshot():
     mock_state.model_version = "model-2026"
     mock_state.entity_id = "CB-01"
 
-    session = AsyncMock()
-    mock_result = MagicMock()
-    mock_result.all.return_value = [(mock_snapshot, mock_state)]
-    session.execute.return_value = mock_result
+    state = {
+        "_id": mock_state.id, "monitor_id": mock_state.monitor_id,
+        "config_version": mock_state.config_version, "model_version": mock_state.model_version,
+        "entity_id": mock_state.entity_id,
+    }
+    snapshot = {"evaluated_at": now, "sequence": 12, "result": mock_snapshot.result}
+
+    class Cursor:
+        def sort(self, *args):
+            return self
+
+        def __aiter__(self):
+            async def rows():
+                yield snapshot
+            return rows()
+
+    collection = MagicMock()
+    collection.find_one = AsyncMock(return_value=state)
+    collection.find.return_value = Cursor()
+    session = MagicMock()
+    session.__getitem__.return_value = collection
 
     run = LabRun(
         id="run-p01",
-        suite_id="predictive-demo",
+        suite_id="iot-demo",
         scenario_id="thermal_forecast_prevention",
         problem_id="prob-p01",
         target_id="CB-01",
@@ -148,7 +165,7 @@ async def test_collect_p02_evidence_without_fabricated_intervals():
 
     run = LabRun(
         id="run-p02",
-        suite_id="predictive-demo",
+        suite_id="iot-demo",
         scenario_id="ups_forecast_prevention",
         problem_id="prob-p02",
         target_id="CB-02",
@@ -191,7 +208,7 @@ async def test_collect_evidence_preserves_already_captured_evidence():
     )
     run = LabRun(
         id="run-p01-preserved",
-        suite_id="predictive-demo",
+        suite_id="iot-demo",
         scenario_id="thermal_forecast_prevention",
         problem_id="prob-p01",
         target_id="CB-01",

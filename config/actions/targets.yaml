@@ -32,6 +32,18 @@ targets:
       - submit_benchmark_localization
       - submit_benchmark_analysis
       - submit_benchmark_mitigation
+  - id: social-network
+    cluster: primary
+    namespaces: [test-social-network]
+    resource_kinds: [Deployment, StatefulSet, Service, ConfigMap, Pod]
+    actions:
+      - restart_workload
+      - scale_workload
+      - rollout_undo
+      - patch_workload_image
+      - patch_service_target_port
+      - patch_config_value
+      - delete_failed_pod
   - id: its-field
     cluster: its-field
     namespaces: [nga-tu-so, nga-tu-vong, lab-vdt]

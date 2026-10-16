@@ -77,6 +77,10 @@ class IotRuntimeClient:
         payload = await self._request("GET", f"/sessions/{run_id}")
         return _parse_receipt(payload)
 
+    async def owner(self) -> RuntimeReceipt | None:
+        payload = await self._request("GET", "/session-owner")
+        return _parse_receipt(payload) if payload is not None else None
+
     async def recover(self, run_id: str, generation: str) -> RuntimeReceipt:
         payload = await self._request(
             "POST", f"/sessions/{run_id}/recover", json={"generation": generation}

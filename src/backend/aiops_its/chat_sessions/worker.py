@@ -161,6 +161,16 @@ class ChatSessionMaintenanceWorker:
 
         closures = await self._close_due_incidents(now)
         archives = await self._archive_due_adhoc(now)
+        async with self._session() as session:
+            if isinstance(session, AsyncDatabase):
+                from aiops_its.chat_sessions.incident_assistant import IncidentAssistantPublisher
+                from aiops_its.telegram_chat.action_integration import reconcile_pending_action_cards
+
+                try:
+                    await IncidentAssistantPublisher(session, now_fn=self.now).process_once()
+                    await reconcile_pending_action_cards(session)
+                except Exception:
+                    logger.exception("Failed to publish incident assistant updates; retrying next pass")
         titles = await self._generate_due_titles(now)
         return MaintenanceResult(closed=closures, archived=archives, titled=titles)
 

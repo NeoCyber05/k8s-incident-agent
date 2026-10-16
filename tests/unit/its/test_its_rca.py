@@ -215,3 +215,36 @@ def test_telegram_enrichment_unchanged_for_generic_alerts(monkeypatch):
     )
     text = format_enrichment_message(alert, report_with_chain(), ui_base_url="http://ui")
     assert "Causal chain" not in text and "Blast radius" not in text
+
+
+def _site_series(*, switch_up=None, down=("CAM-01", "CAM-02", "IOT-01")):
+    series = [
+        sample("its_cabinet_power_supply_ok", 1, cabinet_id="CB-01", site="nga-tu-so"),
+        sample("its_uplink_up", 1, uplink_id="FIBER-NTS-01", site="nga-tu-so"),
+    ]
+    if switch_up is not None:
+        series.append(sample("its_switch_up", switch_up, switch_id="SW-01", site="nga-tu-so"))
+    for device in ("CAM-01", "CAM-02", "IOT-01", "AIR_QUALITY-01", "RAIN_GAUGE-01", "WIND_SENSOR-01"):
+        series.append(sample("its_device_up", 0 if device in down else 1, device_id=device, site="nga-tu-so"))
+    return series
+
+
+@pytest.mark.parametrize("switch_up,reason", [
+    (None, "inferred: no switch telemetry, 3/3 downstream devices unreachable"),
+    (1, "inferred: 3/3 downstream devices unreachable together while switch reports up"),
+])
+async def test_silent_or_healthy_switch_is_inferred_as_common_cause(topology, switch_up, reason):
+    provider = ItsTopologyEvidenceProvider(
+        topology, prometheus_url="http://prom", transport=prometheus(_site_series(switch_up=switch_up))
+    )
+    (item,) = await provider.collect({"device_id": "CAM-01", "site": "nga-tu-so"}, WINDOW)
+    assert item.metadata["suspected_root"] == {"node_id": "SW-01", "reason": reason}
+
+
+async def test_two_coincident_device_faults_do_not_implicate_the_switch(topology):
+    provider = ItsTopologyEvidenceProvider(
+        topology, prometheus_url="http://prom",
+        transport=prometheus(_site_series(switch_up=None, down=("CAM-01", "CAM-02"))),
+    )
+    (item,) = await provider.collect({"device_id": "CAM-01", "site": "nga-tu-so"}, WINDOW)
+    assert item.metadata["suspected_root"]["node_id"] == "CAM-01"

@@ -14,7 +14,7 @@ import {
   fetchLabScenarios,
   fetchLabSuites,
   fetchScenarioReadiness,
-  recoverLabRun,
+  cancelLabRun,
   startLabRun,
 } from './api';
 import { LabDomain, LabProgressEvent, LabReadiness, LabRun, LabRunReceipt, LabScenario, LabSuite } from '../../api/types';
@@ -54,6 +54,9 @@ function runBadge(state: string): { label: RunBadgeLabel; tone: StatusBadgeTone 
 function runPanelTitle(state: string | null, pollFailed: boolean): string {
   if (pollFailed) return 'Không tải được tiến trình';
   if (!state) return 'Đang theo dõi mô phỏng';
+  if (state === 'WAITING_FOR_TARGET') return 'Đang chờ thiết bị hoặc dịch vụ sẵn sàng';
+  if (state === 'VERIFYING_BASELINE') return 'Đang kiểm tra dữ liệu ban đầu';
+  if (['RECOVERING', 'VERIFYING_RECOVERY'].includes(state)) return 'Đang dừng và khôi phục mô phỏng';
   const { label } = runBadge(state);
   if (label === 'failed') return 'Mô phỏng thất bại';
   if (label === 'completed') return 'Kích hoạt thành công';
@@ -125,8 +128,8 @@ export const LabPage: React.FC = () => {
   const [runReceipt, setRunReceipt] = useState<LabRunReceipt | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
   const [manualInvestigation, setManualInvestigation] = useState<boolean>(false);
-  const [isRecovering, setIsRecovering] = useState<boolean>(false);
-  const [recoverError, setRecoverError] = useState<string | null>(null);
+  const [isStopping, setIsStopping] = useState<boolean>(false);
+  const [stopError, setStopError] = useState<string | null>(null);
   const idempotencyRef = useRef<IdempotencyState | null>(null);
 
   const runIdFromUrl = searchParams.get('run');
@@ -153,14 +156,14 @@ export const LabPage: React.FC = () => {
   const activeSuite = suites.find((suite) => suite.suite_id === activeSuiteId) ?? suites[0];
   const domain: LabDomain = getSuiteDomain(activeSuite);
 
-  const { data: activeRunsData } = useQuery({
-    queryKey: ['lab-runs-active', domain],
-    queryFn: () => fetchActiveLabRuns(domain),
-    enabled: !runIdFromUrl && !runReceipt,
+  const { data: activeRunsData, error: activeRunsError, refetch: refetchActiveRuns } = useQuery({
+    queryKey: ['lab-runs-active'],
+    queryFn: () => fetchActiveLabRuns(),
+    refetchInterval: 1500,
   });
 
   const trackedRunId = runIdFromUrl
-    ?? (runReceipt ? runReceipt.run_id : activeRunsData?.items[0]?.run_id);
+    ?? (runReceipt ? runReceipt.run_id : activeRunsData?.items.find((run) => (run.domain ?? 'cloud') === domain)?.run_id);
 
   const {
     data: activeRun,
@@ -173,7 +176,7 @@ export const LabPage: React.FC = () => {
     enabled: Boolean(trackedRunId),
     refetchInterval: (query) => {
       const state = query.state.data?.state;
-      return state && TERMINAL_RUN_STATES.includes(state) ? false : 1500;
+      return state && TERMINAL_RUN_STATES.includes(state) && !query.state.data?.cleanup_required ? false : 1500;
     },
   });
 
@@ -232,11 +235,21 @@ export const LabPage: React.FC = () => {
       : telemetryPrerequisites(currentScenario, environmentInput, readiness);
 
   const missingPrerequisite = prerequisites.some((item) => !item.met);
+  const unfinishedRun = activeRun && (!TERMINAL_RUN_STATES.includes(activeRun.state) || activeRun.cleanup_required)
+    ? activeRun : null;
+  const simulatorOwner = activeRunsData?.items.find((run) => run.domain === 'iot');
+  const stopRun = simulatorOwner?.cleanup_required ? simulatorOwner
+    : activeRunsData?.items.find((run) => (run.domain ?? 'cloud') === domain) ?? simulatorOwner ?? unfinishedRun;
+  const stopping = Boolean(stopRun && !TERMINAL_RUN_STATES.includes(stopRun.state)
+    && (['RECOVERING', 'VERIFYING_RECOVERY'].includes(stopRun.state) || stopRun.recovery_requested));
+  const ownershipError = (activeRunsError as Error | null)?.message || activeRunsData?.simulator_error;
+  const simulatorBusy = isIotScenario && Boolean(!activeRunsData || ownershipError || simulatorOwner || unfinishedRun?.domain === 'iot');
   const canStart =
     Boolean(currentScenario) &&
     !isSubmitting &&
     !missingPrerequisite &&
-    !iotReadinessLoading;
+    !iotReadinessLoading &&
+    !simulatorBusy;
 
   const handleRetryCatalogue = () => {
     void refetchSuites();
@@ -244,7 +257,7 @@ export const LabPage: React.FC = () => {
   };
 
   const handleStartRun = async (scenario: LabScenario | undefined = currentScenario, selectedEnvironment = environmentInput) => {
-    if (!scenario || isSubmitting) return;
+    if (!scenario || isSubmitting || simulatorBusy) return;
     setIsSubmitting(true);
     setRunReceipt(null);
 
@@ -277,16 +290,18 @@ export const LabPage: React.FC = () => {
     }
   };
 
-  const handleRecover = async (runId: string) => {
-    setIsRecovering(true);
-    setRecoverError(null);
+  const handleStop = async (runId: string) => {
+    if (isStopping || stopping) return;
+    setIsStopping(true);
+    setStopError(null);
     try {
-      await recoverLabRun(runId);
-      await refetchActiveRun();
+      await cancelLabRun(runId);
+      if (trackedRunId) await refetchActiveRun();
+      await refetchActiveRuns();
     } catch (err) {
-      setRecoverError((err as Error).message || 'Không gửi được yêu cầu khôi phục.');
+      setStopError((err as Error).message || 'Không gửi được yêu cầu dừng mô phỏng.');
     } finally {
-      setIsRecovering(false);
+      setIsStopping(false);
     }
   };
 
@@ -333,6 +348,31 @@ export const LabPage: React.FC = () => {
           ]}
         />
       </section>
+
+      {ownershipError ? (
+        <StatePanel state="error" title="Không kiểm tra được phiên mô phỏng" description={ownershipError}
+          action={<button type="button" className="button" onClick={() => void refetchActiveRuns()}>Thử lại</button>} />
+      ) : null}
+
+      {stopRun ? (
+        <section className="lab-run-panel" aria-label="Điều khiển mô phỏng">
+          <p className="lab-run-copy">
+            {stopRun.cleanup_required ? 'Phiên còn giữ simulator, cần khôi phục trước khi chạy tiếp.' : 'Phiên mô phỏng đang hoạt động.'}
+            {' '}Kịch bản: {stopRun.scenario_id}. Run ID: <code className="mono">{stopRun.run_id}</code>
+          </p>
+          <div className="lab-run-actions">
+            <button type="button" className="button button-sm" onClick={() => void handleStop(stopRun.run_id)} disabled={isStopping || stopping}>
+              {isStopping || stopping ? <RotateCw size={13} className="is-spinning" /> : <ShieldCheck size={13} />}
+              Dừng mô phỏng
+            </button>
+            {stopRun.run_id !== trackedRunId ? (
+              <Link className="button button-ghost button-sm" to={`?run=${encodeURIComponent(stopRun.run_id)}`}>Xem phiên đang giữ simulator</Link>
+            ) : null}
+          </div>
+          {isStopping || stopping ? <p className="lab-run-copy" role="status">Đang khôi phục và kiểm tra telemetry trước khi giải phóng phiên…</p> : null}
+          {stopError ? <StatePanel state="error" title="Không dừng được mô phỏng — hãy thử lại" description={stopError} /> : null}
+        </section>
+      ) : null}
 
       {(runReceipt || activeRun || isActiveRunError) && (
         <section className="lab-run-panel" aria-label="Tiến trình mô phỏng" role="status">
@@ -409,19 +449,7 @@ export const LabPage: React.FC = () => {
                         Xem cảnh báo <ArrowRight size={13} />
                       </Link>
                     ) : null}
-                    <button
-                      type="button"
-                      className="button button-primary button-sm"
-                      onClick={() => void handleRecover(activeRun.run_id)}
-                      disabled={isRecovering || Boolean(activeRun.recovery_requested)}
-                    >
-                      {isRecovering ? <RotateCw size={13} className="is-spinning" /> : <ShieldCheck size={13} />}
-                      <span>{activeRun.recovery_requested ? 'Đang khôi phục…' : 'Khôi phục ngay'}</span>
-                    </button>
                   </div>
-                  {recoverError ? (
-                    <StatePanel state="error" title="Không khôi phục được" description={recoverError} />
-                  ) : null}
                 </div>
               ) : null}
               {activeRun.failure_code ? (

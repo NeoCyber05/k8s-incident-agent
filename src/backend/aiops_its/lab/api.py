@@ -7,9 +7,11 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from pymongo.asynchronous.database import AsyncDatabase
+from pymongo.errors import DuplicateKeyError
 from aiops_its.lab.catalog import LabScenarioNotFoundError
-from aiops_its.lab.domain import EnvironmentIdentifier
+from aiops_its.lab.domain import EnvironmentIdentifier, RuntimeReceipt
 from aiops_its.lab.drivers import driver_for
+from aiops_its.lab.iot_runtime_client import IotRuntimeError
 from aiops_its.lab.progress import build_progress_events
 from aiops_its.lab.runner import LabRunner, LabRunReceipt, LabTargetUnavailableError
 from aiops_its.lab.application_catalog import ApplicationNotFoundError
@@ -17,7 +19,10 @@ from aiops_its.lab.models import (
     MAX_DEMO_HOLD_SECONDS,
     MIN_DEMO_HOLD_SECONDS,
     InvalidLabRunTransition,
+    LabRun,
     LabRunState,
+    RecoveryStatus,
+    TERMINAL_STATES,
 )
 from aiops_its.lab.repository import ActiveLabRunConflictError, IdempotencyConflictError, LabRunRepository
 from aiops_its.lab.runtime_client import AIOpsLabRuntimeClient, AIOpsLabRuntimeError
@@ -57,6 +62,20 @@ class StartLabRunRequest(BaseModel):
 
 
 lab_router = APIRouter(prefix="/api/v1/lab", tags=["lab"])
+
+
+async def _simulator_owner() -> RuntimeReceipt | None:
+    try:
+        return await driver_for("its_simulator").iot_client.owner()
+    except IotRuntimeError as exc:
+        raise HTTPException(status_code=503, detail="Không kiểm tra được phiên đang giữ simulator. Vui lòng thử lại.") from exc
+
+
+async def _cleanup_required(run: LabRun) -> bool:
+    if run.runtime_kind != "its_simulator" or run.state not in TERMINAL_STATES:
+        return False
+    owner = await _simulator_owner()
+    return owner is not None and owner.run_id == run.id
 
 
 @lab_router.get("/suites")
@@ -173,8 +192,21 @@ async def list_lab_runs(
 ):
     if not active:
         raise HTTPException(status_code=422, detail="only active=true is supported")
-    runs = await LabRunRepository(db).list_active(domain)
-    return {"items": [run.to_public_dict() for run in runs], "total": len(runs)}
+    repository = LabRunRepository(db)
+    runs = await repository.list_active(domain)
+    items = [run.to_public_dict() for run in runs]
+    if domain != "cloud":
+        try:
+            owner = await _simulator_owner()
+        except HTTPException as exc:
+            if domain == "iot":
+                raise
+            return {"items": items, "total": len(items), "simulator_error": exc.detail}
+        if owner is not None and all(run.id != owner.run_id for run in runs):
+            run = await repository.get(owner.run_id)
+            if run is not None:
+                items.insert(0, {**run.to_public_dict(), "cleanup_required": True})
+    return {"items": items, "total": len(items)}
 
 
 @lab_router.get("/runs/{run_id}")
@@ -187,6 +219,7 @@ async def get_lab_run(
     if run is None:
         raise HTTPException(status_code=404, detail="lab run not found")
     payload = run.to_public_dict()
+    payload["cleanup_required"] = await _cleanup_required(run)
     # Typed, browser-safe additions alongside the legacy raw fields above:
     # neither derived field can ever surface a simulator token/URL/raw fault
     # payload because both are built only from LabRun's own durable fields.
@@ -206,15 +239,42 @@ async def cancel_lab_run(
     db: AsyncDatabase = Depends(get_db),
 ):
     repository = LabRunRepository(db)
-    run = await repository.get(run_id, for_update=True)
-    if run is None:
-        raise HTTPException(status_code=404, detail="lab run not found")
-    if run.state not in {
-        LabRunState.COMPLETED, LabRunState.FAILED, LabRunState.TIMED_OUT, LabRunState.CANCELLED
-    }:
-        run.fail("CANCELLED_BY_USER", cancelled=True)
-        await repository.save(run)
-    return run.to_public_dict()
+    for _ in range(3):
+        run = await repository.get(run_id, for_update=True)
+        if run is None:
+            raise HTTPException(status_code=404, detail="lab run not found")
+        original_revision = run.revision
+        if run.state in TERMINAL_STATES:
+            owner = await _simulator_owner() if run.runtime_kind == "its_simulator" else None
+            if owner is None or owner.run_id != run.id:
+                return run.to_public_dict()
+            if any(other.id != run.id for other in await repository.list_active("iot")):
+                raise HTTPException(status_code=409, detail="Một mô phỏng khác đang chạy. Hãy dừng mô phỏng đó trước.")
+            run.pending_terminal_state = run.state
+            run.runtime_session_id = owner.generation
+            run.mutation_attempted = owner.mutation_attempted
+            run.fault_injected = owner.mutation_confirmed
+            run.fault_started_at = owner.fault_started_at or run.fault_started_at
+            run.recovery_status = RecoveryStatus.PENDING
+            run.recovery_started_at = None
+            run.recovery_observations = []
+            run.claimed_at = None
+            run._set_state(LabRunState.RECOVERING)
+        elif run.state in {LabRunState.RECOVERING, LabRunState.VERIFYING_RECOVERY}:
+            return run.to_public_dict()
+        elif run.runtime_kind == "its_simulator" and run.state in {
+            LabRunState.STARTING_EXPERIMENT_WORKLOAD, LabRunState.INJECTING_FAULT,
+        }:
+            # The in-flight start must persist its receipt before cancellation can recover it.
+            run.recovery_requested = True
+        else:
+            run.fail("CANCELLED_BY_USER", cancelled=True)
+        try:
+            if await repository.save_if_revision(run, original_revision):
+                return run.to_public_dict()
+        except DuplicateKeyError as exc:
+            raise HTTPException(status_code=409, detail="Một mô phỏng khác đang chạy. Vui lòng thử lại.") from exc
+    raise HTTPException(status_code=409, detail="concurrent update conflict")
 
 
 @lab_router.post("/runs/{run_id}/recover", status_code=status.HTTP_202_ACCEPTED)
