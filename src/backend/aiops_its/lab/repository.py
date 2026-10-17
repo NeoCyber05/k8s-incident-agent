@@ -337,8 +337,11 @@ class LabRunRepository:
         run.progress_events = list(events_by_key.values())
         run.updated_at = datetime.now(timezone.utc)
 
-        update_fields = lab_run_to_document(run)
-        update_fields.pop("_id", None)
+        # Observation writes must not overwrite a stop request committed during the poll.
+        update_fields = {key: getattr(run, key) for key in (
+            "baseline_observation", "current_observation", "recovery_observations",
+            "progress_events", "updated_at",
+        )}
         await self.db[LAB_RUNS_COLLECTION].update_one({"_id": run_id}, {"$set": update_fields})
 
     async def claim_next(self, lease_seconds: int = DEFAULT_CLAIM_LEASE_SECONDS) -> LabRun | None:

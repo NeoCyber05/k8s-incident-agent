@@ -9,6 +9,15 @@ rule_files:
 
 
 alerting:
+  alert_relabel_configs:
+    - source_labels: [job]
+      regex: "(its-devices|its-field-lab)"
+      target_label: telemetry_source
+      replacement: "$1"
+    - source_labels: [source_id, segment]
+      regex: "vietops-local;simulator"
+      target_label: telemetry_source
+      replacement: "its-devices"
   alertmanagers:
     - static_configs:
         - targets: ["alertmanager:9093"]

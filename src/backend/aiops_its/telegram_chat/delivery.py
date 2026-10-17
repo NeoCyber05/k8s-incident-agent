@@ -7,8 +7,7 @@ from typing import Any, Protocol
 
 from aiops_its.agent.chat.schemas import ChatEventEnvelope
 from aiops_its.notifications.telegram import TelegramClient, TelegramDeliveryReceipt
-
-TELEGRAM_TEXT_LIMIT = 4096
+from aiops_its.telegram_chat.formatting import TELEGRAM_TEXT_LIMIT, telegram_html_chunks
 
 _TOOL_NAMES = {
     "query_prometheus_metric": "Prometheus metrics",
@@ -181,9 +180,12 @@ class TelegramTimelineDelivery:
     async def _edit_answer_preview(self) -> None:
         if self.answer_message_id is None or not self.answer:
             return
-        preview = split_telegram_text(self.answer)[0]
+        chunks = telegram_html_chunks(self.answer)
+        if not chunks:
+            return
+        preview = chunks[0]
         _require_delivery(
-            await self.client.edit_message(self.chat_id, self.answer_message_id, preview)
+            await self.client.edit_message(self.chat_id, self.answer_message_id, preview, parse_mode="HTML")
         )
         self.last_edit_at = time.monotonic()
 
@@ -201,10 +203,12 @@ class TelegramTimelineDelivery:
             self.answer_message_id = _require_delivery(
                 await self.client.send_message(self.chat_id, "Đang tổng hợp kết quả…")
             )
-        chunks = split_telegram_text(self.answer)
+        chunks = telegram_html_chunks(self.answer)
+        if not chunks:
+            return
         _require_delivery(
-            await self.client.edit_message(self.chat_id, self.answer_message_id, chunks[0])
+            await self.client.edit_message(self.chat_id, self.answer_message_id, chunks[0], parse_mode="HTML")
         )
         for chunk in chunks[1:]:
-            _require_delivery(await self.client.send_message(self.chat_id, chunk))
+            _require_delivery(await self.client.send_message(self.chat_id, chunk, parse_mode="HTML"))
         self._finalized_answer = self.answer

@@ -34,9 +34,12 @@ export const AgentMessage: React.FC<AgentMessageProps> = ({ content, variant = '
       <span className="assistant-bot-avatar" aria-label="Trợ lý AI">
         <Bot size={17} strokeWidth={1.8} />
       </span>
-      {variant === 'narration' ? (
-        <div className="assistant-message-kicker"><BrainCircuit size={13} />Phân tích</div>
-      ) : null}
+      <div className="assistant-message-author">
+        <span className="assistant-message-author-name">Trợ lý AI</span>
+        {variant === 'narration' ? (
+          <span className="assistant-message-kicker"><BrainCircuit size={12} />Phân tích</span>
+        ) : null}
+      </div>
       <div className="assistant-markdown">
         <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
           {content}

@@ -9,6 +9,11 @@ nothing Task 11 changed, starts a container, migrates data, or flips a
 monitor into `alert` mode on your behalf — every step below is something
 an operator runs deliberately.
 
+The checked-in ITS Demo profile explicitly enables only the simulator's
+`cabinet-thermal-forecast` in alert mode, with a 20-minute fit and 30-minute
+horizon. Other monitors remain shadow. See `company-demo.md` for readiness
+and rehearsal requirements; this does not activate a real-device rollout.
+
 ## Two independent opt-in switches — do not confuse them
 
 There are **two separate** things to turn on, and they are not the same

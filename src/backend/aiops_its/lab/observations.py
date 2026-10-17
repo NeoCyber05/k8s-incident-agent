@@ -19,6 +19,7 @@ import math
 from datetime import datetime, timezone
 from typing import Any, Iterable
 
+from aiops_its.its.topology import Topology
 from aiops_its.lab.application_catalog import ApplicationCatalog, load_configured_application_catalog
 from aiops_its.lab.domain import ObservationSnapshot, ObservedSample
 from aiops_its.lab.models import LabRun
@@ -206,6 +207,7 @@ async def observe_iot_run(
     *,
     prometheus_client: PrometheusClient | None = None,
     now: datetime | None = None,
+    topology: Topology | None = None,
 ) -> ObservationSnapshot:
     """IoT operational samples: collector poll freshness plus the targeted device's health.
 
@@ -240,10 +242,14 @@ async def observe_iot_run(
     ]
 
     if run.target_id:
+        metric, label, key = {
+            "cabinet": ("its_cabinet_power_supply_ok", "cabinet_id", "cabinet_power_supply_ok"),
+            "uplink": ("its_uplink_up", "uplink_id", "uplink_up"),
+        }.get(run.target_kind, ("its_device_up", "device_id", "device_up"))
         device_request_succeeded = True
         device_value: float | None = None
         try:
-            up_rows = await client.query(f'its_device_up{{device_id="{run.target_id}"}}')
+            up_rows = await client.query(f'{metric}{{{label}="{run.target_id}"}}')
             device_value = _parse_instant_value(up_rows)
         except PrometheusQueryError:
             device_request_succeeded = False
@@ -255,7 +261,7 @@ async def observe_iot_run(
         # freshness signal available here.
         samples.append(
             ObservedSample(
-                key="device_up",
+                key=key,
                 value=device_value,
                 observed_at=poll_observed_at,
                 source="prometheus:its-devices",
@@ -266,6 +272,36 @@ async def observe_iot_run(
                 ),
             )
         )
+
+        # Recovery must clear the measured fault as well as restore connectivity.
+        if topology is not None:
+            checks: list[tuple[str, str, str, float]] = []
+            if run.target_kind == "cabinet":
+                checks.append((
+                    "cabinet_temperature_celsius",
+                    f'its_cabinet_temperature_celsius{{cabinet_id="{run.target_id}"}}',
+                    "above", 55.0,
+                ))
+            elif run.target_kind == "device":
+                node = topology.node(run.target_id)
+                for spec in node.type_spec.metrics if node.type_spec is not None else ():
+                    limit = spec.warning if spec.warning is not None else spec.critical
+                    if limit is not None:
+                        checks.append((
+                            spec.key,
+                            f'its_device_metric{{device_id="{run.target_id}",metric="{spec.key}"}}',
+                            spec.direction, limit,
+                        ))
+            for key, expression, direction, limit in checks:
+                try:
+                    value = _parse_instant_value(await client.query(expression))
+                except PrometheusQueryError:
+                    value = None
+                normal = value is not None and (value <= limit if direction == "above" else value >= limit)
+                samples.append(ObservedSample(
+                    key=key, value=value, observed_at=poll_observed_at,
+                    source="prometheus:its-devices", normal=normal and collector_fresh,
+                ))
 
     return build_snapshot(samples, captured_at=now)
 

@@ -1,4 +1,4 @@
-"""Benchmark settings and case catalog: named scenarios, hardware cases and lab twins."""
+"""Benchmark settings and case catalog: named scenarios and hardware cases."""
 
 from __future__ import annotations
 
@@ -41,11 +41,9 @@ class BenchmarkConfig:
     horizon_seconds: float
     warmup_seconds: float
     seed: int
-    sample_per_template: int
     pricing: Mapping[str, Mapping[str, float]]
     smoke: tuple[str, ...]
     named: Mapping[str, Mapping[str, Any]]
-    templates: tuple[str, ...]
     hardware_cases: Mapping[str, Mapping[str, Any]]
     hardware_default: tuple[str, ...]
     lab_inventory: Path
@@ -66,14 +64,12 @@ def load_benchmark_config(path: str | Path | None = None) -> BenchmarkConfig:
         horizon_seconds=float(defaults.get("horizon_seconds", 900)),
         warmup_seconds=float(defaults.get("warmup_seconds", 300)),
         seed=int(defaults.get("seed", 2026)),
-        sample_per_template=int(defaults.get("sample_per_template", 8)),
         pricing={
             str(model): {"input": float(price["input"]), "output": float(price["output"])}
             for model, price in (doc.get("pricing") or {}).items()
         },
         smoke=tuple(str(item) for item in doc.get("smoke") or ()),
         named=dict(doc.get("named") or {}),
-        templates=tuple(str(item) for item in doc.get("templates") or ()),
         hardware_cases=dict(hardware.get("cases") or {}),
         hardware_default=tuple(str(item) for item in hardware.get("default_cases") or ()),
         lab_inventory=REPO_ROOT / str(hardware.get("lab_inventory") or "config/inventory/lab-vdt.yaml"),
@@ -183,26 +179,24 @@ def lab_twin_topology(config: BenchmarkConfig, base_path: str | Path | None = No
     )
 
 
-def _hardware_case(name: str, raw: Mapping[str, Any], topology: Topology, *, twin: bool) -> BenchmarkCase:
+def _hardware_case(name: str, raw: Mapping[str, Any], topology: Topology) -> BenchmarkCase:
     where = f"hardware.{name}"
     _check_meta(raw, where)
     steps = parse_scenarios({"scenarios": {name: {"steps": raw.get("twin_steps") or []}}})[name].steps
     _check_targets(steps, topology, where)
     expect = raw.get("expect") or {}
     inject = raw.get("inject") or {}
-    injection = None
-    if not twin:
-        injection = HardwareInjection(
-            method=inject["method"],
-            instruction=str(inject["instruction"]),
-            restore=str(inject["restore"]),
-            mqtt_fault=inject.get("fault"),
-            mqtt_target=inject.get("target"),
-        )
+    injection = HardwareInjection(
+        method=inject["method"],
+        instruction=str(inject["instruction"]),
+        restore=str(inject["restore"]),
+        mqtt_fault=inject.get("fault"),
+        mqtt_target=inject.get("target"),
+    )
     return BenchmarkCase(
-        case_id=f"twin/{name}" if twin else f"hw/{name}",
+        case_id=f"hw/{name}",
         title=str(raw.get("title") or name),
-        source="twin" if twin else "hardware",
+        source="hardware",
         category=raw["category"],
         difficulty=raw["difficulty"],
         steps=steps,
@@ -215,7 +209,6 @@ def _hardware_case(name: str, raw: Mapping[str, Any], topology: Topology, *, twi
         seed=int(raw.get("seed", 900)),
         horizon_s=float(raw.get("timeout_s", 240)),
         injection=injection,
-        twin_of=name if twin else None,
     )
 
 
@@ -224,22 +217,15 @@ def hardware_cases(config: BenchmarkConfig, lab_topology: Topology, names: Seque
     unknown = sorted(set(selected) - set(config.hardware_cases))
     if unknown:
         raise BenchmarkConfigError(f"unknown hardware cases: {unknown}")
-    return [_hardware_case(name, config.hardware_cases[name], lab_topology, twin=False) for name in selected]
+    return [_hardware_case(name, config.hardware_cases[name], lab_topology) for name in selected]
 
 
-def twin_cases(config: BenchmarkConfig, lab_topology: Topology) -> list[BenchmarkCase]:
-    return [
-        _hardware_case(name, raw, lab_topology, twin=True) for name, raw in config.hardware_cases.items()
-    ]
-
-
-SUITES: tuple[str, ...] = ("smoke", "named", "full", "iot", "hardware")
+SUITES: tuple[str, ...] = ("smoke", "named", "hardware")
 
 
 @dataclass(frozen=True)
 class Selection:
     cases: list[BenchmarkCase]
-    dropped: list[tuple[str, str]]
     repeats: int
 
 
@@ -259,32 +245,18 @@ def select_cases(
     scenarios: Sequence[str] | None = None,
     categories: Sequence[str] | None = None,
     hardware_names: Sequence[str] | None = None,
-    seed: int | None = None,
     repeats: int | None = None,
 ) -> Selection:
-    """Cases of one suite, filtered; generated cases are imported lazily (generator imports this module)."""
+    """Cases of one suite, filtered."""
     if suite not in SUITES:
         raise BenchmarkConfigError(f"unknown suite {suite!r}; choose one of {SUITES}")
-    dropped: list[tuple[str, str]] = []
-    if suite == "iot":
-        from aiops_its.benchmarks.its.iot import generate_iot_cases
-
-        cases = generate_iot_cases(topology, config.seed if seed is None else seed)
-    elif suite == "hardware":
+    if suite == "hardware":
         cases = hardware_cases(config, lab_twin_topology(config), hardware_names)
+    elif suite == "smoke":
+        by_id = {case.case_id: case for case in named_cases(config, topology)}
+        cases = [by_id[name] for name in config.smoke]
     else:
-        named = named_cases(config, topology)
-        if suite == "smoke":
-            by_id = {case.case_id: case for case in named}
-            cases = [by_id[name] for name in config.smoke]
-        elif suite == "named":
-            cases = named
-        else:
-            from aiops_its.benchmarks.its.generator import generate_cases
-
-            generated = generate_cases(config, topology, seed)
-            dropped = list(generated.dropped)
-            cases = [*named, *generated.cases, *twin_cases(config, lab_twin_topology(config))]
+        cases = named_cases(config, topology)
     if scenarios:
         cases = [case for case in cases if _matches(case, scenarios)]
     if categories:
@@ -293,5 +265,5 @@ def select_cases(
         raise BenchmarkConfigError(f"no cases left in suite {suite!r} after filters")
     if repeats is not None and repeats < 1:
         raise BenchmarkConfigError("repeats must be positive")
-    default_repeats = 1 if suite in ("iot", "smoke", "hardware") else config.repeats
-    return Selection(cases=cases, dropped=dropped, repeats=repeats or default_repeats)
+    default_repeats = 1 if suite in ("smoke", "hardware") else config.repeats
+    return Selection(cases=cases, repeats=repeats or default_repeats)

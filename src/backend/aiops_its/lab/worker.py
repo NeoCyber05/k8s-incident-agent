@@ -33,7 +33,7 @@ from aiops_its.alerts.schema import ALERTS_COLLECTION
 from aiops_its.lab.correlation import matches_run_alert, recovery_verified
 from aiops_its.lab.domain import ObservationSnapshot, ProgressEvent
 from aiops_its.lab.drivers import driver_for
-from aiops_its.lab.iot_runtime_client import IotRuntimeAmbiguousError
+from aiops_its.lab.iot_runtime_client import IotRuntimeAmbiguousError, IotRuntimeError
 from aiops_its.lab.models import LabRun, LabRunState, RecoveryStatus, TERMINAL_STATES
 from aiops_its.lab.predictive import collect_prediction_evidence
 from aiops_its.lab.progress import build_progress_events, is_predictive_run
@@ -149,7 +149,11 @@ class LabRunWorker:
                 run.fail(f"LAB_{type(exc).__name__.upper()}", timed_out=True)
             else:
                 run.fail(f"LAB_{type(exc).__name__.upper()}")
-        await repository.save(run)
+        if self.driver_registry is not None:
+            run.claimed_at = None
+            await repository.save_if_revision(run, run.revision)
+        else:
+            await repository.save(run)
         return run
 
     async def fail_run(
@@ -446,7 +450,6 @@ class LabRunWorker:
         run.current_observation = refreshed.current_observation
         run.recovery_observations = list(refreshed.recovery_observations)
         run.progress_events = list(refreshed.progress_events)
-        run.revision = refreshed.revision
 
     async def _find_correlated_alerts(self, session: Any, run: LabRun) -> list[AlertRecord]:
         if isinstance(session, AsyncDatabase) or hasattr(session, "__getitem__"):
@@ -471,15 +474,14 @@ class LabRunWorker:
         if current is None:
             return False
         if current.state in TERMINAL_STATES:
-            run.state = current.state
-            run.failure_code = current.failure_code
-            run.revision = current.revision
+            run.__dict__.update(current.__dict__)
             return False
         if current.recovery_requested and not run.recovery_requested:
             run.recovery_requested = True
         if current.pending_terminal_state is not None and run.pending_terminal_state is None:
             run.pending_terminal_state = current.pending_terminal_state
             run.failure_code = current.failure_code
+            run.state = current.state
         run.revision = current.revision
         return True
 
@@ -505,6 +507,8 @@ class LabRunWorker:
 
         if run.state is LabRunState.VERIFYING_BASELINE:
             snapshot = await driver.verify_baseline(run)
+            if not await self._reconcile_after_io(repository, run):
+                return
             await repository.record_observation(run.id, snapshot, list(build_progress_events(run)))
             await self._sync_observation_fields(repository, run)
             if snapshot.complete:
@@ -605,6 +609,9 @@ class LabRunWorker:
 
         if run.state is LabRunState.VERIFYING_RECOVERY:
             snapshot = await driver.verify_baseline(run)
+            for alert in await self._find_correlated_alerts(session, run):
+                if alert.id not in run.linked_alert_ids:
+                    run.linked_alert_ids.append(alert.id)
             await repository.record_observation(run.id, snapshot, list(build_progress_events(run)))
             await self._sync_observation_fields(repository, run)
 
@@ -618,13 +625,23 @@ class LabRunWorker:
                 self._snapshot_from_dict(observation) for observation in run.recovery_observations
             )
             if recovery_verified(run, samples=fresh_samples, linked_alerts=linked_alerts):
-                run.transition_to(LabRunState.COMPLETED)
                 try:
                     await driver.release(run)
                 except Exception:
                     logger.exception(f"Lab run {run.id} recovered but releasing the driver session failed")
+                    if self._phase_expired(run, run.recovery_timeout_seconds):
+                        run.failure_code = run.failure_code or "SESSION_RELEASE_FAILED"
+                        run.pending_terminal_state = run.pending_terminal_state or LabRunState.FAILED
+                        run.complete_recovery(succeeded=False)
+                    return
+                if run.pending_terminal_state is not None:
+                    run.complete_recovery(succeeded=True)
+                else:
+                    run.transition_to(LabRunState.COMPLETED)
             elif self._phase_expired(run, run.recovery_timeout_seconds):
-                run.fail("RECOVERY_VERIFICATION_TIMEOUT", timed_out=True)
+                run.failure_code = run.failure_code or "RECOVERY_VERIFICATION_TIMEOUT"
+                run.pending_terminal_state = run.pending_terminal_state or LabRunState.TIMED_OUT
+                run.complete_recovery(succeeded=False)
             return
 
     async def _demo_target_ready(self, driver: LabRuntimeDriver, run: LabRun) -> bool:
@@ -650,33 +667,48 @@ class LabRunWorker:
     async def _demo_start_mutation(
         self, repository: LabRunRepository, run: LabRun, driver: LabRuntimeDriver
     ) -> None:
-        try:
-            receipt = await driver.start(run)
-        except IotRuntimeAmbiguousError:
-            # The mutation may or may not have landed; reconcile with the
-            # driver's own status() rather than guessing either outcome.
-            receipt = await driver.status(run)
+        if run.recovery_requested:
+            # A previous worker may have crashed after starting but before saving its receipt.
+            try:
+                receipt = await driver.status(run)
+            except IotRuntimeError as exc:
+                if exc.code != "IOT_RUNTIME_NOT_FOUND":
+                    raise
+                run.fail("CANCELLED_BY_USER", cancelled=True)
+                return
+        else:
+            # Persist the start phase so a concurrent stop waits for its receipt instead of terminalizing.
+            if not await repository.save_if_revision(run, run.revision):
+                return
+            try:
+                receipt = await driver.start(run)
+            except IotRuntimeAmbiguousError:
+                # A timed-out start may have landed; reconcile before deciding its outcome.
+                receipt = await driver.status(run)
 
-        proceed = await self._reconcile_after_io(repository, run)
-        if not proceed:
-            return
-
-        run.runtime_run_id = receipt.run_id
-        run.runtime_session_id = receipt.generation
-        if receipt.mutation_attempted:
-            run.mutation_attempted = True
-        if receipt.failure_code and not receipt.mutation_confirmed:
-            run.fail(receipt.failure_code, timed_out=run.mutation_attempted)
-            return
-        if receipt.mutation_confirmed:
-            run.fault_injected = True
-            run.fault_started_at = receipt.fault_started_at or run.fault_started_at or datetime.now(timezone.utc)
-            if run.state is LabRunState.STARTING_EXPERIMENT_WORKLOAD:
-                run.transition_to(LabRunState.INJECTING_FAULT)
-            if run.state is LabRunState.INJECTING_FAULT:
-                run.transition_to(LabRunState.OBSERVING)
-        elif self._phase_expired(run, run.baseline_timeout_seconds):
-            run.fail("MUTATION_TIMEOUT", timed_out=True)
+        for _ in range(3):
+            if not await self._reconcile_after_io(repository, run):
+                return
+            run.runtime_run_id = receipt.run_id
+            run.runtime_session_id = receipt.generation
+            run.mutation_attempted = run.mutation_attempted or receipt.mutation_attempted
+            if receipt.mutation_confirmed:
+                run.fault_injected = True
+                run.fault_started_at = receipt.fault_started_at or run.fault_started_at or datetime.now(timezone.utc)
+            if run.recovery_requested:
+                run.fail("CANCELLED_BY_USER", cancelled=True)
+            elif receipt.failure_code and not receipt.mutation_confirmed:
+                run.fail(receipt.failure_code, timed_out=run.mutation_attempted)
+            elif receipt.mutation_confirmed:
+                if run.state is LabRunState.STARTING_EXPERIMENT_WORKLOAD:
+                    run.transition_to(LabRunState.INJECTING_FAULT)
+                if run.state is LabRunState.INJECTING_FAULT:
+                    run.transition_to(LabRunState.OBSERVING)
+            elif self._phase_expired(run, run.baseline_timeout_seconds):
+                run.fail("MUTATION_TIMEOUT", timed_out=True)
+            # Never discard a received session generation because a stop raced its write.
+            if await repository.save_if_revision(run, run.revision):
+                return
 
     async def _demo_recover(self, repository: LabRunRepository, run: LabRun, driver: LabRuntimeDriver) -> None:
         if run.recovery_started_at is None:
@@ -692,11 +724,8 @@ class LabRunWorker:
             return
 
         if receipt.recovery_confirmed:
-            if run.pending_terminal_state is not None:
-                run.complete_recovery(succeeded=True)
-            else:
-                run.recovery_status = RecoveryStatus.SUCCEEDED
-                run.transition_to(LabRunState.VERIFYING_RECOVERY)
+            run.recovery_status = RecoveryStatus.SUCCEEDED
+            run.transition_to(LabRunState.VERIFYING_RECOVERY)
             return
 
         if run.pending_terminal_state is not None:

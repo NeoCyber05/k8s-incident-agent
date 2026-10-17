@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
+from datetime import timedelta
 from typing import Any, Optional
 
 from aiops_its.agent.incident.state import IncidentGraphState
@@ -34,7 +35,9 @@ from aiops_its.rca.trace import (
 from aiops_its.agent.incident.graph import is_its_alert, its_alert_node
 from aiops_its.agent.tools import ToolRegistry, build_default_tool_registry
 from aiops_its.agent.tools.its import LocateItsUpstreamFailureTool
-from aiops_its.its.topology import load_configured_topology
+from aiops_its.its.telemetry.repository import TelemetryRepository
+from aiops_its.its.topology import Topology, load_configured_topology
+from aiops_its.platform_kernel.mongo import get_mongo_database
 from aiops_its.rca.evidence import EvidenceItem
 
 from .agentic import ScopedToolGateway, run_agentic_investigation
@@ -44,7 +47,8 @@ from .fcadl import FcAdlLocalizer
 from .fusion import fuse_rankings
 from .graph import run_direct_synthesis, synthesize_result
 from .hypotheses import build_investigation_hypotheses
-from .models import FusionCandidate, ServiceKey
+from .its_probe import field_config, field_rankings
+from .models import FusionCandidate, IncidentSnapshot, ModalityRanking, ServiceKey
 from .snapshot import build_incident_snapshot, derived_evidence_item
 from .strix import StrixRanker
 from .topology import TopologyBuilder
@@ -55,6 +59,24 @@ logger = logging.getLogger("aiops_its.agent.gala.runner")
 _AGENT_FAILURE_FLAGS = frozenset(
     {"agent_llm_error", "agent_step_limit_reached", "agent_recursion_limit", "agent_error"}
 )
+
+
+async def _its_field_rankings(
+    snapshot: IncidentSnapshot, topology: Topology, node_id: str, cfg: GalaConfig
+) -> tuple[ModalityRanking, ...] | None:
+    """Rank the alert site's poll history; None when the history is unavailable or too thin."""
+    node = topology.get(node_id)
+    if node is None:
+        return None
+    ref = snapshot.tau or snapshot.window_start
+    delta = timedelta(seconds=cfg.diagnostic_delta_seconds)
+    try:
+        docs = await TelemetryRepository(get_mongo_database()).site_window(node.site_id, ref - delta, ref + delta)
+    except Exception as ex:
+        logger.warning(f"its_telemetry_unavailable: {ex}")
+        return None
+    rankings = field_rankings(snapshot, docs, topology, cfg)
+    return rankings if any(ranking.status == "ok" for ranking in rankings) else None
 
 
 async def run_gala_graph(
@@ -150,11 +172,13 @@ async def run_gala_graph(
 
         # ITS Upstream failure detection for field alerts
         its_upstream_candidate = None
+        its_rankings: tuple[ModalityRanking, ...] | None = None
         if is_its_alert(alert):
             its_node = its_alert_node(alert)
             if its_node:
                 try:
                     topology = load_configured_topology()
+                    its_rankings = await _its_field_rankings(snapshot, topology, its_node, cfg)
                     prom_url = getattr(evidence_collector, "prometheus_url", None)
                     transport = getattr(evidence_collector, "transport", None)
                     tool = LocateItsUpstreamFailureTool(
@@ -193,9 +217,10 @@ async def run_gala_graph(
 
         # 4. Multi-modality Fusion
         t_phase = time.perf_counter()
+        # Field alerts fuse STRIX/FC-ADL over site telemetry (see its_probe); Cloud is unchanged.
         fusion_result = fuse_rankings(
-            [fcadl_rank, strix_rank],
-            cfg,
+            its_rankings or [fcadl_rank, strix_rank],
+            field_config(cfg) if its_rankings else cfg,
             its_upstream_candidate=its_upstream_candidate,
         )
         aiops_gala_phase_duration_seconds.labels(phase="fusion").observe(time.perf_counter() - t_phase)

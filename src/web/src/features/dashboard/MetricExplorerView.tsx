@@ -34,30 +34,32 @@ const PRESETS = [
 
 interface MetricExplorerViewProps {
   timeRangeMinutes: number;
+  refreshInterval?: number;
 }
 
 export const MetricExplorerView: React.FC<MetricExplorerViewProps> = ({
   timeRangeMinutes,
+  refreshInterval = 15000,
 }) => {
   const [activeQuery, setActiveQuery] = useState(PRESETS[0].query);
   const [currentUnit, setCurrentUnit] = useState(PRESETS[0].unit);
   const [submittedQuery, setSubmittedQuery] = useState(PRESETS[0].query);
 
-  const nowSec = Math.floor(Date.now() / 1000);
-  const startSec = nowSec - timeRangeMinutes * 60;
   const step = timeRangeMinutes <= 15 ? '10s' : timeRangeMinutes <= 60 ? '30s' : '1m';
 
-  const { data, isLoading, isFetching, refetch } = useQuery({
+  const { data, isLoading, isFetching, isError, error, refetch } = useQuery({
     queryKey: ['telemetry', 'explorer', submittedQuery, timeRangeMinutes],
-    queryFn: () =>
-      fetchTelemetryQueryRange({
+    queryFn: () => {
+      const nowSec = Math.floor(Date.now() / 1000);
+      return fetchTelemetryQueryRange({
         query: submittedQuery,
-        start: startSec,
+        start: nowSec - timeRangeMinutes * 60,
         end: nowSec,
         step,
-      }),
+      });
+    },
     enabled: !!submittedQuery,
-    refetchInterval: 15000,
+    refetchInterval: refreshInterval || false,
   });
 
   const handleRunQuery = (e?: React.FormEvent) => {
@@ -111,6 +113,7 @@ export const MetricExplorerView: React.FC<MetricExplorerViewProps> = ({
           <div className="promql-field-wrapper">
             <Terminal size={14} className="promql-icon" />
             <input
+              aria-label="Biểu thức truy vấn metrics"
               type="text"
               value={activeQuery}
               onChange={(e) => setActiveQuery(e.target.value)}
@@ -126,16 +129,17 @@ export const MetricExplorerView: React.FC<MetricExplorerViewProps> = ({
       </div>
 
       <div className="explorer-chart-container">
+        {isLoading ? <p role="status">Đang tải chỉ số…</p> : isError ? <p role="alert">Không truy vấn được chỉ số. {error.message} <button type="button" className="dashboard-inline-action" onClick={() => refetch()}>Thử lại</button></p> :
         <MetricTimeSeriesChart
           series={data?.result || []}
           title={`Kết quả: ${submittedQuery}`}
           unit={currentUnit}
           height={260}
           className="explorer-chart"
-        />
+        />}
       </div>
 
-      {data?.result && data.result.length > 0 && (
+      {!isError && data?.result && data.result.length > 0 && (
         <div className="explorer-table-card">
           <div className="explorer-table-header">
             <Table size={13} />

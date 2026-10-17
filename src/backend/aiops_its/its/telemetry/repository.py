@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from pymongo.asynchronous.database import AsyncDatabase
@@ -21,6 +22,12 @@ class TelemetryRepository:
         # Unordered: one bad measurement must not drop the rest of the snapshot.
         result = await self.collection.insert_many(docs, ordered=False)
         return len(result.inserted_ids)
+
+    async def site_window(self, site: str, start: datetime, end: datetime) -> list[dict[str, Any]]:
+        cursor = self.collection.find(
+            {"meta.site": site, "ts": {"$gte": start, "$lte": end}}, sort=[("ts", 1)], projection={"_id": 0}
+        )
+        return await cursor.to_list()
 
     async def latest(self, node_id: str) -> dict[str, Any] | None:
         return await self.collection.find_one(

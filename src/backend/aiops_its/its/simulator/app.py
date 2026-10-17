@@ -272,6 +272,14 @@ def create_simulator_app(
             runtime.work_orders = [*runtime.work_orders, stored][-MAX_WORK_ORDERS:]
         return stored
 
+    @app.get("/session-owner")
+    async def session_owner(x_simulator_token: str | None = Header(default=None)) -> dict[str, Any] | None:
+        authorize(x_simulator_token)
+        if control is None:
+            raise HTTPException(status_code=404, detail="simulator session control is not configured")
+        receipt = await control.owner()
+        return receipt.model_dump(mode="json") if receipt is not None else None
+
     @app.post("/sessions/{run_id}/start")
     async def session_start(
         run_id: str, body: SessionStartRequest, x_simulator_token: str | None = Header(default=None)

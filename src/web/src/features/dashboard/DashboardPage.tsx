@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useIsFetching, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { ArrowUpRight, RotateCw } from 'lucide-react';
 import { PageHeader } from '../../components/PageHeader';
@@ -16,9 +16,11 @@ import {
 import { ItsFieldOverview } from './ItsFieldOverview';
 import { MetricExplorerView } from './MetricExplorerView';
 import { LokiLogExplorerView } from './LokiLogExplorerView';
+import { DashboardSignals } from './DashboardSignals';
 import './dashboard.css';
 
 export const DashboardPage: React.FC = () => {
+  const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<'its' | 'metrics' | 'logs'>('its');
   const [timeRangeMinutes, setTimeRangeMinutes] = useState<number>(15);
   const [refreshInterval, setRefreshInterval] = useState<number>(10000);
@@ -30,7 +32,7 @@ export const DashboardPage: React.FC = () => {
     refetchInterval,
   });
 
-  const { data, isPending, isFetching, isError, error, refetch } = useQuery({
+  const { data, isPending, isError, error, refetch } = useQuery({
     queryKey: ['dashboard', 'overview'],
     queryFn: () => fetchDashboardOverview(),
     refetchInterval,
@@ -41,6 +43,8 @@ export const DashboardPage: React.FC = () => {
   const itsIncidentsQuery = useQuery({ queryKey: itsQueryKeys.incidents, queryFn: fetchItsActiveIncidents, refetchInterval });
 
   const itsQueries = [topologyQuery, stateQuery];
+  const dashboardFetching = useIsFetching({ queryKey: ['dashboard'] });
+  const refreshing = dashboardFetching > 0 || topologyQuery.isFetching || stateQuery.isFetching || itsIncidentsQuery.isFetching || incidentsPending;
   const itsDisabled = itsQueries.some((q) => q.error instanceof ItsModuleDisabledError);
   const itsError = itsQueries.find((q) => q.isError && !(q.error instanceof ItsModuleDisabledError));
   const predictiveIncidents = itsIncidentsQuery.data?.incidents.filter((incident) => incident.predictive).length;
@@ -53,7 +57,7 @@ export const DashboardPage: React.FC = () => {
   const openIncidents = incidentSummary?.open_count;
   const criticalIncidents = incidentSummary?.critical_count;
   const recoveryPendingIncidents = incidentSummary?.recovery_pending_count;
-  const lokiDown = Boolean(loki && loki.status.toUpperCase() !== 'UP');
+  const lokiDown = Boolean(loki && !['UP', 'READY'].includes(loki.status.toUpperCase()));
 
   const observedAt = stateQuery.data?.observed_at ?? data?.timestamp;
   const updatedTimeStr = observedAt
@@ -65,6 +69,9 @@ export const DashboardPage: React.FC = () => {
     refetchIncidents();
     stateQuery.refetch();
     itsIncidentsQuery.refetch();
+    topologyQuery.refetch();
+    queryClient.invalidateQueries({ queryKey: ['telemetry'] });
+    queryClient.invalidateQueries({ queryKey: ['dashboard', 'signal'] });
   };
 
   return (
@@ -73,6 +80,10 @@ export const DashboardPage: React.FC = () => {
         title="Tổng quan vận hành"
         actions={
           <div className="dashboard-header-actions">
+            <select className="select dashboard-header-select" aria-label="Khoảng thời gian" value={timeRangeMinutes} onChange={event => setTimeRangeMinutes(Number(event.target.value))}>
+              <option value={5}>5 phút gần nhất</option><option value={15}>15 phút gần nhất</option><option value={30}>30 phút gần nhất</option>
+              <option value={60}>1 giờ gần nhất</option><option value={360}>6 giờ gần nhất</option><option value={1440}>24 giờ gần nhất</option>
+            </select>
             <select
               id="refresh-select"
               className="select dashboard-header-select"
@@ -90,14 +101,17 @@ export const DashboardPage: React.FC = () => {
               type="button"
               className="button button-icon"
               onClick={refreshAll}
-              disabled={isFetching}
+              disabled={refreshing}
               aria-label="Làm mới tổng quan"
             >
-              <RotateCw size={15} className={isFetching ? 'is-spinning' : ''} />
+              <RotateCw size={15} className={refreshing ? 'is-spinning' : ''} />
             </button>
           </div>
         }
       />
+
+      <DashboardSignals data={data} pending={isPending} failed={isError} timeRangeMinutes={timeRangeMinutes} refreshInterval={refreshInterval}
+        onRetry={() => refetch()} />
 
       <div className="dashboard-operational-grid">
         <section className="dash-panel" aria-label="Áp lực sự cố">
@@ -152,13 +166,14 @@ export const DashboardPage: React.FC = () => {
         </section>
       </div>
 
-      <section className="dash-panel dashboard-telemetry" aria-label="Hạ tầng giao thông">
+      <section id="dashboard-explorers" className="dash-panel dashboard-telemetry" aria-label="Hạ tầng giao thông">
         <header className="dash-panel-head dash-telemetry-head">
           <h2>Hạ tầng giao thông</h2>
           <div className="dashboard-nav-tabs" aria-label="Khám phá telemetry">
             <button
               type="button"
               className={`dashboard-nav-btn ${activeTab === 'its' ? 'is-active' : ''}`}
+              aria-pressed={activeTab === 'its'}
               onClick={() => setActiveTab('its')}
             >
               Tổng quan ITS
@@ -166,6 +181,7 @@ export const DashboardPage: React.FC = () => {
             <button
               type="button"
               className={`dashboard-nav-btn ${activeTab === 'metrics' ? 'is-active' : ''}`}
+              aria-pressed={activeTab === 'metrics'}
               onClick={() => setActiveTab('metrics')}
             >
               Chỉ số
@@ -173,6 +189,7 @@ export const DashboardPage: React.FC = () => {
             <button
               type="button"
               className={`dashboard-nav-btn ${activeTab === 'logs' ? 'is-active' : ''}`}
+              aria-pressed={activeTab === 'logs'}
               onClick={() => setActiveTab('logs')}
             >
               Nhật ký{loki?.stream_count != null ? ` (${loki.stream_count})` : ''}
@@ -209,27 +226,11 @@ export const DashboardPage: React.FC = () => {
 
           {activeTab === 'metrics' && (
             <div className="overview-stack">
-              <div className="dashboard-field dashboard-field-inline">
-                <label htmlFor="time-range-select">Khoảng thời gian</label>
-                <select
-                  id="time-range-select"
-                  className="select"
-                  value={timeRangeMinutes}
-                  onChange={(event) => setTimeRangeMinutes(Number(event.target.value))}
-                >
-                  <option value={5}>5 phút gần nhất</option>
-                  <option value={15}>15 phút gần nhất</option>
-                  <option value={30}>30 phút gần nhất</option>
-                  <option value={60}>1 giờ gần nhất</option>
-                  <option value={360}>6 giờ gần nhất</option>
-                  <option value={1440}>24 giờ gần nhất</option>
-                </select>
-              </div>
-              <MetricExplorerView timeRangeMinutes={timeRangeMinutes} />
+              <MetricExplorerView timeRangeMinutes={timeRangeMinutes} refreshInterval={refreshInterval} />
             </div>
           )}
 
-          {activeTab === 'logs' && <LokiLogExplorerView activeServices={loki?.active_services || []} />}
+          {activeTab === 'logs' && <LokiLogExplorerView activeServices={loki?.active_services || []} refreshInterval={refreshInterval} timeRangeMinutes={timeRangeMinutes} />}
         </div>
       </section>
     </div>

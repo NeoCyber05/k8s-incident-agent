@@ -113,6 +113,13 @@ def load_metric_snapshot(
     return snapshot, frame
 
 
+def fcadl_detects(frame: pd.DataFrame) -> bool:
+    if len(frame) < 5 or frame.shape[1] < 2:
+        raise ValueError("metric export has insufficient samples for FC-ADL")
+    window_size = max(5, min(15, len(frame) // 3))
+    return FCADLDetector().detect_dataframe(frame, config=FCADLConfig(window_size=window_size)).has_anomaly
+
+
 class GalaBenchmarkDecision:
     """Use metric fusion to detect/localize and inspect ranked deployment drift."""
 
@@ -241,13 +248,7 @@ class GalaBenchmarkDecision:
             export_root=self.export_root,
         )
         if family == "detection":
-            if len(frame) < 5 or frame.shape[1] < 2:
-                raise ValueError("metric export has insufficient samples for FC-ADL")
-            window_size = max(5, min(15, len(frame) // 3))
-            result = FCADLDetector().detect_dataframe(
-                frame, config=FCADLConfig(window_size=window_size)
-            )
-            has_anomaly = result.has_anomaly or self._coverage(snapshot).status == "ok"
+            has_anomaly = fcadl_detects(frame) or self._coverage(snapshot).status == "ok"
             return BenchmarkAction("submit", args=("Yes" if has_anomaly else "No",))
 
         ranking = self._rank(snapshot)

@@ -128,9 +128,9 @@ def test_iot_demo_narratives_have_a_full_vietnamese_explanation(catalog, scenari
     assert scenario.simulator_scenario is not None
 
 
-def test_iot_demo_suite_has_exactly_the_six_planned_scenarios(catalog):
+def test_iot_demo_suite_includes_both_predictive_scenarios(catalog):
     scenario_ids = {scenario.scenario_id for scenario in catalog.list_scenarios("iot-demo")}
-    assert scenario_ids == set(IOT_DEMO_IDS)
+    assert scenario_ids == set(IOT_DEMO_IDS) | {"thermal_forecast_prevention", "ups_forecast_prevention"}
 
 
 # ---------------------------------------------------------------------------
@@ -157,22 +157,11 @@ def test_collector_gap_target_kind_is_not_node_resolvable_by_design(catalog, top
 
 
 @pytest.mark.parametrize("scenario_id", ["water_level_rise", "sensor_sample_stuck"])
-def test_passive_sensor_targets_are_not_resolved_by_resolve_iot_target(catalog, topology, scenario_id):
-    """``resolve_iot_target`` (``lab/readiness.py``, out of Task 6's scope) requires
-    every device-kind target to have at least one allowed recovery action, so
-    it never resolves to a purely observational sensor (water_level/
-    temperature_humidity both ship with ``allowed_actions: []`` -- there is
-    nothing for an operator to reboot/reset; recovery is "the environment
-    changes back" or "clear the simulated fault profile", not a field
-    action). This is documented current behaviour, not a bug Task 6 can fix
-    without touching readiness.py: a later task's runner must resolve these
-    two scenarios' nodes some other way (e.g. node_id-only, bypassing the
-    action-capability filter) before they can actually run end to end."""
-
+def test_passive_sensor_targets_resolve_for_simulator_recovery(catalog, topology, scenario_id):
     scenario = catalog.get_scenario("iot-demo", scenario_id)
     node = topology.node(scenario.target_ref.node_id)
     assert node.type_spec.allowed_actions == ()
-    assert resolve_iot_target(scenario, topology) is None
+    assert resolve_iot_target(scenario, topology) == node.id
 
 
 def test_camera_stream_hang_target_device_supports_the_recovery_action(catalog, topology):

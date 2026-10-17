@@ -13,7 +13,7 @@ from aiops_its.detection.smart.schema import (
     SMART_MONITOR_STATE_COLLECTION,
 )
 from aiops_its.lab.domain import PredictionEvidence
-from aiops_its.lab.models import LabRun
+from aiops_its.lab.models import LabRun, LabRunState
 from aiops_its.platform_kernel.config import settings
 from aiops_its.telemetry.prometheus import PrometheusClient, PrometheusQueryError
 
@@ -65,8 +65,8 @@ async def collect_prediction_evidence(
     """
     current_time = now or datetime.now(timezone.utc)
 
-    # 1. If run already has preserved prediction evidence, return it
-    if run.prediction_evidence is not None:
+    # Keep evidence current while observing; preserve the alert-time snapshot during recovery.
+    if run.prediction_evidence is not None and run.state is not LabRunState.OBSERVING:
         if isinstance(run.prediction_evidence, PredictionEvidence):
             return run.prediction_evidence
         if isinstance(run.prediction_evidence, dict):

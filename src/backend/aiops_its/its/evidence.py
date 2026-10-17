@@ -27,16 +27,56 @@ logger = get_logger("aiops_its.its.evidence")
 TEMPLATE_ID = "its_topology_context"
 
 
-def most_upstream_failure(topology: Topology, node_id: str, live: LiveFieldState) -> tuple[str, str] | None:
-    """Farthest-upstream observed failure on the node's dependency path."""
-    failing = [
-        (topology.depth(candidate), candidate, reason)
-        for candidate in [node_id, *topology.ancestors(node_id)]
-        if (reason := live.is_failing(topology, candidate))
+# A common cause is inferred only when most of a node's devices fail together; the
+# 3-device / 80% floor keeps one or two coincident device faults from implicating a parent.
+COMMON_CAUSE_MIN_DEVICES = 3
+COMMON_CAUSE_MIN_SHARE = 0.8
+HEALTH_METRIC = {"cabinet": "its_cabinet_power_supply_ok", "switch": "its_switch_up", "uplink": "its_uplink_up"}
+
+
+def inferred_common_cause(topology: Topology, node_id: str, live: LiveFieldState) -> tuple[int, str] | None:
+    """(tier, reason) when ``node_id``'s observed devices are mostly down together.
+
+    Tier 1: the node's own health metric is missing (it cannot report). Tier 2: it reports
+    healthy, so the shared cause sits at it without it being down (e.g. a PoE budget).
+    A device whose loss is explained by an observed failure outside this node's subtree
+    (e.g. the site uplink for a cabinet) does not count.
+    """
+    node = topology.node(node_id)
+    if node.kind not in HEALTH_METRIC:
+        return None
+    subtree = {node_id, *topology.descendants(node_id)}
+    observed = [
+        device for device in topology.descendants(node_id)
+        if topology.node(device).kind == "device" and live.value(device, "its_device_up") is not None
     ]
+    down = [
+        device for device in observed
+        if live.value(device, "its_device_up") == 0
+        and not any(a not in subtree and live.is_failing(topology, a) for a in topology.ancestors(device))
+    ]
+    if len(down) < COMMON_CAUSE_MIN_DEVICES or len(down) < COMMON_CAUSE_MIN_SHARE * len(observed):
+        return None
+    if live.value(node_id, HEALTH_METRIC[node.kind]) is None:
+        return 1, f"inferred: no {node.kind} telemetry, {len(down)}/{len(observed)} downstream devices unreachable"
+    return 2, f"inferred: {len(down)}/{len(observed)} downstream devices unreachable together while {node.kind} reports up"
+
+
+def most_upstream_failure(topology: Topology, node_id: str, live: LiveFieldState) -> tuple[str, str] | None:
+    """Farthest-upstream failure on the node's dependency path.
+
+    Observed failures win ties over inferred common causes at the same depth.
+    """
+    failing = []
+    for candidate in [node_id, *topology.ancestors(node_id)]:
+        if reason := live.is_failing(topology, candidate):
+            failing.append((topology.depth(candidate), 0, candidate, reason))
+        elif inferred := inferred_common_cause(topology, candidate, live):
+            tier, reason = inferred
+            failing.append((topology.depth(candidate), tier, candidate, reason))
     if not failing:
         return None
-    _, candidate, reason = min(failing)
+    _, _, candidate, reason = min(failing)
     return candidate, reason
 
 

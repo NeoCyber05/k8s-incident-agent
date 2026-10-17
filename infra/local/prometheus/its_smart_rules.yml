@@ -11,11 +11,9 @@
 # aiops_its.detection.smart.repository.MonitorIdentity is keyed on -- never
 # a partial join that could match the wrong entity.
 #
-# Default posture is shadow (config/its_smart_monitors.yaml: mode: shadow
-# for all three enabled monitors): smart_monitor_alarm_active stays 0 while
-# shadow, so these alerts correctly do not fire on real shadow-mode data
-# yet. That is expected; promtool's synthetic metric values below exercise
-# the alert *expressions* without touching real monitor mode.
+# Shadow monitors keep smart_monitor_alarm_active at 0. The simulator thermal
+# forecast is explicitly in alert mode for ITS Demo; other monitors remain
+# shadow. Promtool fixtures exercise expressions without changing monitor mode.
 #
 # No alert here adds its own cumulative "for:" duration on top of the
 # worker's own persistence -- the worker already requires

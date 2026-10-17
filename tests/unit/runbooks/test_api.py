@@ -173,6 +173,73 @@ def test_delete_not_found(client):
     assert response.status_code == 404
 
 
+def test_update_content_preserves_metadata_and_filename(client, tmp_path):
+    path = _seed(tmp_path, "hand-named.md", VALID_MD.replace("title:", "custom_field: keep-me\ntitle:"))
+    original = path.read_text(encoding="utf-8")
+    old = client.get(f"{BASE}/rb-test-crash", headers=AUTH).json()
+    response = client.patch(f"{BASE}/rb-test-crash", headers=AUTH, json={
+        "content": "## Các bước\n\n1. Kiểm tra kết nối.", "expected_content": old["content"],
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()["title"] == "Crash Loop Test"
+    assert response.json()["content"] == "## Các bước\n\n1. Kiểm tra kết nối."
+    assert path.read_text(encoding="utf-8").split("## Các bước")[0] == original.split("## Steps")[0]
+    assert len(list(tmp_path.glob("*.md"))) == 1
+    assert client.get(f"{BASE}/rb-test-crash", headers=AUTH).json()["content"] == response.json()["content"]
+
+
+@pytest.mark.parametrize("content", ["", "  \n", "x" * (256 * 1024 + 1)], ids=["empty", "blank", "oversized"])
+def test_update_rejects_invalid_content_without_changing_file(client, tmp_path, content):
+    path = _seed(tmp_path, "rb.md", VALID_MD)
+    original = path.read_bytes()
+    old = client.get(f"{BASE}/rb-test-crash", headers=AUTH).json()["content"]
+    response = client.patch(f"{BASE}/rb-test-crash", headers=AUTH, json={"content": content, "expected_content": old})
+    assert response.status_code == 422
+    assert path.read_bytes() == original
+
+
+def test_update_rejects_stale_content(client, tmp_path):
+    path = _seed(tmp_path, "rb.md", VALID_MD)
+    response = client.patch(f"{BASE}/rb-test-crash", headers=AUTH, json={"content": "New steps", "expected_content": "Old version"})
+    assert response.status_code == 409
+    assert path.read_text(encoding="utf-8") == VALID_MD
+
+
+def test_update_requires_admin_token(client, tmp_path):
+    path = _seed(tmp_path, "rb.md", VALID_MD)
+    assert client.patch(f"{BASE}/rb-test-crash", json={"content": "New steps", "expected_content": ""}).status_code == 401
+    assert path.read_text(encoding="utf-8") == VALID_MD
+
+
+def test_update_missing_runbook(client):
+    assert client.patch(f"{BASE}/missing", headers=AUTH, json={"content": "Steps", "expected_content": ""}).status_code == 404
+
+
+def test_update_plain_markdown_keeps_identity(client, tmp_path):
+    _seed(tmp_path, "plain_steps.md", "Original steps")
+    response = client.patch(f"{BASE}/plain_steps", headers=AUTH, json={
+        "content": "---\nid: another-id\n---\nSteps", "expected_content": "Original steps",
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()["id"] == "plain_steps"
+    assert response.json()["title"] == "Plain Steps"
+    assert response.json()["content"] == "---\nid: another-id\n---\nSteps"
+
+
+def test_update_failed_replace_preserves_original(client, tmp_path, monkeypatch):
+    path = _seed(tmp_path, "rb.md", VALID_MD)
+    old = client.get(f"{BASE}/rb-test-crash", headers=AUTH).json()["content"]
+
+    def fail_replace(*args):
+        raise OSError("disk unavailable")
+
+    monkeypatch.setattr(Path, "replace", fail_replace)
+    with pytest.raises(OSError, match="disk unavailable"):
+        client.patch(f"{BASE}/rb-test-crash", headers=AUTH, json={"content": "New steps", "expected_content": old})
+    assert path.read_text(encoding="utf-8") == VALID_MD
+    assert list(tmp_path.iterdir()) == [path]
+
+
 def test_upload_path_traversal_id_stays_inside_directory(client, tmp_path):
     traversal_md = VALID_MD.replace("id: rb-test-crash", "id: ../../evil")
     response = client.post(

@@ -105,7 +105,10 @@ export async function recoverLabRun(runId: string): Promise<LabRun> {
 
 export async function cancelLabRun(runId: string): Promise<LabRun> {
   const res = await fetch(`${API_BASE}/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST' });
-  if (!res.ok) throw new Error(`Failed to cancel lab run: ${res.statusText}`);
+  if (!res.ok) {
+    const errorData = await res.json().catch(() => null);
+    throw new Error(`Không dừng được mô phỏng: ${errorData?.detail || res.statusText}`);
+  }
   return res.json();
 }
 

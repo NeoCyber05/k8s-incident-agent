@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { forecastState, topologyFixture } from '../livemap/fixtures';
@@ -56,11 +56,35 @@ describe('ItsFieldOverview', () => {
   it('shows empty copy when nothing needs attention', () => {
     renderOverview({ state: { observed_at: '2026-09-28T08:00:05Z', available: true, nodes: {} }, topology: topologyFixture.filter((n) => n.kind !== 'device' && n.kind !== 'cabinet') });
     expect(screen.getByText('Chưa có dự báo bất thường.')).toBeInTheDocument();
-    expect(screen.getByText('Tất cả thiết bị hoạt động bình thường.')).toBeInTheDocument();
+    expect(screen.getByText('Chưa có thiết bị cần chú ý trong dữ liệu hiện tại.')).toBeInTheDocument();
   });
 
   it('reports missing field telemetry', () => {
     renderOverview({ state: { observed_at: '2026-09-28T08:00:05Z', available: false, nodes: {} } });
     expect(screen.getByRole('status')).toHaveTextContent('Chưa có telemetry hiện trường');
+  });
+
+  it('opens only the selected intersection with device metrics, reasons and map links', () => {
+    renderOverview();
+    const trigger = screen.getByRole('button', { name: 'Xem nút giao Ngã Tư Vọng' });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const detail = screen.getByRole('complementary', { name: 'Chi tiết nút giao Ngã Tư Vọng' });
+    expect(within(detail).getByRole('link', { name: 'CAM-03' })).toHaveAttribute('href', '/map?node=CAM-03');
+    expect(within(detail).queryByRole('link', { name: 'CAM-01' })).not.toBeInTheDocument();
+    expect(within(detail).getByText('Quạt tản nhiệt ngừng quay')).toBeInTheDocument();
+    expect(within(detail).getByText('its_cabinet_temperature_celsius')).toBeInTheDocument();
+    expect(within(detail).getByRole('link', { name: 'Mở trên bản đồ ITS' })).toHaveAttribute('href', '/map?node=nga-tu-vong');
+    fireEvent.click(within(detail).getByRole('button', { name: 'Đóng chi tiết' }));
+    expect(trigger).toHaveFocus();
+  });
+
+  it('keeps missing device states unknown in the intersection detail', () => {
+    renderOverview({ state: { ...forecastState, nodes: {} } });
+    fireEvent.click(screen.getByRole('button', { name: 'Xem nút giao Ngã Tư Vọng' }));
+    const detail = screen.getByRole('complementary', { name: 'Chi tiết nút giao Ngã Tư Vọng' });
+    expect(within(detail).getAllByText('Chưa rõ')).toHaveLength(2);
+    expect(within(detail).queryByText('Hoạt động')).not.toBeInTheDocument();
+    expect(screen.queryByText('Tất cả thiết bị hoạt động bình thường.')).not.toBeInTheDocument();
   });
 });

@@ -131,6 +131,10 @@ def collection_specs() -> tuple[CollectionSpec, ...]:
             name=CHAT_SESSIONS_COLLECTION,
             indexes=(
                 IndexSpec(
+                    keys=(("kind", 1), ("status", 1), ("incident_assistant_checked_at", 1), ("_id", 1)),
+                    name="ix_chat_sessions_incident_assistant_due",
+                ),
+                IndexSpec(
                     keys=(("incident_id", 1),),
                     name="uq_chat_sessions_incident_id",
                     unique=True,

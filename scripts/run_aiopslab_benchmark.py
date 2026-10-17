@@ -58,7 +58,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--engine",
-        choices=["gala_plus", "llm", "fcadl", "stub"],
+        choices=["gala_plus", "llm", "fcadl", "prometheus", "static", "stub"],
         default="gala_plus",
         help="Decision engine to use (default: gala_plus)",
     )

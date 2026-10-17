@@ -1,4 +1,4 @@
-"""In-memory Prometheus stand-in for the offline benchmark.
+"""In-memory Prometheus stand-in fed by the simulator and production exporter.
 
 Simulator snapshots go through the production exporter
 (``FieldMetricsCollector``) so series names and labels are exactly what

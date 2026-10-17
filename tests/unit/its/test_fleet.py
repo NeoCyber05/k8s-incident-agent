@@ -85,32 +85,6 @@ def test_deleted_persisted_device_is_not_regenerated():
     assert device not in merge_iot_seed(edited,expand_fleet(compact(),'small'),city)['devices']
 
 
-def test_city_rejects_competing_roots_without_independent_switch_branches():
-    from aiops_its.benchmarks.its.catalog import BenchmarkConfigError, load_benchmark_config, select_cases
-
-    # City inventory intentionally has one switch per generated site. Never
-    # replace the independent competing fault by its own upstream outage.
-    with pytest.raises(BenchmarkConfigError, match='separate switch branches'):
-        select_cases(load_benchmark_config(), load_topology(default_topology_path()), 'iot')
-
-
-def test_independent_branch_fixture_generates_300_distinct_legacy_cases():
-    from aiops_its.benchmarks.its.catalog import load_benchmark_config, select_cases
-    from aiops_its.benchmarks.its.iot import intervention_fingerprint
-    from aiops_its.benchmarks.its.iot2 import iot2_topology
-    topology = iot2_topology()
-    selection = select_cases(load_benchmark_config(), topology, 'iot')
-    assert len({intervention_fingerprint(case) for case in selection.cases}) == 300
-    assert selection.repeats == 1
-    assert Counter(case.difficulty for case in selection.cases) == {'easy':60,'medium':90,'hard':150}
-    again = select_cases(load_benchmark_config(), topology, 'iot')
-    assert selection.cases == again.cases
-    same_site = [case for case in selection.cases
-                 if '/upstream_plus_independent_sensor/' in case.case_id and len({root.site for root in case.roots}) == 1]
-    assert len(same_site) == 15
-    assert all(case.roots[0].node not in topology.ancestors(case.roots[1].node) for case in same_site)
-
-
 @pytest.mark.asyncio
 async def test_persisted_document_read_never_expands():
     from aiops_its.its.inventory.service import InventoryService

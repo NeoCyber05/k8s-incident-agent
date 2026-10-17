@@ -8,7 +8,6 @@ from aiops_its.benchmarks.its.catalog import (
     lab_twin_topology,
     load_benchmark_config,
     named_cases,
-    twin_cases,
 )
 from aiops_its.its.simulator.scenarios import default_scenarios_path, load_scenarios
 from aiops_its.its.topology import default_topology_path, load_topology
@@ -64,15 +63,12 @@ def test_lab_twin_topology_is_simulated(config):
     assert twin.sites_by_source("simulator") == ["lab-vdt"]
 
 
-def test_hardware_and_twin_cases(config):
+def test_hardware_cases(config):
     twin = lab_twin_topology(config)
     hw = {case.case_id: case for case in hardware_cases(config, twin, ["rtsp_hang", "grid_loss"])}
     assert set(hw) == {"hw/rtsp_hang", "hw/grid_loss"}
     assert hw["hw/rtsp_hang"].injection.method == "mqtt"
     assert hw["hw/grid_loss"].injection.method == "manual"
-    twins = {case.case_id: case for case in twin_cases(config, twin)}
-    assert "twin/tsc_hang" in twins and twins["twin/tsc_hang"].injection is None
-    assert twins["twin/tsc_hang"].remediation.action == "work_order"
 
 
 def test_unknown_hardware_case_is_rejected(config):

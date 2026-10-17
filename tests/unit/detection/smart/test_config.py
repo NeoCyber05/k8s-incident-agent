@@ -314,7 +314,23 @@ def test_repo_its_smart_monitors_config_loads():
     assert storage.enabled is False
     assert storage.activation_reason == "missing_storage_telemetry"
 
-    shadow_monitors = [s for s in specs if s.monitor_id != storage.monitor_id]
+    thermal = next(s for s in specs if s.monitor_id == "cabinet-thermal-forecast")
+    assert thermal.mode == "alert"
+    shadow_monitors = [s for s in specs if s.monitor_id not in {storage.monitor_id, thermal.monitor_id}]
     assert shadow_monitors, "expected at least one non-storage monitor"
     assert all(s.mode == "shadow" for s in shadow_monitors)
     assert all(s.enabled for s in shadow_monitors)
+
+
+def test_repo_aiopslab_smart_monitors_config_loads():
+    repo_root = Path(__file__).resolve().parents[4]
+    config_path = repo_root / "config" / "aiopslab_smart_monitors.yaml"
+    specs = load_monitors(config_path)
+    assert len(specs) == 3
+    kinds = {s.kind for s in specs}
+    assert kinds == {"anomaly", "forecast", "outlier"}
+
+    memory_forecast = next(s for s in specs if isinstance(s, ForecastSpec))
+    assert memory_forecast.metric_family == "memory"
+    assert memory_forecast.limit == 1073741824.0
+

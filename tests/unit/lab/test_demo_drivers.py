@@ -127,10 +127,10 @@ def test_resolve_iot_target_matches_metric_capability() -> None:
     assert resolve_iot_target(scenario, topology) == "CAM-01"
 
 
-def test_resolve_iot_target_rejects_device_with_no_allowed_actions() -> None:
+def test_resolve_iot_target_accepts_passive_simulator_sensor() -> None:
     topology = _topology()
     scenario = _iot_scenario(TargetRef(kind="device", device_type="sensor_readonly"))
-    assert resolve_iot_target(scenario, topology) is None
+    assert resolve_iot_target(scenario, topology) == "SENSOR-RO-01"
 
 
 def test_resolve_iot_target_rejects_real_hardware_backed_site() -> None:
@@ -492,7 +492,7 @@ async def test_iot_driver_release_rejects_when_snapshot_not_normal(monkeypatch: 
         async def release(self, run_id: str, generation: str) -> None:
             raise AssertionError("release must not be called before a normal snapshot is observed")
 
-    async def _not_normal(run, *, prometheus_client=None, now=None):
+    async def _not_normal(run, *, prometheus_client=None, now=None, topology=None):
         return ObservationSnapshot(
             captured_at=datetime(2026, 1, 1, tzinfo=timezone.utc), samples=(), complete=False, normal=False
         )

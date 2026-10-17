@@ -119,9 +119,27 @@ describe('sessionApi', () => {
 
     await fetchSessionEvents('session-1', 5);
     expect(mockFetch).toHaveBeenCalledWith(
-      '/api/v1/chat/sessions/session-1/events?after_sequence=5',
+      '/api/v1/chat/sessions/session-1/events?after_sequence=5&limit=100',
       expect.anything(),
     );
+  });
+
+  it('loads proactive updates and approval transitions after the first 100 events', async () => {
+    const history = Array.from({ length: 100 }, (_, index) => ({
+      id: `event-${index + 1}`, session_id: 'session-1', sequence: index + 1,
+      type: 'agent_message', payload: { content: `Message ${index + 1}` },
+      actor_source: 'AGENT', actor_id: 'rca', created_at: '',
+    }));
+    const update = { ...history[0], id: 'event-101', sequence: 101,
+      type: 'action_proposed', payload: { action_id: 'a-1', state: 'approved' } };
+    const mockFetch = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => history })
+      .mockResolvedValueOnce({ ok: true, json: async () => [update] });
+    vi.stubGlobal('fetch', mockFetch);
+
+    expect(await fetchSessionEvents('session-1')).toEqual([...history, update]);
+    expect(mockFetch).toHaveBeenNthCalledWith(2,
+      '/api/v1/chat/sessions/session-1/events?after_sequence=100&limit=100', expect.anything());
   });
 
   it('calls updateSessionScope, archiveSession, and activateSession', async () => {

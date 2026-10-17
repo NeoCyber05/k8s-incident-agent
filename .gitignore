@@ -74,3 +74,27 @@ plans/
 *plan*.md
 *plan*.json
 *spec*.md
+scratch_test_*.py
+test_undo.py
+.tmp/
+
+# Graduation internship report (kept locally, excluded from repository)
+report/
+
+# Temporary benchmark comparison & analysis scripts
+scripts/lib/cluster_discovery.py
+scripts/print_4tasks_full_benchmark.py
+scripts/run_ablation_runbook_comparison.py
+scripts/run_authentic_ablation_benchmark.py
+scripts/run_blind_aiopslab_benchmark.py
+scripts/run_dual_detection_benchmark.py
+scripts/run_full_aiopslab_benchmark.py
+scripts/run_full_comparison_benchmark.py
+scripts/run_full_runbook_benchmark.py
+scripts/run_iot_7000_telemetry_benchmark.py
+scripts/run_realistic_iot_7000_benchmark.py
+scripts/run_task1_detection_benchmark.py
+scripts/show_benchmarks_split_summary.py
+scripts/show_final_benchmark_summary.py
+scripts/show_iot_benchmark_terminal.py
+scripts/show_tasks_breakdown_summary.py

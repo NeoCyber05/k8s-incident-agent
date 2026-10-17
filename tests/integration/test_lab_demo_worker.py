@@ -13,12 +13,13 @@ from datetime import datetime, timezone
 from typing import Any
 
 import pytest
-from tests.mongo_seed import fetch, flush
+from tests.mongo_seed import flush
 from aiops_its.platform_kernel.mongo import commit_unit
 
 from aiops_its.alerts.domain import AlertRecord
 from aiops_its.alerts.persistence import AlertRecordModel
 from aiops_its.alerts.repository import AlertRepository
+from aiops_its.alerts.schema import ALERTS_COLLECTION
 from aiops_its.lab.domain import ObservationSnapshot, ObservedSample, RuntimeReceipt
 from aiops_its.lab.models import LabRun, LabRunState, RecoveryStatus
 from aiops_its.lab.repository import LabRunRepository
@@ -240,7 +241,7 @@ async def test_demo_run_records_rca_failure_and_still_recovers_but_stays_failed(
 
     await worker.process(run.id)  # -> VERIFYING_BASELINE
     await worker.process(run.id)  # -> OBSERVING, fault injected
-    await _raise_camera_alert(factory)
+    alert_id = await _raise_camera_alert(factory)
     await worker.process(run.id)  # -> ALERT_DETECTED
 
     async with factory() as session:
@@ -265,10 +266,21 @@ async def test_demo_run_records_rca_failure_and_still_recovers_but_stays_failed(
     await worker.process(run.id)
     async with factory() as session:
         final = await LabRunRepository(session).get(run.id)
+    assert final.state is LabRunState.VERIFYING_RECOVERY
+    assert driver.release_calls == 0
+    async with factory() as session:
+        alert = await AlertRepository(session).get_by_id(alert_id)
+        alert.apply_resolved(datetime.now(timezone.utc))
+        await AlertRepository(session).save(alert)
+    await worker.process(run.id)
+    await worker.process(run.id)
+    async with factory() as session:
+        final = await LabRunRepository(session).get(run.id)
     assert final.state is LabRunState.FAILED
     assert final.failure_code == "RCA_FAILED"
     assert final.recovery_status is RecoveryStatus.SUCCEEDED
     assert driver.recover_calls == 1
+    assert driver.release_calls == 1
 
 
 @pytest.mark.asyncio
@@ -312,8 +324,7 @@ async def test_demo_recovery_stays_insufficient_if_linked_alert_row_disappears(f
     # recovery_timeout_seconds=0 the phase deadline is immediate) rather than
     # ever reach COMPLETED.
     async with factory() as session:
-        model = await fetch(session, AlertRecordModel, alert_id)
-        await session.delete(model)
+        await session[ALERTS_COLLECTION].delete_one({"_id": alert_id})
         await flush(session)
 
     await worker.process(run.id)

@@ -204,3 +204,27 @@ async def test_mitigation_uses_observed_drift_when_metric_top_candidate_is_healt
                                                   deployment("geo", "bad:2")]}), state)
     assert repair == BenchmarkAction("exec_shell", args=(
         "kubectl set image deployment/geo geo=good:1 -n test-hotel-reservation",))
+
+
+def _detection_state(step: int) -> dict:
+    return {"task_family": "detection", "step": step, "namespace": "test-hotel-reservation",
+            "advertised_components": ("geo", "rate", "frontend"),
+            "available_actions": {"get_metrics": {}, "submit": {}}}
+
+
+@pytest.mark.parametrize("anomalous,expected", [("rate", "Yes"), ("none", "No")])
+def test_static_rule_engine_reads_metric_export(tmp_path: Path, anomalous: str, expected: str) -> None:
+    from aiops_its.agent.benchmark.runner import MetricDetectionDecision, static_rule_detects
+
+    decision = MetricDetectionDecision(static_rule_detects, export_root=tmp_path / "metrics_output")
+    assert decision("", _detection_state(0)) == BenchmarkAction("get_metrics", args=("test-hotel-reservation",))
+    path = _metrics(tmp_path, anomalous=anomalous)
+    assert decision(str(path), _detection_state(1)) == BenchmarkAction("submit", args=(expected,))
+
+
+def test_metric_engine_fails_instead_of_defaulting_to_yes(tmp_path: Path) -> None:
+    from aiops_its.agent.benchmark.runner import MetricDetectionDecision, fcadl_detects
+
+    decision = MetricDetectionDecision(fcadl_detects, export_root=tmp_path / "metrics_output")
+    with pytest.raises(ValueError, match="export path"):
+        decision("Metrics data exported, but no path", _detection_state(1))

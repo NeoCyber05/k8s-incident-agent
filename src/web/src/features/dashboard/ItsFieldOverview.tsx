@@ -1,6 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { ArrowUpRight, MapPin } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { StatePanel } from '../../components/StatePanel';
+import { PeekPanel } from '../../components/PeekPanel';
 import { FORECAST_LABEL, HEALTH_LABEL, formatEta } from '../livemap/model';
 import type { ItsFieldStateResponse, ItsHealth, ItsTopologyNode } from '../livemap/types';
 import {
@@ -21,6 +23,7 @@ interface ItsFieldOverviewProps {
 }
 
 export const ItsFieldOverview: React.FC<ItsFieldOverviewProps> = ({ topology, state }) => {
+  const [selectedSite, setSelectedSite] = useState<string | null>(null);
   if (!state.available) {
     return (
       <StatePanel
@@ -39,6 +42,7 @@ export const ItsFieldOverview: React.FC<ItsFieldOverviewProps> = ({ topology, st
   const sites = groupBySite(assets, nodes, topology);
   const forecasts = topForecasts(assets, nodes, 6);
   const attention = attentionList(assets, nodes, 8);
+  const site = sites.find(row => row.key === selectedSite);
 
   return (
     <div className="its-overview">
@@ -78,17 +82,23 @@ export const ItsFieldOverview: React.FC<ItsFieldOverviewProps> = ({ topology, st
           </ul>
         </section>
 
-        <section className="its-card" aria-label="Theo nút giao">
-          <h3>Theo nút giao <span>{sites.length}</span></h3>
+        <section className="its-card its-sites-card" aria-label="Theo nút giao">
+          <h3>Theo nút giao <span>{sites.length} nút giao</span></h3>
           {sites.length === 0 ? (
             <p className="its-empty">Chưa khai báo nút giao.</p>
           ) : (
-            <ul className="its-rows">
-              {sites.map((row) => (
+            <ul className="its-site-grid">
+              {[...sites].sort((a, b) => b.problem - a.problem).map((row) => (
                 <li key={row.key}>
-                  <span className="its-row-label">{row.label}</span>
-                  <span className="its-row-value" data-problem={row.problem > 0 || undefined}>{row.problem}/{row.total} lỗi</span>
-                  <span className="its-row-score">{row.avgScore ?? 'Chưa có điểm'}</span>
+                  <button type="button" className="its-site-tile" onClick={() => setSelectedSite(row.key)} aria-label={`Xem nút giao ${row.label}`}
+                    aria-expanded={selectedSite === row.key} data-problem={row.problem > 0 || undefined}>
+                    <span className="its-site-title"><MapPin size={14} />{row.label}<ArrowUpRight size={12} /></span>
+                    <span className="its-site-cells" aria-hidden="true">{HEALTH_ORDER.map(health => {
+                      const count = assets.filter(asset => asset.site === row.key && (nodes[asset.id]?.health ?? 'unknown') === health).length;
+                      return count > 0 ? <span key={health} data-health={health} style={{ flexGrow: count }} /> : null;
+                    })}</span>
+                    <span className="its-site-summary"><span>{row.total} thiết bị · {row.problem} lỗi</span><strong>{row.avgScore == null ? 'Chưa có điểm' : `${row.avgScore}/100`}</strong></span>
+                  </button>
                 </li>
               ))}
             </ul>
@@ -118,7 +128,7 @@ export const ItsFieldOverview: React.FC<ItsFieldOverviewProps> = ({ topology, st
         <section className="its-card" aria-label="Thiết bị cần chú ý">
           <h3>Thiết bị cần chú ý <span>{attention.length}</span></h3>
           {attention.length === 0 ? (
-            <p className="its-empty">Tất cả thiết bị hoạt động bình thường.</p>
+            <p className="its-empty">Chưa có thiết bị cần chú ý trong dữ liệu hiện tại.</p>
           ) : (
             <ul className="its-list">
               {attention.map((row) => (
@@ -135,6 +145,24 @@ export const ItsFieldOverview: React.FC<ItsFieldOverviewProps> = ({ topology, st
           )}
         </section>
       </div>
+      <PeekPanel open={site !== undefined} onClose={() => setSelectedSite(null)} title={site?.label} eyebrow="Nút giao"
+        ariaLabel={`Chi tiết nút giao ${site?.label ?? ''}`} focusKey={selectedSite ?? ''} scrollKey={selectedSite ?? ''}>
+        {site && <>
+          <p className="dashboard-detail-caption">{site.total} thiết bị · {site.problem} cần kiểm tra · Quan sát lúc {new Date(state.observed_at).toLocaleString('vi-VN')}</p>
+          <ul className="its-site-devices">{assets.filter(asset => asset.site === site.key).map(asset => {
+            const node = nodes[asset.id];
+            return <li key={asset.id}><div><Link to={`/map?node=${encodeURIComponent(asset.id)}`}>{asset.display_name ?? asset.id}<ArrowUpRight size={12} /></Link>
+              <span className="its-tag" data-health={node?.health ?? 'unknown'}>{HEALTH_LABEL[node?.health ?? 'unknown']}</span></div>
+              {node?.reasons.map(reason => <p key={reason}>{reason}</p>)}
+              {node && Object.keys(node.metrics).length > 0 && <dl>{Object.entries(node.metrics).map(([key, value]) => {
+                const spec = asset.type?.metrics.find(metric => metric.key === key);
+                return <div key={key}><dt>{spec?.label_vi ?? key}</dt><dd>{Number.isFinite(value) ? `${value.toLocaleString('vi-VN', { maximumFractionDigits: 2 })}${spec?.unit ? ` ${spec.unit}` : ''}` : 'Chưa có dữ liệu'}</dd></div>;
+              })}</dl>}
+            </li>;
+          })}</ul>
+          <Link className="button" to={`/map?node=${encodeURIComponent(site.key)}`}><MapPin size={14} />Mở trên bản đồ ITS</Link>
+        </>}
+      </PeekPanel>
     </div>
   );
 };

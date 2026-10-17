@@ -8,7 +8,7 @@ import math
 import statistics
 from typing import Any
 
-from aiops_its.benchmarks.its.models import AIOPS, AIOPS_LLM, BASELINE, BenchmarkCase, LlmUsage, RunResult, SystemVerdict
+from aiops_its.benchmarks.its.models import AIOPS_LLM, BASELINE, BenchmarkCase, LlmUsage, RunResult, SystemVerdict
 
 Score = dict[str, Any]  # {"value": float | None, "n": int, "std": float | None}
 
@@ -289,33 +289,7 @@ def aggregate(
         "by_category": _grouped(runs, systems, lambda run: run.case.category),
         "by_difficulty": _grouped(runs, systems, lambda run: run.case.difficulty),
         "by_observation_kind": _grouped(runs, systems, lambda run: run.case.observation_kind),
-        "hardware_pairs": hardware_pairs(runs),
         "invalid": _listing(runs, "invalid"),
         "skipped": _listing(runs, "skipped"),
     }
 
-
-def _pair_side(runs: Sequence[RunResult]) -> dict[str, Any]:
-    summary = system_summary(runs, AIOPS)
-    return {
-        "runs": summary["runs"],
-        "top1": summary["top1"]["value"],
-        "notifications": summary["notifications"],
-        "mttd": summary["mttd"]["mean"],
-        "mttr": operations_summary(runs, {})["mttr"]["mean"],
-    }
-
-
-def hardware_pairs(runs: Sequence[RunResult]) -> list[dict[str, Any]]:
-    """Each hw/<name> case next to its offline twin/<name> (sim vs real)."""
-    real: dict[str, list[RunResult]] = {}
-    twins: dict[str, list[RunResult]] = {}
-    for run in valid_runs(runs):
-        if run.case.source == "hardware":
-            real.setdefault(run.case.case_id.split("/", 1)[1], []).append(run)
-        elif run.case.source == "twin" and run.case.twin_of:
-            twins.setdefault(run.case.twin_of, []).append(run)
-    return [
-        {"case": name, "real": _pair_side(real[name]), "twin": _pair_side(twins[name])}
-        for name in sorted(set(real) & set(twins))
-    ]

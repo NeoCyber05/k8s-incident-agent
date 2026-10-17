@@ -130,6 +130,24 @@ describe('AssistantPage', () => {
     expect(screen.getByRole('button', { name: /dịch vụ có mức sử dụng cpu/i })).toBeInTheDocument();
   });
 
+  it('receives proactive analysis in an already open session without sending a message', async () => {
+    vi.mocked(sessionApi.fetchSession).mockResolvedValue({
+      id: 'session-1', kind: 'INCIDENT', status: 'ACTIVE', title: 'CB-01',
+      scope: { type: 'SYSTEM' }, has_operator_activity: false, last_activity_at: '',
+    });
+    vi.mocked(sessionApi.fetchSessionEvents).mockResolvedValueOnce([]).mockResolvedValue([
+      {
+        id: 'proactive-1', session_id: 'session-1', sequence: 1, type: 'agent_message',
+        payload: { content: 'CB-01 mất nguồn. Tôi đã bắt đầu điều tra.' },
+        actor_source: 'AGENT', actor_id: 'rca', created_at: '2026-10-17T00:00:00Z',
+      },
+    ]);
+    renderAssistant('/assistant/session-1');
+    expect(await screen.findByText('CB-01 mất nguồn. Tôi đã bắt đầu điều tra.', {}, { timeout: 4_500 })).toBeInTheDocument();
+    expect(sessionApi.streamSession).not.toHaveBeenCalled();
+    expect(screen.getByRole('textbox')).toHaveValue('');
+  });
+
   it('uses operator-facing language instead of implementation terminology', () => {
     renderAssistant();
     expect(screen.getByRole('heading', { name: /phân tích vận hành/i })).toBeInTheDocument();

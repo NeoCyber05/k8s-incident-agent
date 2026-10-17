@@ -50,6 +50,23 @@ async def test_second_run_conflict_raises_simulator_busy(control):
     assert exc_info.value.code == "SIMULATOR_BUSY"
 
 
+async def test_owner_route_reports_recovered_owner_until_release(control):
+    app = create_simulator_app(control.runtime, control=control, token="test-token", run_loop=False)
+    with TestClient(app) as client:
+        assert client.get("/session-owner").status_code == 401
+        headers = {"X-Simulator-Token": "test-token"}
+        assert client.get("/session-owner", headers=headers).json() is None
+        started = client.post("/sessions/owner-run/start", headers=headers,
+                              json={"scenario_name": "rtsp_hang"}).json()
+        generation = {"generation": started["generation"]}
+        client.post("/sessions/owner-run/recover", headers=headers, json=generation)
+        owner = client.get("/session-owner", headers=headers).json()
+        assert owner["run_id"] == "owner-run"
+        assert owner["phase"] == "recovered"
+        assert client.post("/sessions/owner-run/release", headers=headers, json=generation).status_code == 204
+        assert client.get("/session-owner", headers=headers).json() is None
+
+
 async def test_unknown_scenario_is_rejected(control):
     with pytest.raises(SimulatorControlError) as exc_info:
         await control.start("run-a", "does_not_exist", None, 900)
@@ -89,6 +106,15 @@ async def test_release_before_recovery_is_rejected(control):
         await control.release("run-a", receipt.generation)
     assert exc_info.value.code == "SIMULATOR_NOT_RECOVERABLE"
     assert control.owner_run_id == "run-a"
+
+
+async def test_release_retry_cannot_clear_a_new_runs_ownership(control):
+    first = await control.start("run-a", "rtsp_hang", None, 900)
+    await control.recover("run-a", first.generation)
+    await control.release("run-a", first.generation)
+    await control.start("run-b", "rtsp_hang", None, 900)
+    await control.release("run-a", first.generation)
+    assert control.owner_run_id == "run-b"
 
 
 async def test_stale_generation_is_rejected(control):

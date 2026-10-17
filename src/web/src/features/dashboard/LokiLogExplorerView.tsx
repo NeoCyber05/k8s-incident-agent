@@ -2,28 +2,38 @@ import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Filter, RotateCw } from 'lucide-react';
 import { StatePanel } from '../../components/StatePanel';
+import { PeekPanel } from '../../components/PeekPanel';
+import type { TelemetryLogEntry } from '../../api/types';
 import { fetchTelemetryLogs } from './api';
 
 interface LokiLogExplorerViewProps {
   activeServices?: string[];
+  refreshInterval?: number;
+  timeRangeMinutes?: number;
 }
 
 export const LokiLogExplorerView: React.FC<LokiLogExplorerViewProps> = ({
   activeServices = [],
+  refreshInterval = 10000,
+  timeRangeMinutes = 15,
 }) => {
   const [selectedService, setSelectedService] = useState<string>('all');
   const [searchFilter, setSearchFilter] = useState<string>('');
   const [logLimit, setLogLimit] = useState<number>(50);
+  const [selectedLog, setSelectedLog] = useState<TelemetryLogEntry | null>(null);
 
   const logqlQuery =
     selectedService === 'all'
       ? '{service=~".+"}'
-      : `{service="${selectedService}"}`;
+      : `{service=${JSON.stringify(selectedService)}}`;
 
   const { data, isLoading, isFetching, isError, error, refetch } = useQuery({
-    queryKey: ['telemetry', 'logs', logqlQuery, logLimit],
-    queryFn: () => fetchTelemetryLogs({ query: logqlQuery, limit: logLimit }),
-    refetchInterval: 10000,
+    queryKey: ['telemetry', 'logs', logqlQuery, logLimit, timeRangeMinutes],
+    queryFn: () => {
+      const end = Date.now() * 1e6;
+      return fetchTelemetryLogs({ query: logqlQuery, limit: logLimit, start: end - timeRangeMinutes * 60 * 1e9, end });
+    },
+    refetchInterval: refreshInterval || false,
   });
 
   const rawLogs = data?.items || [];
@@ -57,19 +67,19 @@ export const LokiLogExplorerView: React.FC<LokiLogExplorerViewProps> = ({
       <div className="log-stats-bar">
         <div className="log-stat-card">
           <span className="log-stat-label">Tổng số dòng</span>
-          <strong>{rawLogs.length}</strong>
+          <strong>{isLoading || isError ? 'Chưa có dữ liệu' : rawLogs.length}</strong>
         </div>
         <div className="log-stat-card">
           <span className="log-stat-label text-danger">ERROR</span>
-          <strong className="text-danger">{errorCount}</strong>
+          <strong className="text-danger">{isLoading || isError ? 'Chưa có dữ liệu' : errorCount}</strong>
         </div>
         <div className="log-stat-card">
           <span className="log-stat-label text-warning">WARN</span>
-          <strong className="text-warning">{warnCount}</strong>
+          <strong className="text-warning">{isLoading || isError ? 'Chưa có dữ liệu' : warnCount}</strong>
         </div>
         <div className="log-stat-card">
           <span className="log-stat-label">INFO</span>
-          <strong>{infoCount}</strong>
+          <strong>{isLoading || isError ? 'Chưa có dữ liệu' : infoCount}</strong>
         </div>
       </div>
 
@@ -96,6 +106,7 @@ export const LokiLogExplorerView: React.FC<LokiLogExplorerViewProps> = ({
         <div className="loki-search-field">
           <Filter size={13} className="search-icon" />
           <input
+            aria-label="Lọc nhật ký"
             type="search"
             placeholder="Lọc dòng log (ví dụ: error, timeout, 500)…"
             value={searchFilter}
@@ -177,8 +188,11 @@ export const LokiLogExplorerView: React.FC<LokiLogExplorerViewProps> = ({
               });
 
               return (
-                <div
+                <button
+                  type="button"
                   key={idx}
+                  onClick={() => setSelectedLog(item)}
+                  aria-label={`Mở bản ghi ${timeStr}: ${item.line}`}
                   className={`log-line-entry ${
                     isErr ? 'log-level-error' : isWarn ? 'log-level-warn' : 'log-level-info'
                   }`}
@@ -188,12 +202,21 @@ export const LokiLogExplorerView: React.FC<LokiLogExplorerViewProps> = ({
                     {item.stream.service || item.stream.container || 'svc'}
                   </span>
                   <span className="log-msg mono">{item.line}</span>
-                </div>
+                </button>
               );
             })
           )}
         </div>
       </div>
+      <PeekPanel open={selectedLog !== null} onClose={() => setSelectedLog(null)} title="Chi tiết bản ghi" eyebrow="Nhật ký hệ thống"
+        ariaLabel="Chi tiết bản ghi nhật ký" focusKey={selectedLog?.timestamp} scrollKey={selectedLog?.timestamp}>
+        {selectedLog && <>
+          <p className="dashboard-detail-caption">{new Date(Number(selectedLog.timestamp.slice(0, 13))).toLocaleString('vi-VN')}</p>
+          <pre className="dashboard-log-detail">{selectedLog.line}</pre>
+          <h3>Nhãn nguồn</h3>
+          <dl className="dashboard-log-labels">{Object.entries(selectedLog.stream).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>
+        </>}
+      </PeekPanel>
     </section>
   );
 };

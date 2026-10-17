@@ -12,10 +12,9 @@
 # cabinet) runs against the `vietops-local` source's `simulator` segment
 # before any real-device rollout (design doc section 7).
 #
-# Rollout policy (design doc section 9): the three new monitor kinds default
-# to `mode: shadow` (enabled=true, diagnostics/evidence computed and
-# exported, but alarm_active stays 0 — no actionable alert) until shadow
-# soak criteria are met and an operator flips mode to alert per monitor.
+# Simulator thermal forecast is enabled in alert mode for ITS Demo.
+# Other monitors remain shadow: diagnostics are exported without actionable alerts.
+# Forecast history, hindcast and persistence quality gates remain unchanged.
 monitors:
   # --- Anomaly: camera bitrate vs learned weekly schedule -------------
   - kind: anomaly
@@ -44,13 +43,12 @@ monitors:
     retention_days: 28
 
   # --- Forecast: cabinet thermal limit crossing ------------------------
-  # Pilot window per design doc section 6: 120 min fit / 30 min horizon.
-  # limit_source is the device/cabinet thermal spec catalog, not the demo
-  # 65C used by the existing infra/local/prometheus/its_rules.yml rule.
+  # Simulator demo: 20 min fit / 30 min horizon, matching the simulated ramp.
+  # The long-window pilot design uses a 120 min fit; this profile is simulator-only.
   - kind: forecast
     monitor_id: cabinet-thermal-forecast
     enabled: true
-    mode: shadow
+    mode: alert
     source_id: vietops-local
     segment: simulator
     environment: pilot
@@ -69,8 +67,8 @@ monitors:
     algorithm: robust_linear
     metric_family: thermal
     limit: 65.0
-    limit_source: "cabinet thermal spec catalog (demo profile pending catalog approval)"
-    fit_window_seconds: 7200
+    limit_source: "ITS simulator cabinet thermal operating limit (demo)"
+    fit_window_seconds: 1200
     horizon_seconds: 1800
     hindcast_min_coverage_ratio: 0.8
 

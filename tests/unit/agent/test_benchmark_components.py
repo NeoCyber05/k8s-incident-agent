@@ -18,6 +18,7 @@ def test_components_are_sorted_unique_and_exclude_blank():
 
 def test_task_family_from_problem_id():
     assert task_family_from_problem_id("misconfig_app_hotel_res-detection-1") == "detection"
+    assert task_family_from_problem_id("noop_detection_hotel_reservation-1") == "detection"
     assert task_family_from_problem_id("misconfig_app_hotel_res-localization-1") == "localization"
     assert task_family_from_problem_id("misconfig_app_hotel_res-analysis-1") == "analysis"
 

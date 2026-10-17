@@ -131,7 +131,9 @@ describe('DashboardPage', () => {
   };
 
   beforeEach(() => {
+    localStorage.clear();
     vi.clearAllMocks();
+    vi.mocked(api.fetchTelemetryQueryRange).mockResolvedValue({ status: 'success', query: '', start: 100, end: 110, step: '10s', result: [] });
     fetchIncidentSummary.mockResolvedValue(mockIncidentSummary);
     itsApi.fetchItsTopology.mockResolvedValue({ nodes: topologyFixture });
     itsApi.fetchItsFieldState.mockResolvedValue(forecastState);
@@ -148,6 +150,8 @@ describe('DashboardPage', () => {
     vi.mocked(api.fetchDashboardOverview).mockReturnValue(new Promise(() => {}));
     renderDashboard();
     expect(screen.getByRole('heading', { name: 'Tổng quan vận hành' })).toBeInTheDocument();
+    expect(screen.queryByText('Không gian giám sát')).not.toBeInTheDocument();
+    expect(screen.queryByText('Theo dõi tín hiệu, mở biểu đồ và đi thẳng đến dữ liệu cần kiểm tra.')).not.toBeInTheDocument();
   });
 
   it('renders incident pressure, telemetry work surface, and critical deep-link', async () => {
@@ -317,5 +321,112 @@ describe('DashboardPage', () => {
     renderDashboard();
     const region = screen.getByRole('region', { name: 'Hạ tầng giao thông' });
     expect(await within(region).findByText('Module ITS chưa bật')).toBeInTheDocument();
+  });
+
+  it('always shows the improved panels without customization, ignoring old saved choices', () => {
+    localStorage.setItem('dashboard.panels.v1', JSON.stringify({ signals: false, sources: false, incidents: false, alerts: false }));
+    vi.mocked(api.fetchDashboardOverview).mockResolvedValue(mockOverviewData);
+    renderDashboard();
+    expect(screen.queryByRole('button', { name: 'Tùy biến' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Tùy biến dashboard' })).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Chỉ số vận hành' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Luồng quan sát' })).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Chỉ số theo thời gian' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Áp lực sự cố' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Cảnh báo kỹ thuật' })).toBeInTheDocument();
+  });
+
+  it('opens a metric chart on demand for the selected time window and returns focus on close', async () => {
+    vi.mocked(api.fetchDashboardOverview).mockResolvedValue(mockOverviewData);
+    vi.mocked(api.fetchTelemetryQueryRange).mockResolvedValue({ status: 'success', query: '', start: 100, end: 110, step: '10s', result: [{ metric: {}, values: [[100, '14.5'], [110, '18']] }] });
+    renderDashboard();
+    await screen.findByText('14,5');
+    expect(api.fetchTelemetryQueryRange).toHaveBeenCalledWith(expect.objectContaining({ query: '100 * avg(its_device_up)' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Khoảng thời gian' }), { target: { value: '60' } });
+    const trigger = screen.getByRole('button', { name: 'Xem biểu đồ Lưu lượng' });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const drawer = screen.getByRole('complementary', { name: 'Chi tiết Lưu lượng' });
+    await waitFor(() => expect(drawer.querySelector('svg.metric-svg')).toBeInTheDocument());
+    const request = vi.mocked(api.fetchTelemetryQueryRange).mock.calls.find(([params]) => params.query === 'sum(rate(http_requests_total[1m]))')![0];
+    expect(request.end - request.start).toBe(3600);
+    expect(request.query).toBe('sum(rate(http_requests_total[1m]))');
+    fireEvent.keyDown(within(drawer).getByRole('button', { name: 'Đóng chi tiết' }), { key: 'Escape' });
+    expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+  });
+
+  it('opens target details from the coverage visualization', async () => {
+    vi.mocked(api.fetchDashboardOverview).mockResolvedValue(mockOverviewData);
+    renderDashboard();
+    expect(await screen.findByRole('img', { name: '1 UP, 0 DOWN, 0 UNKNOWN' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Xem endpoint Prometheus' }));
+    const drawer = screen.getByRole('complementary', { name: 'Chi tiết Endpoint Prometheus' });
+    expect(within(drawer).getByText('sample-service:8001')).toBeInTheDocument();
+    expect(within(drawer).getByRole('link', { name: /mở sơ đồ dịch vụ/i })).toHaveAttribute('href', '/cloud-topology');
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Đóng chi tiết' }));
+    fireEvent.click(screen.getByRole('button', { name: /^nhật ký/i }));
+    expect(screen.getByRole('region', { name: 'Nhật ký hệ thống' })).toBeInTheDocument();
+  });
+
+  it('shows unavailable metric history with a working retry', async () => {
+    vi.mocked(api.fetchDashboardOverview).mockResolvedValue(mockOverviewData);
+    vi.mocked(api.fetchTelemetryQueryRange).mockImplementation(async params => {
+      if (params.query === 'sum(rate(http_requests_total[1m]))') throw new Error('metrics unavailable');
+      return { status: 'success', query: '', start: 100, end: 110, step: '10s', result: [] };
+    });
+    renderDashboard();
+    await screen.findByText('14,5');
+    fireEvent.click(screen.getByRole('button', { name: 'Xem biểu đồ Lưu lượng' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Không tải được biểu đồ');
+    vi.mocked(api.fetchTelemetryQueryRange).mockResolvedValue({ status: 'success', query: '', start: 100, end: 110, step: '10s', result: [] });
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lại biểu đồ' }));
+    expect(await within(screen.getByRole('complementary', { name: 'Chi tiết Lưu lượng' })).findByText('Chưa có mẫu trong khoảng thời gian này')).toBeInTheDocument();
+  });
+
+  it('does not keep a cached metric snapshot looking current after refresh failure', async () => {
+    vi.mocked(api.fetchDashboardOverview).mockResolvedValue(mockOverviewData);
+    renderDashboard();
+    await screen.findByText('14,5');
+    vi.mocked(api.fetchDashboardOverview).mockRejectedValue(new Error('offline'));
+    fireEvent.click(screen.getByRole('button', { name: 'Làm mới tổng quan' }));
+    await waitFor(() => expect(screen.queryByText('14,5')).not.toBeInTheDocument());
+    expect(within(screen.getByRole('region', { name: 'Chỉ số vận hành' })).getAllByText('Chưa có dữ liệu')).toHaveLength(4);
+  });
+
+  it('switches the visible trend and uses the selected time window', async () => {
+    vi.mocked(api.fetchDashboardOverview).mockResolvedValue(mockOverviewData);
+    renderDashboard();
+    const trends = screen.getByRole('region', { name: 'Chỉ số theo thời gian' });
+    expect(within(trends).getByText('Tỷ lệ thiết bị ITS trực tuyến trong số thiết bị có dữ liệu giám sát.')).toBeInTheDocument();
+    expect(within(trends).getByRole('button', { name: 'Thiết bị trực tuyến' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.change(screen.getByRole('combobox', { name: 'Khoảng thời gian' }), { target: { value: '60' } });
+    fireEvent.click(within(trends).getByRole('button', { name: 'Độ trễ p95' }));
+    await waitFor(() => expect(api.fetchTelemetryQueryRange).toHaveBeenLastCalledWith(expect.objectContaining({
+      query: 'histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket[1m]))) * 1000', step: '30s',
+    })));
+    const request = vi.mocked(api.fetchTelemetryQueryRange).mock.lastCall![0];
+    expect(request.end - request.start).toBe(3600);
+  });
+
+  it('does not count unknown scrape targets as successful collection', async () => {
+    const target = mockOverviewData.targets.items[0];
+    vi.mocked(api.fetchDashboardOverview).mockResolvedValue({ ...mockOverviewData, targets: { up_count: 1, total_count: 3,
+      items: [target, { ...target, instance: 'offline:8000', health: 'down' }, { ...target, instance: 'pending:8000', health: 'unknown' }],
+    } });
+    renderDashboard();
+    const coverage = screen.getByRole('region', { name: 'Trạng thái endpoint Prometheus' });
+    expect(within(coverage).getByText('Theo kết quả scrape gần nhất của Prometheus.')).toBeInTheDocument();
+    expect(await within(coverage).findByRole('img', { name: '1 UP, 1 DOWN, 1 UNKNOWN' })).toBeInTheDocument();
+    expect(within(coverage).getByText('33%')).toBeInTheDocument();
+  });
+
+  it('leaves coverage unavailable when there are no targets', async () => {
+    vi.mocked(api.fetchDashboardOverview).mockResolvedValue({ ...mockOverviewData, targets: { up_count: 0, total_count: 0, items: [] } });
+    renderDashboard();
+    const coverage = screen.getByRole('region', { name: 'Trạng thái endpoint Prometheus' });
+    expect(await within(coverage).findByText('N/A')).toBeInTheDocument();
+    expect(within(coverage).queryByText('100%')).not.toBeInTheDocument();
+    expect(within(coverage).queryByText('0%')).not.toBeInTheDocument();
   });
 });

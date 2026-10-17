@@ -71,8 +71,8 @@ def _overall_rows(overall: Mapping[str, Any], systems: Sequence[str]) -> list[li
         row("Số ca / số lần chạy hợp lệ", lambda s: f"{s['cases']} / {s['runs']}"),
         row("Tổng số thông báo", lambda s: str(s["notifications"])),
         row("Giảm nhiễu cảnh báo", lambda s: _pct(s["noise_reduction"])),
-        row("Top-1 định vị node (offline: quyết định đầu)", lambda s: _pct(s["top1"])),
-        row("Top-3 định vị node (offline: quyết định đầu)", lambda s: _pct(s["top3"])),
+        row("Top-1 định vị node (quyết định đầu)", lambda s: _pct(s["top1"])),
+        row("Top-3 định vị node (quyết định đầu)", lambda s: _pct(s["top3"])),
         row("Top-1 định vị node sau hội tụ", lambda s: _pct(s["converged_top1"])),
         row("Top-3 định vị node sau hội tụ", lambda s: _pct(s["converged_top3"])),
         row("Root recall (gốc được báo)", lambda s: _pct(s["root_recall"])),
@@ -138,10 +138,7 @@ def render_summary(
         f" · Camera: {metadata.get('fleet', {}).get('cameras', 'unknown')} · Thiết bị khác: {metadata.get('fleet', {}).get('other_devices', 'unknown')}",
         f"- Mô hình LLM: `{metadata.get('model') or 'không dùng'}` · Commit: `{metadata.get('git_sha')}`"
         f" · Thời điểm (UTC): {metadata.get('generated_at')}",
-        f"- Luật chưa mô phỏng offline: {', '.join(metadata.get('unsupported_rules') or []) or 'không có'}"
-        f" · Ca sinh bị loại: {len(metadata.get('dropped_cases') or [])}",
         f"- Phiên bản chấm: {metadata.get('scoring_version', 'unspecified')} · Localization chỉ chấm node; chưa chấm loại lỗi hoặc lập luận RCA.",
-        f"- LLM evidence: `{metadata.get('llm_evidence_mode') or 'không dùng'}`; ranking chỉ lấy ID trong tiêu đề root_causes, không lấy node trong giải thích/causal chain.",
         "",
         "## 1. So sánh tổng thể",
         "",
@@ -184,14 +181,11 @@ def render_summary(
             _case_rows(runs, systems),
         ),
         "",
-        "## 6. Mô phỏng (twin) và thiết bị thật",
-        "",
     ]
     coverage = metadata.get("coverage") or {}
     if coverage:
         lines[2:2] = [
-            f"- Bằng chứng: **{metadata.get('evidence_level', 'unspecified')}**; ca khác biệt: {coverage.get('unique_interventions')}; số lượt chạy: {len(runs)}.",
-            f"- Seed offsets: {metadata.get('seed_offsets', [])}; phân bố độ khó: {coverage.get('difficulty', {})}.",
+            f"- Bằng chứng: **{metadata.get('evidence_level', 'unspecified')}**; số lượt chạy: {len(runs)}; phân bố độ khó: {coverage.get('difficulty', {})}.",
             "- Độ phủ loại thiết bị (mỗi ca có thể chứa nhiều loại):",
             *_table(["Loại thiết bị", "Số ca"], [[k, str(v)] for k, v in sorted(coverage.get('device_types', {}).items())]),
             "",
@@ -203,28 +197,7 @@ def render_summary(
             ]),
             "",
         ]
-    pairs = aggregates.get("hardware_pairs") or []
-    if pairs:
-        lines += _table(
-            ["Ca", "Top-1 thật", "Top-1 twin", "MTTD thật (s)", "MTTD twin (s)", "MTTR thật (s)", "MTTR twin (s)"],
-            [
-                [
-                    pair["case"],
-                    _num(None if pair["real"]["top1"] is None else pair["real"]["top1"] * 100, 0) + "%",
-                    _num(None if pair["twin"]["top1"] is None else pair["twin"]["top1"] * 100, 0) + "%",
-                    _num(pair["real"]["mttd"]),
-                    _num(pair["twin"]["mttd"]),
-                    _num(pair["real"]["mttr"]),
-                    _num(pair["twin"]["mttr"]),
-                ]
-                for pair in pairs
-            ],
-        )
-        lines.append("")
-        lines.append("MTTD trên thiết bị thật tính từ lúc người vận hành nhấn Enter (operator-marked).")
-    else:
-        lines.append("Không có cặp thiết bị thật / twin trong lần chạy này.")
-    lines += ["", "## 7. Ca không hợp lệ / bỏ qua", ""]
+    lines += ["", "## 6. Ca không hợp lệ / bỏ qua", ""]
     excluded = [*aggregates["invalid"], *aggregates["skipped"]]
     if excluded:
         lines += _table(

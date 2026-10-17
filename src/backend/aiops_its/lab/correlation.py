@@ -74,25 +74,19 @@ def matches_run_alert(run: LabRun, alert: AlertRecord) -> bool:
     if run.expected_alert_names:
         import re
 
-        def _to_snake(s: str) -> str:
-            return re.sub(r"(?<!^)(?=[A-Z])", "_", s).lower()
-
-        normalized_expected = {name.lower().replace("-", "_") for name in run.expected_alert_names}
-        alert_name_lower = alert.alert_name.lower().replace("-", "_")
-        alert_snake = _to_snake(alert.alert_name)
-        if (
-            alert.alert_name not in run.expected_alert_names
-            and alert_name_lower not in normalized_expected
-            and alert_snake not in normalized_expected
-        ):
+        normalized_expected = {re.sub(r"[-_]", "", name).casefold() for name in run.expected_alert_names}
+        if re.sub(r"[-_]", "", alert.alert_name).casefold() not in normalized_expected:
             return False
 
     if run.domain == "iot":
+        if run.target_kind == "collector":
+            return labels.get("service") == "its-collector" and labels.get("job") == "its-devices"
         target = (
             labels.get("target_id")
             or labels.get("device_id")
             or labels.get("node_id")
             or labels.get("cabinet_id")
+            or labels.get("uplink_id")
             or labels.get("service")
         )
         allowed_targets = {run.target_id, *run.affected_node_ids} - {None}

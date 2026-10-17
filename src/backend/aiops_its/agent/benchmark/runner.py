@@ -10,12 +10,15 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
-from typing import Any, Iterable, Sequence
+from typing import Any, Callable, Iterable, Sequence
+
+import pandas as pd
 
 from aiops_its.agent.benchmark.adapter import AiopsItsBenchmarkAgent
 from aiops_its.agent.benchmark.decision import LiteLlmBenchmarkDecision
-from aiops_its.agent.benchmark.gala_adapter import GalaBenchmarkDecision
+from aiops_its.agent.benchmark.gala_adapter import GalaBenchmarkDecision, fcadl_detects, load_metric_snapshot
 from aiops_its.agent.benchmark.protocol import BenchmarkAction
+from aiops_its.detection.service import StaticSigmaRuleDetector
 from aiops_its.platform_kernel.config import settings
 
 DEFAULT_PROBLEMS = (
@@ -47,7 +50,8 @@ def advertised_components_from_services(service_names: Iterable[str]) -> tuple[s
 
 def task_family_from_problem_id(problem_id: str) -> str:
     for family in _TASK_FAMILIES:
-        if f"-{family}-" in problem_id:
+        # noop_detection_<app>-1 is AIOpsLab's no-fault negative control.
+        if f"-{family}-" in problem_id or problem_id.startswith(f"noop_{family}_"):
             return family
     raise ValueError(f"cannot parse task family from {problem_id!r}")
 
@@ -72,37 +76,33 @@ def stub_decision(observation: str, state: dict[str, Any]) -> BenchmarkAction | 
     raise ValueError(f"stub decision does not support task family {family!r}")
 
 
-def fcadl_decision(observation: str, state: dict[str, Any]) -> BenchmarkAction | str:
-    """Decision function powered by FC-ADL for Detection tasks."""
-    family = str(state.get("task_family") or "")
-    step = int(state.get("step") or 0)
-    namespace = str(state.get("namespace") or "test-hotel-reservation")
-    available = state.get("available_actions") or {}
+class MetricDetectionDecision:
+    """Detection-only engine over the exported AIOpsLab metrics; other families use the stub path.
 
-    if family == "detection":
-        if step == 0 and "get_metrics" in available:
+    Unreadable exports raise, so the run is recorded as a failure rather than a default answer.
+    """
+
+    def __init__(self, detect: Callable[[pd.DataFrame], bool], *, export_root: Path | None = None) -> None:
+        self._detect = detect
+        self.export_root = export_root or Path.cwd() / "metrics_output"
+
+    def __call__(self, observation: str, state: dict[str, Any]) -> BenchmarkAction | str:
+        if str(state.get("task_family") or "") != "detection":
+            return stub_decision(observation, state)
+        namespace = str(state.get("namespace") or "test-hotel-reservation")
+        if int(state.get("step") or 0) == 0:
+            if "get_metrics" not in (state.get("available_actions") or {}):
+                raise ValueError("AIOpsLab task did not advertise get_metrics")
             return BenchmarkAction("get_metrics", args=(namespace,))
-        if observation and ("values" in observation or "metric" in observation):
-            try:
-                import json
-                import pandas as pd
-                from aiops_its.detection.service import FCADLDetector
+        _, frame = load_metric_snapshot(
+            observation, namespace=namespace,
+            advertised=tuple(state.get("advertised_components") or ()), export_root=self.export_root,
+        )
+        return BenchmarkAction("submit", args=("Yes" if self._detect(frame) else "No",))
 
-                data = json.loads(observation)
-                detector = FCADLDetector()
-                if isinstance(data, list):
-                    res = detector.detect_prometheus_metrics(data)
-                elif isinstance(data, dict):
-                    res = detector.detect_series_dict(data)
-                else:
-                    res = detector.detect_dataframe(pd.DataFrame(data))
-                ans = "Yes" if res.has_anomaly else "No"
-                return f"```\nsubmit('{ans}')\n```"
-            except Exception:
-                pass
-        return "```\nsubmit('Yes')\n```"
 
-    return stub_decision(observation, state)
+def static_rule_detects(frame: pd.DataFrame) -> bool:
+    return StaticSigmaRuleDetector().detect(frame).has_anomaly
 
 
 def score_from_results(results: dict[str, Any]) -> str:
@@ -247,7 +247,9 @@ async def run_problem(
         elif engine == "gala_plus":
             decision = GalaBenchmarkDecision()
         elif engine == "fcadl":
-            decision = fcadl_decision
+            decision = MetricDetectionDecision(fcadl_detects)
+        elif engine in {"prometheus", "prometheus_rule", "static"}:
+            decision = MetricDetectionDecision(static_rule_detects)
         else:
             decision = LiteLlmBenchmarkDecision()
         agent = AiopsItsBenchmarkAgent(

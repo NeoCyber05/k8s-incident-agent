@@ -30,6 +30,18 @@ ITS_DOMAIN_BLOCK = """ITS FIELD-INFRASTRUCTURE ANALYSIS RULES (Patient 0 method)
 - Prefer field actions: kiểm tra aptomat/nguồn lưới tủ, thời lượng UPS, quạt tản nhiệt, reset cổng PoE, kiểm tra cáp quang uplink, cử đội hiện trường. Device-affecting actions are HUMAN-APPROVED recommendations only.
 """
 
+# Non-ITS alerts only: lets a suggestion carry a registered remediation that
+# becomes a human-approval card. ITS alerts get field actions from topology instead.
+CLOUD_ACTION_BLOCK = """REMEDIATION TOOL RULES (Kubernetes workloads):
+- A suggested action MAY include a `tool` when one registered remediation directly fixes the rank-1 root cause. Otherwise set `tool` to null.
+- Allowed `tool.name` and `tool.arguments`: restart_workload {}, scale_workload {"replicas": <int>}, rollout_undo {}, patch_service_target_port {"port": <int>}, delete_failed_pod {"pod_name": "<name>"}.
+- `tool.target.resource_kind` is Deployment, StatefulSet, Service or Pod; `tool.target.resource_name` is the exact Kubernetes name seen in the evidence. Never invent ports, replica counts or names that the evidence does not support.
+- The tool is only a proposal: an operator must approve it before anything runs.
+"""
+
+CLOUD_ACTION_EXAMPLE = """,
+      "tool": {"name": "restart_workload", "target": {"resource_kind": "Deployment", "resource_name": "..."}, "arguments": {}}"""
+
 ITS_CAUSAL_CHAIN_EXAMPLE = """,
       "causal_chain": [
         {"from_node": "CB-01", "to_node": "SW-01", "mechanism": "Mất nguồn lưới, UPS cạn nên switch PoE mất điện", "evidence_ids": ["ev-topology-..."]}
@@ -42,8 +54,9 @@ def is_its_alert(alert: AlertRecord) -> bool:
 
 def build_user_prompt(alert: AlertRecord, bundle: EvidenceBundle) -> str:
     its = is_its_alert(alert)
-    domain_block = f"\n{ITS_DOMAIN_BLOCK}" if its else ""
+    domain_block = f"\n{ITS_DOMAIN_BLOCK if its else CLOUD_ACTION_BLOCK}"
     causal_chain_example = ITS_CAUSAL_CHAIN_EXAMPLE if its else ""
+    action_tool_example = "" if its else CLOUD_ACTION_EXAMPLE
     return f"""Please perform Root Cause Analysis for the following firing alert.
 QUAN TRỌNG: Hãy phân tích và trả lời tất cả các trường giải thích, tóm tắt và hành động khuyến nghị hoàn toàn bằng Tiếng Việt.
 {domain_block}
@@ -80,7 +93,7 @@ Generate a JSON object matching this schema:
       "priority": 1,
       "action": "Hành động khắc phục hoặc kiểm tra cụ thể bằng tiếng Việt",
       "reason": "Lý do bằng tiếng Việt",
-      "risk": "LOW"
+      "risk": "LOW"{action_tool_example}
     }}
   ],
   "rejected_hypotheses": [

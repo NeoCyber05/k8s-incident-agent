@@ -745,3 +745,55 @@
 }
 .inv-tabpanel-chat .incident-chat-body { padding: 14px 14px 12px; }
 .inv-tabpanel-chat .assistant-composer { width: 100%; }
+
+/* Incident chat (Datadog-style): author row on top, full-width flat messages. */
+.inv-tabpanel-chat .incident-chat-header { min-height: 0; padding: 8px 14px; }
+/* The "Trao đổi" tab already names this panel. */
+.inv-tabpanel-chat .incident-chat-header .panel-title { display: none; }
+.inv-tabpanel-chat .incident-chat-header-actions { width: 100%; justify-content: space-between; white-space: nowrap; }
+.inv-tabpanel-chat .incident-chat-fullscreen-link { margin-left: auto; }
+.incident-chat-panel .assistant-timeline { width: 100%; gap: 18px; }
+.incident-chat-panel .assistant-agent-message {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--token-text);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.incident-chat-panel .assistant-bot-avatar {
+  position: static;
+  float: left;
+  width: 22px;
+  height: 22px;
+  margin-right: 8px;
+  border-radius: 50%;
+  box-shadow: none;
+}
+.incident-chat-panel .assistant-bot-avatar svg { width: 13px; height: 13px; }
+.incident-chat-panel .assistant-bot-avatar::after { display: none; }
+.incident-chat-panel .assistant-message-author { min-height: 22px; margin-bottom: 4px; }
+.incident-chat-panel .assistant-markdown { clear: left; padding-left: 30px; }
+.incident-chat-panel .assistant-markdown strong { color: var(--token-text); font-weight: 650; }
+.incident-chat-panel .assistant-markdown h1,
+.incident-chat-panel .assistant-markdown h2,
+.incident-chat-panel .assistant-markdown h3 { margin: 12px 0 4px; font-size: 13px; font-weight: 650; }
+.incident-chat-panel .assistant-markdown li { margin: 4px 0; }
+.incident-chat-panel .assistant-markdown li::marker { color: var(--token-subtle); }
+.incident-chat-panel .assistant-user-row {
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 0;
+}
+.incident-chat-panel .assistant-user-avatar { width: 22px; height: 22px; margin: 0; font-size: 10px; }
+.incident-chat-panel .assistant-user-content-wrapper { align-items: flex-start; gap: 4px; max-width: 100%; flex: 1; }
+.incident-chat-panel .assistant-user-actor-badge { padding: 3px 0 0; color: var(--token-text); font-family: inherit; font-size: 12.5px; font-weight: 650; }
+.incident-chat-panel .assistant-user-bubble {
+  max-width: 100%;
+  border-radius: 8px;
+}
+.incident-chat-panel .assistant-composer-tools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 6px; }
+.incident-chat-panel .assistant-quick-prompt { padding: 3px 8px; font-size: 11px; }
