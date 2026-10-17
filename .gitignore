@@ -52,7 +52,6 @@ metrics_output/
 benchmark/
 !benchmark/
 benchmark/*
-!benchmark/vietops-agent-current-results.md
 !benchmark/results/
 benchmark/results/*
 !benchmark/results/latest-offline/
@@ -98,3 +97,7 @@ scripts/show_benchmarks_split_summary.py
 scripts/show_final_benchmark_summary.py
 scripts/show_iot_benchmark_terminal.py
 scripts/show_tasks_breakdown_summary.py
+
+# Packaging metadata and local AI-agent skill locks
+*.egg-info/
+skills-lock.json

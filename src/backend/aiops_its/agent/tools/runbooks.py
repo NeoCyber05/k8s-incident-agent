@@ -1,6 +1,6 @@
 """Runbook search tool based on Open Knowledge Format (YAML Frontmatter + Markdown).
 
-Follows Chapter 6 of DEVOPS_AI_AGENT_SYNTHESIS:
+Conventions:
 - Runbooks are written in standard Markdown with YAML Frontmatter.
 - Hybrid/keyword search across service, symptoms, tags, and content.
 - Generates valid EvidenceItem of type 'RUNBOOK' with stable IDs (ev-runbook-...)

@@ -1,6 +1,6 @@
 """Standardized Prometheus metric query tool for AI Agent.
 
-Adheres to Chapter 2 of DEVOPS_AI_AGENT_SYNTHESIS:
+Conventions:
 - Verb_noun name: query_prometheus_metric
 - Pydantic schema with descriptive fields
 - Safe error and empty results handling
