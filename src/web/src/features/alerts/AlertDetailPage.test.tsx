@@ -202,6 +202,14 @@ describe('AlertDetailPage incident profile', () => {
     expect(screen.getByRole('region', { name: 'Thảo luận sự cố' })).toBeVisible();
     expect(screen.getByRole('region', { name: 'Sơ đồ điều tra' })).toBeInTheDocument();
 
+    // Expanding stays on the page and keeps the chat mounted.
+    const chat = screen.getByRole('region', { name: 'Thảo luận sự cố' });
+    fireEvent.click(screen.getByRole('button', { name: /Mở rộng khung/ }));
+    expect(chat.closest('.inv-split')).toHaveAttribute('data-left-only', 'true');
+    expect(screen.getByRole('region', { name: 'Thảo luận sự cố' })).toBe(chat);
+    fireEvent.click(screen.getByRole('button', { name: /Thu gọn/ }));
+    expect(chat.closest('.inv-split')).not.toHaveAttribute('data-left-only');
+
     fireEvent.click(screen.getByRole('tab', { name: /Báo cáo RCA/ }));
     const activity = screen.getByRole('region', { name: 'Hoạt động Agent' });
     const conclusions = screen.getByRole('region', { name: 'Kết luận' });

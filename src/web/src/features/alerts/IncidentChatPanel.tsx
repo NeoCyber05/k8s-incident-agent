@@ -1,8 +1,7 @@
 import type { SessionEventItem } from '../assistant/sessionTypes';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
-import { Bot, ExternalLink, MessageSquare } from 'lucide-react';
+import { Bot } from 'lucide-react';
 import type { AlertIncidentSummary } from '../../api/types';
 import { AssistantTimeline } from '../assistant/AssistantTimeline';
 import { AgentActivity } from '../assistant/AgentActivity';
@@ -222,30 +221,18 @@ export const IncidentChatPanel: React.FC<IncidentChatPanelProps> = ({
 
   return (
     <section className="panel incident-chat-panel" role="region" aria-label="Thảo luận sự cố">
-      <div className="panel-header incident-chat-header">
-        <div className="panel-title">
-          <MessageSquare size={16} />
-          <h3 id="incident-chat-title">Thảo luận sự cố</h3>
+      {incident.status === 'RECOVERY_PENDING' || isClosed ? (
+        <div className="panel-header incident-chat-header">
+          <div className="incident-chat-header-actions">
+            {incident.status === 'RECOVERY_PENDING' && (
+              <span className="incident-recovery-countdown" data-testid="recovery-countdown">
+                Tự động đóng sau {secondsRemaining}s
+              </span>
+            )}
+            {isClosed && <span className="incident-closed-tag">Biên bản xử lý sự cố</span>}
+          </div>
         </div>
-        <div className="incident-chat-header-actions">
-          {incident.status === 'RECOVERY_PENDING' && (
-            <span className="incident-recovery-countdown" data-testid="recovery-countdown">
-              Tự động đóng sau {secondsRemaining}s
-            </span>
-          )}
-          {isClosed && (
-            <span className="incident-closed-tag">Biên bản xử lý sự cố</span>
-          )}
-          <Link
-            to={`/assistant/${incident.session_id}`}
-            className="incident-chat-fullscreen-link"
-            aria-label="Mở toàn màn hình"
-          >
-            <span>Mở toàn màn hình</span>
-            <ExternalLink size={12} />
-          </Link>
-        </div>
-      </div>
+      ) : null}
 
       <div className="incident-chat-body">
         <div className="incident-chat-scroll">

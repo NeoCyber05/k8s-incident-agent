@@ -83,6 +83,11 @@ vi.mock('../targets/api', () => ({
   ]),
 }));
 
+vi.mock('../incidents/api', () => ({
+  incidentKeys: { detail: (id: string) => ['incidents', 'detail', id] },
+  fetchIncident: vi.fn().mockResolvedValue({ id: 'inc-1', alerts: [{ id: 'alert-1' }] }),
+}));
+
 vi.mock('../lab/api', () => ({
   fetchLabSuites: vi.fn().mockResolvedValue({ items: [], total: 0 }),
   fetchLabScenarios: vi.fn().mockResolvedValue({ items: [], total: 0 }),
@@ -98,6 +103,7 @@ function renderAssistant(initialRoute = '/assistant') {
         <Routes>
           <Route path="/assistant" element={<AssistantPage />} />
           <Route path="/assistant/:sessionId" element={<AssistantPage />} />
+          <Route path="/alerts/:id" element={<p>alert workspace</p>} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -146,6 +152,29 @@ describe('AssistantPage', () => {
     expect(await screen.findByText('CB-01 mất nguồn. Tôi đã bắt đầu điều tra.', {}, { timeout: 4_500 })).toBeInTheDocument();
     expect(sessionApi.streamSession).not.toHaveBeenCalled();
     expect(screen.getByRole('textbox')).toHaveValue('');
+  });
+
+  it('sends incident sessions back to their incident workspace', async () => {
+    vi.mocked(sessionApi.fetchSession).mockResolvedValue({
+      id: 'inc-chat', kind: 'INCIDENT', status: 'ACTIVE', title: 'CB-01 mất nguồn', incident_id: 'inc-1',
+      scope: { type: 'SYSTEM' }, has_operator_activity: false, last_activity_at: '2026-10-17T00:00:00Z',
+    });
+    renderAssistant('/assistant/inc-chat');
+    expect(await screen.findByText('alert workspace')).toBeInTheDocument();
+  });
+
+  it('scopes a new chat to the target from the query string', async () => {
+    vi.mocked(sessionApi.createSession).mockResolvedValue({
+      id: 'target-chat', kind: 'ADHOC', status: 'ACTIVE', title: 'Cuộc hội thoại mới',
+      scope: { type: 'TARGET', target_id: 'CB-01' }, has_operator_activity: false, last_activity_at: '2026-10-17T00:00:00Z',
+    });
+    renderAssistant('/assistant?target=CB-01');
+    expect(screen.getByText('CB-01')).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', { name: /yêu cầu điều tra/i }), { target: { value: 'Kiểm tra tủ' } });
+    fireEvent.click(screen.getByRole('button', { name: /gửi yêu cầu/i }));
+    await waitFor(() => expect(sessionApi.createSession).toHaveBeenCalledWith(
+      { type: 'TARGET', target_id: 'CB-01' }, null,
+    ));
   });
 
   it('uses operator-facing language instead of implementation terminology', () => {
@@ -496,7 +525,7 @@ describe('AssistantPage', () => {
     fireEvent.click(await screen.findByRole('button', { name: /tải thêm phiên cũ hơn/i }));
 
     expect(await screen.findByText('Phiên cũ trang hai')).toBeInTheDocument();
-    expect(sessionApi.fetchSessions).toHaveBeenLastCalledWith({ cursor: 'cursor-2' });
+    expect(sessionApi.fetchSessions).toHaveBeenLastCalledWith({ kind: 'ADHOC', cursor: 'cursor-2' });
     expect(screen.queryByRole('button', { name: /tải thêm phiên cũ hơn/i })).not.toBeInTheDocument();
   });
 

@@ -30,19 +30,16 @@ function renderRail(sessions: ChatSessionSummary[], props: Partial<React.Compone
 }
 
 describe('SessionRail', () => {
-  it('keeps closed incidents out of the in-progress group behind a collapsed section', () => {
+  it('lists only free-form chats, leaving incident chats to the incident workspace', () => {
     renderRail([
       session({ id: 'open-incident', kind: 'INCIDENT', status: 'ACTIVE', title: 'Frontend lỗi 5xx' }),
       session({ id: 'closed-incident', kind: 'INCIDENT', status: 'CLOSED', title: 'Search chậm' }),
+      session({ id: 'adhoc', title: 'Kiểm tra CPU' }),
     ]);
 
-    const inProgress = screen.getByRole('region', { name: 'Đang xử lý' });
-    expect(within(inProgress).getByText('Frontend lỗi 5xx')).toBeInTheDocument();
-    expect(within(inProgress).queryByText('Search chậm')).not.toBeInTheDocument();
+    expect(screen.getByText('Kiểm tra CPU')).toBeInTheDocument();
+    expect(screen.queryByText('Frontend lỗi 5xx')).not.toBeInTheDocument();
     expect(screen.queryByText('Search chậm')).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: /sự cố đã đóng/i }));
-    expect(screen.getByText('Search chậm')).toBeInTheDocument();
   });
 
   it('groups investigations by recency with dates for older sessions', () => {
@@ -52,7 +49,7 @@ describe('SessionRail', () => {
       session({ id: 'old', title: 'Phiên cũ', last_activity_at: '2026-08-01T09:15:00' }),
     ]);
 
-    const investigations = screen.getByRole('region', { name: 'Điều tra riêng' });
+    const investigations = screen.getByRole('region', { name: 'Cuộc hội thoại' });
     const headings = within(investigations).getAllByRole('heading', { level: 4 }).map((h) => h.textContent);
     expect(headings).toEqual(['Hôm nay', 'Hôm qua', 'Cũ hơn']);
     expect(within(investigations).getByText('01/08')).toBeInTheDocument();

@@ -382,12 +382,14 @@
 .assistant-shell {
   display: flex;
   width: 100%;
-  height: calc(100vh - 84px);
-  /* Low floor so short windows shrink the chat instead of pushing the composer off-screen. */
-  min-height: 420px;
+  /* Same frame as the incident workspace split so both chat surfaces read as one product. */
+  height: clamp(420px, calc(100vh - 200px), 1200px);
   overflow: hidden;
-  background: var(--bg);
+  border: 1px solid var(--token-line);
+  border-radius: var(--radius-lg);
+  background: var(--token-surface);
 }
+.assistant-workspace { gap: 12px; }
 
 .assistant-session-rail {
   width: 280px;
@@ -491,8 +493,7 @@
   flex-direction: column;
 }
 
-.assistant-group-header,
-.assistant-group-toggle-heading {
+.assistant-group-header {
   position: sticky;
   top: -10px;
   z-index: 1;
@@ -525,25 +526,6 @@
   text-align: center;
 }
 
-.assistant-group-toggle-heading { padding: 0 8px; }
-.assistant-group-toggle {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  padding: 4px 6px;
-  border: 0;
-  border-radius: 5px;
-  color: inherit;
-  background: transparent;
-  font: inherit;
-  letter-spacing: inherit;
-  text-transform: inherit;
-  cursor: pointer;
-}
-.assistant-group-toggle:hover { color: var(--text); background: var(--surface-soft); }
-.assistant-group-toggle .assistant-group-count { margin-left: auto; }
-
 .assistant-rail-bucket + .assistant-rail-bucket { margin-top: 8px; }
 .assistant-bucket-title {
   margin: 4px 0 4px;
@@ -575,14 +557,6 @@
 }
 .assistant-rail-load-more:disabled { cursor: progress; opacity: .7; }
 
-.assistant-unassigned-badge {
-  font-size: 10px;
-  padding: 2px 6px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--warning-soft) 80%, var(--surface));
-  color: var(--warning);
-  font-weight: 600;
-}
 
 .assistant-session-list {
   list-style: none;
@@ -643,15 +617,7 @@
   flex: 1;
 }
 
-.incident-icon {
-  color: var(--danger, #ef4444);
-  flex-shrink: 0;
-}
 
-.closed-icon {
-  color: var(--success);
-  flex-shrink: 0;
-}
 
 .adhoc-icon {
   color: var(--accent);

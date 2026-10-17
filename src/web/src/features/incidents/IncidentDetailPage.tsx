@@ -374,15 +374,15 @@ export const IncidentDetailPage: React.FC = () => {
               </div>
 
               <div className="chatops-actions">
-                {incident.session_id ? (
+                {incident.session_id && incident.alerts.length > 0 ? (
                   <div className="chatops-linked-session">
-                    <p className="font-sm muted">Phiên làm việc Trợ lý AI:</p>
+                    <p className="font-sm muted">Trao đổi với Agent cạnh sơ đồ điều tra:</p>
                     <Link
-                      to={`/assistant/${incident.session_id}`}
+                      to={`/alerts/${incident.alerts[0].id}`}
                       className="button button-primary width-full"
                     >
                       <MessageSquareText size={14} />
-                      <span>Mở phiên Trợ lý AI</span>
+                      <span>Mở workspace điều tra</span>
                     </Link>
                   </div>
                 ) : (

@@ -20,9 +20,11 @@ interface SplitPaneProps {
   left: React.ReactNode;
   right: React.ReactNode;
   defaultRatio?: number;
+  /** Hides the right pane and handle; both stay mounted so their state survives. */
+  leftOnly?: boolean;
 }
 
-export const SplitPane: React.FC<SplitPaneProps> = ({ left, right, defaultRatio = 0.36 }) => {
+export const SplitPane: React.FC<SplitPaneProps> = ({ left, right, defaultRatio = 0.36, leftOnly = false }) => {
   const [ratio, setRatio] = useState(() => readStoredRatio(defaultRatio));
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -57,7 +59,7 @@ export const SplitPane: React.FC<SplitPaneProps> = ({ left, right, defaultRatio 
   };
 
   return (
-    <div className="inv-split" ref={containerRef} style={{ '--inv-split': `${(ratio * 100).toFixed(2)}%` } as React.CSSProperties}>
+    <div className="inv-split" data-left-only={leftOnly || undefined} ref={containerRef} style={{ '--inv-split': `${(ratio * 100).toFixed(2)}%` } as React.CSSProperties}>
       <div className="inv-split-pane inv-split-left">{left}</div>
       <div
         className="inv-split-handle"

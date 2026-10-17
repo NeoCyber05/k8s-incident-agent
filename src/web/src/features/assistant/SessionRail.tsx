@@ -1,10 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   Archive,
   ChevronDown,
   ChevronRight,
-  CircleCheck,
   Loader2,
   MessageSquare,
   Plus,
@@ -86,10 +84,6 @@ interface SessionRowProps {
 }
 
 const SessionRow: React.FC<SessionRowProps> = ({ session, active, now, onSelect, onArchive }) => {
-  const Icon =
-    session.kind === 'INCIDENT' ? (session.status === 'CLOSED' ? CircleCheck : AlertTriangle) : MessageSquare;
-  const iconClass =
-    session.kind === 'INCIDENT' ? (session.status === 'CLOSED' ? 'closed-icon' : 'incident-icon') : 'adhoc-icon';
   return (
     <li className="assistant-session-item">
       <div
@@ -106,7 +100,7 @@ const SessionRow: React.FC<SessionRowProps> = ({ session, active, now, onSelect,
         aria-current={active ? 'page' : undefined}
       >
         <div className="assistant-session-card-header">
-          <Icon size={14} className={iconClass} />
+          <MessageSquare size={14} className="adhoc-icon" />
           <span className="assistant-session-title" title={session.title}>
             {session.title}
           </span>
@@ -164,33 +158,25 @@ export const SessionRail: React.FC<SessionRailProps> = ({
   now: nowProp,
 }) => {
   const [query, setQuery] = useState('');
-  const [expandedIncidents, setExpandedIncidents] = useState(false);
   const [expandedAdhoc, setExpandedAdhoc] = useState(false);
-  const [showClosed, setShowClosed] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const now = nowProp ?? new Date();
 
   const folded = query.trim().toLocaleLowerCase('vi');
   const searching = folded.length > 0;
 
-  const { openIncidents, closedIncidents, adhocSessions } = useMemo(() => {
+  // Incident conversations belong to the incident workspace; this rail lists free-form chats only.
+  const adhocSessions = useMemo(() => {
     const matches = (s: ChatSessionSummary) =>
       !folded ||
       s.title.toLocaleLowerCase('vi').includes(folded) ||
       scopeLabel(s).toLocaleLowerCase('vi').includes(folded);
-    const visible = sessions.filter(matches).sort(byRecentActivity);
-    return {
-      openIncidents: visible.filter((s) => s.kind === 'INCIDENT' && s.status !== 'CLOSED'),
-      closedIncidents: visible.filter((s) => s.kind === 'INCIDENT' && s.status === 'CLOSED'),
-      adhocSessions: visible.filter((s) => s.kind === 'ADHOC' && s.status !== 'ARCHIVED'),
-    };
+    return sessions
+      .filter((s) => s.kind === 'ADHOC' && s.status !== 'ARCHIVED' && matches(s))
+      .sort(byRecentActivity);
   }, [sessions, folded]);
 
-  const unassignedCount = openIncidents.filter((s) => !s.has_operator_activity).length;
-
-  const shownIncidents = previewSessions(openIncidents, expandedIncidents || searching, activeSessionId);
   const shownAdhoc = previewSessions(adhocSessions, expandedAdhoc || searching, activeSessionId);
-  const closedOpen = showClosed || searching || closedIncidents.some((s) => s.id === activeSessionId);
 
   const adhocBuckets = BUCKET_ORDER.map((bucket) => ({
     bucket,
@@ -203,14 +189,14 @@ export const SessionRail: React.FC<SessionRailProps> = ({
     activeRow?.scrollIntoView?.({ block: 'nearest' });
   }, [activeSessionId]);
 
-  const row = (s: ChatSessionSummary, archivable: boolean) => (
+  const row = (s: ChatSessionSummary) => (
     <SessionRow
       key={s.id}
       session={s}
       active={s.id === activeSessionId}
       now={now}
       onSelect={onSelectSession}
-      onArchive={archivable ? onArchiveSession : undefined}
+      onArchive={onArchiveSession}
     />
   );
 
@@ -247,37 +233,10 @@ export const SessionRail: React.FC<SessionRailProps> = ({
       </div>
 
       <div className="assistant-rail-scroll" ref={scrollRef}>
-        <section className="assistant-rail-group" aria-labelledby="incident-group-heading">
-          <div className="assistant-group-header">
-            <h3 id="incident-group-heading" className="assistant-group-title">
-              Đang xử lý
-            </h3>
-            {unassignedCount > 0 ? (
-              <span className="assistant-unassigned-badge">Chưa tiếp nhận · {unassignedCount}</span>
-            ) : null}
-          </div>
-          <ul className="assistant-session-list" role="list">
-            {shownIncidents.length === 0 ? (
-              <li className="assistant-empty-group-text">
-                {searching ? 'Không có sự cố phù hợp' : 'Không có sự cố nào đang mở'}
-              </li>
-            ) : (
-              shownIncidents.map((s) => row(s, false))
-            )}
-          </ul>
-          {!searching ? (
-            <ExpandToggle
-              hidden={openIncidents.length - shownIncidents.length}
-              expanded={expandedIncidents}
-              onToggle={() => setExpandedIncidents((v) => !v)}
-            />
-          ) : null}
-        </section>
-
         <section className="assistant-rail-group" aria-labelledby="adhoc-group-heading">
           <div className="assistant-group-header">
             <h3 id="adhoc-group-heading" className="assistant-group-title">
-              Điều tra riêng
+              Cuộc hội thoại
             </h3>
             {adhocSessions.length > 0 ? (
               <span className="assistant-group-count">{adhocSessions.length}</span>
@@ -286,7 +245,7 @@ export const SessionRail: React.FC<SessionRailProps> = ({
           {adhocBuckets.length === 0 ? (
             <ul className="assistant-session-list" role="list">
               <li className="assistant-empty-group-text">
-                {searching ? 'Không có phiên phù hợp' : 'Chưa có phiên điều tra riêng'}
+                {searching ? 'Không có phiên phù hợp' : 'Chưa có cuộc hội thoại nào'}
               </li>
             </ul>
           ) : (
@@ -294,7 +253,7 @@ export const SessionRail: React.FC<SessionRailProps> = ({
               <div key={bucket} className="assistant-rail-bucket">
                 <h4 className="assistant-bucket-title">{bucket}</h4>
                 <ul className="assistant-session-list" role="list">
-                  {items.map((s) => row(s, true))}
+                  {items.map(row)}
                 </ul>
               </div>
             ))
@@ -307,28 +266,6 @@ export const SessionRail: React.FC<SessionRailProps> = ({
             />
           ) : null}
         </section>
-
-        {closedIncidents.length > 0 ? (
-          <section className="assistant-rail-group" aria-labelledby="closed-group-heading">
-            <h3 id="closed-group-heading" className="assistant-group-title assistant-group-toggle-heading">
-              <button
-                type="button"
-                className="assistant-group-toggle"
-                aria-expanded={closedOpen}
-                onClick={() => setShowClosed((v) => !v)}
-              >
-                {closedOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                <span>Sự cố đã đóng</span>
-                <span className="assistant-group-count">{closedIncidents.length}</span>
-              </button>
-            </h3>
-            {closedOpen ? (
-              <ul className="assistant-session-list" role="list">
-                {closedIncidents.map((s) => row(s, false))}
-              </ul>
-            ) : null}
-          </section>
-        ) : null}
 
         {hasMore && onLoadMore ? (
           <button
