@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import type { IncidentListItem } from '../incidents/types';
-import type { ItsIncident } from '../livemap/types';
 import {
   attentionLabel,
   buildAttention,
@@ -24,73 +23,42 @@ const incident = (id: string, overrides: Partial<IncidentListItem> = {}): Incide
   ...overrides,
 });
 
-const itsIncident = (id: string, predictive = false): ItsIncident => ({
-  incident_id: id,
-  title: `ITS ${id}`,
-  status: 'OPEN',
-  opened_at: null,
-  sites: [],
-  root_nodes: [],
-  roots: [],
-  symptom_count: 0,
-  root_alerts: [],
-  blast_radius: null,
-  updated_at: null,
-  predictive,
-});
-
 describe('buildAttention', () => {
-  it('classifies ITS vs service by membership in the ITS list and reads the predictive flag', () => {
-    const summary = buildAttention(
-      [incident('cam'), incident('cab'), incident('svc')],
-      [itsIncident('cam'), itsIncident('cab', true)],
-    );
+  it('classifies open incidents under the service domain', () => {
+    const summary = buildAttention([incident('svc1'), incident('svc2')]);
     const byId = Object.fromEntries(summary.items.map((item) => [item.id, item]));
-    expect(byId.cam).toMatchObject({ domain: 'its', predictive: false });
-    expect(byId.cab).toMatchObject({ domain: 'its', predictive: true });
-    expect(byId.svc).toMatchObject({ domain: 'service', predictive: false });
+    expect(byId.svc1).toMatchObject({ domain: 'service', predictive: false });
+    expect(byId.svc2).toMatchObject({ domain: 'service', predictive: false });
   });
 
   it('only counts OPEN incidents', () => {
-    const summary = buildAttention(
-      [incident('a'), incident('b', { status: 'RECOVERY_PENDING' }), incident('c', { status: 'CLOSED' })],
-      [],
-    );
+    const summary = buildAttention([
+      incident('a'),
+      incident('b', { status: 'RECOVERY_PENDING' }),
+      incident('c', { status: 'CLOSED' }),
+    ]);
     expect(summary.items.map((item) => item.id)).toEqual(['a']);
   });
 
-  it('orders real incidents before predictive ones, newest first within each group', () => {
-    const summary = buildAttention(
-      [
-        incident('old-real', { opened_at: '2026-10-11T07:00:00Z' }),
-        incident('new-pred', { opened_at: '2026-10-11T09:00:00Z' }),
-        incident('new-real', { opened_at: '2026-10-11T08:00:00Z' }),
-      ],
-      [itsIncident('new-pred', true)],
-    );
-    expect(summary.items.map((item) => item.id)).toEqual(['new-real', 'old-real', 'new-pred']);
+  it('orders incidents newest first', () => {
+    const summary = buildAttention([
+      incident('old-real', { opened_at: '2026-10-11T07:00:00Z' }),
+      incident('new-real', { opened_at: '2026-10-11T08:00:00Z' }),
+    ]);
+    expect(summary.items.map((item) => item.id)).toEqual(['new-real', 'old-real']);
   });
 
-  it('tallies real/predictive counts overall and per domain', () => {
-    const summary = buildAttention(
-      [incident('cam'), incident('cab'), incident('svc1'), incident('svc2')],
-      [itsIncident('cam'), itsIncident('cab', true)],
-    );
-    expect(summary.total).toEqual({ real: 3, predictive: 1 });
-    expect(summary.byDomain.its).toEqual({ real: 1, predictive: 1 });
+  it('tallies real counts overall and for service domain', () => {
+    const summary = buildAttention([incident('svc1'), incident('svc2')]);
+    expect(summary.total).toEqual({ real: 2, predictive: 0 });
     expect(summary.byDomain.service).toEqual({ real: 2, predictive: 0 });
   });
 
-  it('treats everything as non-predictive service incidents when the ITS list is unavailable', () => {
-    const summary = buildAttention([incident('cab')], null);
-    expect(summary.items[0]).toMatchObject({ domain: 'service', predictive: false });
-  });
-
   it('copies title, severity and opened time from the incident list', () => {
-    const summary = buildAttention([incident('a', { title: 'Camera mất kết nối', current_severity: 'critical' })], []);
+    const summary = buildAttention([incident('a', { title: 'Pod CrashLoopBackOff', current_severity: 'critical' })]);
     expect(summary.items[0]).toEqual({
       id: 'a',
-      title: 'Camera mất kết nối',
+      title: 'Pod CrashLoopBackOff',
       severity: 'critical',
       domain: 'service',
       predictive: false,
@@ -104,16 +72,15 @@ describe('countsFor', () => {
     expect(countsFor(null, 'total')).toEqual({ real: 0, predictive: 0 });
   });
 
-  it('selects total or a single domain', () => {
-    const summary = buildAttention([incident('cam'), incident('svc')], [itsIncident('cam', true)]);
-    expect(countsFor(summary, 'total')).toEqual({ real: 1, predictive: 1 });
-    expect(countsFor(summary, 'its')).toEqual({ real: 0, predictive: 1 });
+  it('selects total or service domain', () => {
+    const summary = buildAttention([incident('svc')]);
+    expect(countsFor(summary, 'total')).toEqual({ real: 1, predictive: 0 });
     expect(countsFor(summary, 'service')).toEqual({ real: 1, predictive: 0 });
   });
 });
 
 describe('diffAttention', () => {
-  const items = buildAttention([incident('a'), incident('b')], [itsIncident('b', true)]).items;
+  const items = buildAttention([incident('a'), incident('b')]).items;
 
   it('reports nothing on the first observation (baseline)', () => {
     expect(diffAttention(null, items)).toEqual([]);
@@ -124,28 +91,21 @@ describe('diffAttention', () => {
     expect(changes).toEqual([{ kind: 'opened', item: expect.objectContaining({ id: 'b' }) }]);
   });
 
-  it('reports predictive → real as escalated', () => {
-    const escalated = buildAttention([incident('b')], [itsIncident('b', false)]).items;
-    expect(diffAttention({ b: true }, escalated)).toEqual([
-      { kind: 'escalated', item: expect.objectContaining({ id: 'b', predictive: false }) },
-    ]);
-  });
-
-  it('ignores real → predictive and unchanged items', () => {
+  it('ignores unchanged items', () => {
     expect(diffAttention({ a: false, b: false }, items)).toEqual([]);
     expect(diffAttention(snapshotOf(items), items)).toEqual([]);
   });
 
   it('does not treat inherited object keys as known ids', () => {
-    const tricky = buildAttention([incident('toString')], []).items;
+    const tricky = buildAttention([incident('toString')]).items;
     expect(diffAttention({}, tricky)).toEqual([{ kind: 'opened', item: expect.objectContaining({ id: 'toString' }) }]);
   });
 });
 
 describe('snapshotOf', () => {
   it('maps id to predictive flag', () => {
-    const items = buildAttention([incident('a'), incident('b')], [itsIncident('b', true)]).items;
-    expect(snapshotOf(items)).toEqual({ a: false, b: true });
+    const items = buildAttention([incident('a'), incident('b')]).items;
+    expect(snapshotOf(items)).toEqual({ a: false, b: false });
   });
 });
 

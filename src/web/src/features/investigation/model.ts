@@ -105,9 +105,9 @@ export const STATUS_LABEL: Record<HypothesisStatus, string> = {
 };
 
 export const STATUS_COLOR: Record<HypothesisStatus, string> = {
-  VALIDATED: '#5fbf9a',
+  VALIDATED: '#3dd39a',
   INCONCLUSIVE: '#8f9cf0',
-  INVALIDATED: '#6b7684',
+  INVALIDATED: '#6b7a8c',
 };
 
 const VALIDATED_CONFIDENCE = 0.6;

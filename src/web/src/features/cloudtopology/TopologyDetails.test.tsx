@@ -7,7 +7,7 @@ it('opens a drawer with the dependency strip on the health tab',()=>{
   render(<MemoryRouter><TopologyDetails snapshot={cloudFixture} node={cloudFixture.nodes[1]} edge={null} impact={null} onClose={vi.fn()}/></MemoryRouter>);
   expect(screen.getByRole('complementary',{name:'Chi tiết topology'})).toHaveClass('ui-peek');
   expect(screen.getByRole('heading',{name:'sample-service'})).toBeVisible();
-  expect(screen.getByRole('navigation',{name:'Chuỗi phụ thuộc'})).toHaveTextContent('aiops-its-api');
+  expect(screen.getByRole('navigation',{name:'Chuỗi phụ thuộc'})).toHaveTextContent('k8s-incident-agent-api');
 });
 it('shows recovered health and incident context without claiming RCA',()=>{
   const close=vi.fn(),node=recoveredWithOpenIncidentFixture.nodes[1];

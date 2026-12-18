@@ -1,5 +1,5 @@
 import React, { Suspense, lazy } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { RealtimeQueryInvalidation } from '../api/sse';
 import { AppLayout } from './AppLayout';
 import { AlertDetailPage } from '../features/alerts/AlertDetailPage';
@@ -10,7 +10,6 @@ import { LabPage } from '../features/lab/LabPage';
 import { DashboardPage } from '../features/dashboard/DashboardPage';
 import { AiConnectionsPage } from '../features/llm/AiConnectionsPage';
 import { AssistantPage } from '../features/assistant/AssistantPage';
-import { InventoryPage } from '../features/inventory/InventoryPage';
 import { TargetListPage } from '../features/targets/TargetListPage';
 import { LogFormatListPage } from '../features/logformats/LogFormatListPage';
 import { LogFormatWizardPage } from '../features/logformats/LogFormatWizard';
@@ -19,12 +18,11 @@ import { RunbookUploadPage } from '../features/runbooks/RunbookUploadPage';
 import { RunbookDetailPage } from '../features/runbooks/RunbookDetailPage';
 import { StatePanel } from '../components/StatePanel';
 
-// Leaflet is only needed on the map; keep it out of the main bundle.
-const MapPage = lazy(() =>
-  import('../features/maps/MapPage').then((module) => ({ default: module.MapPage })),
-);
 const CloudTopologyPage = lazy(() =>
   import('../features/cloudtopology/CloudTopologyPage').then((module) => ({ default: module.CloudTopologyPage })),
+);
+const WorkloadsPage = lazy(() =>
+  import('../features/k8s/WorkloadsPage').then((module) => ({ default: module.WorkloadsPage })),
 );
 
 export const AppRouter: React.FC = () => {
@@ -38,14 +36,6 @@ export const AppRouter: React.FC = () => {
           <Route path="/alerts" element={<AlertListPage />} />
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route
-            path="/map"
-            element={
-              <Suspense fallback={<StatePanel state="loading" title="Đang tải bản đồ hiện trường…" />}>
-                <MapPage />
-              </Suspense>
-            }
-          />
-          <Route
             path="/cloud-topology"
             element={
               <Suspense fallback={<StatePanel state="loading" title="Đang tải topology dịch vụ cloud…" />}>
@@ -53,10 +43,16 @@ export const AppRouter: React.FC = () => {
               </Suspense>
             }
           />
-          <Route path="/inventory" element={<InventoryPage />} />
+          <Route
+            path="/workloads"
+            element={
+              <Suspense fallback={<StatePanel state="loading" title="Đang tải workloads Kubernetes…" />}>
+                <WorkloadsPage />
+              </Suspense>
+            }
+          />
           <Route path="/targets" element={<TargetListPage />} />
           <Route path="/lab" element={<LabPage />} />
-          <Route path="/integrations" element={<Navigate to="/settings/ai" replace />} />
           <Route path="/settings/ai" element={<AiConnectionsPage />} />
           <Route path="/settings/log-formats" element={<LogFormatListPage />} />
           <Route path="/settings/log-formats/new" element={<LogFormatWizardPage />} />

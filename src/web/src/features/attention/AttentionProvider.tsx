@@ -1,7 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { fetchIncidents } from '../incidents/api';
-import { fetchItsOpenIncidents } from '../livemap/api';
 import {
   buildAttention,
   diffAttention,
@@ -15,10 +14,9 @@ export const ATTENTION_REFRESH_MS = 30_000;
 export const MAX_TOASTS = 3;
 const SEEN_STORAGE_KEY = 'aiops.attention.seen';
 
-// Both keys sit under prefixes that api/sse.ts already invalidates on `incident.updated`.
+// Prefix that api/sse.ts invalidates on `incident.updated`.
 export const attentionKeys = {
   incidents: ['incidents', 'attention'] as const,
-  its: ['its', 'incidents', 'attention'] as const,
 };
 
 export interface AttentionToast extends AttentionChange {
@@ -57,21 +55,11 @@ export function AttentionProvider({ children }: { children: React.ReactNode }) {
     queryFn: () => fetchIncidents({ status: 'OPEN', limit: 100 }),
     refetchInterval: ATTENTION_REFRESH_MS,
   });
-  const its = useQuery({
-    queryKey: attentionKeys.its,
-    queryFn: fetchItsOpenIncidents,
-    refetchInterval: ATTENTION_REFRESH_MS,
-    retry: false,
-  });
 
-  // Wait for the ITS request to settle so the baseline is not taken with wrong domains.
-  // After a failed ITS *refetch* React Query keeps the last good data; we deliberately keep
-  // using it — dropping to `null` would flip every predictive incident to real and fire
-  // false "escalated" toasts. `null` is only used when ITS never loaded.
   const summary = useMemo(() => {
-    if (!incidents.data || its.isPending) return null;
-    return buildAttention(incidents.data.items, its.data?.incidents ?? null);
-  }, [incidents.data, its.data, its.isPending]);
+    if (!incidents.data) return null;
+    return buildAttention(incidents.data.items);
+  }, [incidents.data]);
 
   const [toasts, setToasts] = useState<AttentionToast[]>([]);
   const seenRef = useRef<AttentionSnapshot | null | undefined>(undefined);

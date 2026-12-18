@@ -31,14 +31,8 @@ const mockSuites = {
       description: 'Microservice fault injection benchmarks.',
       scenario_count: 2,
     },
-    {
-      suite_id: 'iot-demo',
-      name: 'ITS Demo',
-      description: 'Physical-world ITS narratives.',
-      scenario_count: 1,
-    },
   ],
-  total: 2,
+  total: 1,
 };
 
 const firstTelemetryScenario = {
@@ -90,27 +84,6 @@ const secondTelemetryScenario = {
   application_id: 'social-network',
 };
 
-const iotScenario = {
-  suite_id: 'iot-demo',
-  scenario_id: 'collector_gap',
-  public_metadata: {
-    name: 'Camera Collector Gap',
-    application: 'its-field',
-    problem_id: 'iot-1',
-    service: 'collector-05',
-    environment: 'field',
-    severity: 'warning' as const,
-    description: 'An IoT collector stops reporting for camera cabinet CAM-05.',
-    fault_type: 'collector_gap',
-    phase: 'detection',
-  },
-  execution_mode: 'telemetry' as const,
-  signal_family: 'availability',
-  log_type: null,
-  domain: 'iot' as const,
-  runtime_kind: 'its_simulator' as const,
-};
-
 function labRun(overrides: Partial<LabRun> = {}): LabRun {
   return {
     run_id: 'run-uuid-1234',
@@ -141,11 +114,9 @@ describe('LabPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(labApi.fetchLabSuites).mockResolvedValue(mockSuites);
-    vi.mocked(labApi.fetchLabScenarios).mockImplementation(async (suiteId?: string) => {
-      if (suiteId === 'iot-demo') {
-        return { items: [iotScenario], total: 1 };
-      }
-      return { items: [firstTelemetryScenario, secondTelemetryScenario], total: 2 };
+    vi.mocked(labApi.fetchLabScenarios).mockResolvedValue({
+      items: [firstTelemetryScenario, secondTelemetryScenario],
+      total: 2,
     });
     vi.mocked(labApi.fetchLabReadiness).mockResolvedValue({
       ready: true,
@@ -155,7 +126,7 @@ describe('LabPage', () => {
     });
     vi.mocked(labApi.fetchScenarioReadiness).mockResolvedValue({
       ready: true,
-      checks: [{ key: 'iot_target_resolved', met: true, message: 'resolved CAM-05' }],
+      checks: [],
     });
     vi.mocked(labApi.fetchServiceStatus).mockResolvedValue({
       service: 'sample-service',
@@ -187,8 +158,8 @@ describe('LabPage', () => {
     );
   };
 
-  it.each(['QUEUED', 'INJECTED', 'FAILED'])('stops %s runs, including failed runs that still own the simulator', async (state) => {
-    const run = labRun({ state, ...(state === 'FAILED' ? { cleanup_required: true } : {}) });
+  it.each(['QUEUED', 'INJECTED'])('stops %s runs cleanly', async (state) => {
+    const run = labRun({ state });
     vi.mocked(labApi.fetchLabRun).mockResolvedValue(run);
     vi.mocked(labApi.cancelLabRun).mockImplementation(async () => {
       const recovering = { ...run, state: 'RECOVERING' };
@@ -200,85 +171,6 @@ describe('LabPage', () => {
     await waitFor(() => expect(labApi.cancelLabRun).toHaveBeenCalledWith(run.run_id));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Dừng mô phỏng' })).toBeDisabled());
     expect(screen.getByText(/Đang khôi phục và kiểm tra/)).toBeInTheDocument();
-  });
-
-  it('shows the simulator owner even while a different failed run is selected and allows retrying stop', async () => {
-    const owner = labRun({ run_id: 'blocked-owner', scenario_id: 'cabinet-power', domain: 'iot', state: 'FAILED', cleanup_required: true });
-    vi.mocked(labApi.fetchActiveLabRuns).mockResolvedValue({ items: [owner], total: 1 });
-    vi.mocked(labApi.fetchLabRun).mockResolvedValue(labRun({ state: 'FAILED', domain: 'iot' }));
-    vi.mocked(labApi.cancelLabRun).mockRejectedValueOnce(new Error('Không kết nối được simulator'));
-    renderComponent('/lab?run=run-uuid-1234');
-    await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
-    expect(await screen.findByText('blocked-owner')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Inject kịch bản này/ })).toBeEnabled();
-    fireEvent.change(screen.getByLabelText('Chọn bộ mô phỏng'), { target: { value: 'iot-demo' } });
-    await screen.findByRole('heading', { name: 'Camera Collector Gap' });
-    expect(await screen.findByText('blocked-owner')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Inject kịch bản này/ })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Dừng mô phỏng' }));
-    expect(await screen.findByText('Không kết nối được simulator')).toBeInTheDocument();
-    vi.mocked(labApi.cancelLabRun).mockImplementationOnce(async () => {
-      vi.mocked(labApi.fetchActiveLabRuns).mockResolvedValue({ items: [], total: 0 });
-      return { ...owner, state: 'RECOVERING' };
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Dừng mô phỏng' }));
-    await waitFor(() => expect(labApi.cancelLabRun).toHaveBeenLastCalledWith('blocked-owner'));
-    await waitFor(() => expect(screen.getByRole('button', { name: /Inject kịch bản này/ })).toBeEnabled());
-  });
-
-  it('keeps polling terminal owners until cleanup releases the simulator', async () => {
-    const owner = labRun({ state: 'FAILED', cleanup_required: true });
-    vi.mocked(labApi.fetchLabRun).mockResolvedValueOnce(owner).mockResolvedValue(labRun({ state: 'FAILED', cleanup_required: false }));
-    renderComponent('/lab?run=run-uuid-1234');
-    expect(await screen.findByRole('button', { name: 'Dừng mô phỏng' })).toBeEnabled();
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Dừng mô phỏng' })).not.toBeInTheDocument(), { timeout: 4000 });
-    expect(vi.mocked(labApi.fetchActiveLabRuns).mock.calls.length).toBeGreaterThan(1);
-  });
-
-  it('blocks IoT starts when simulator ownership cannot be checked', async () => {
-    vi.mocked(labApi.fetchActiveLabRuns).mockRejectedValue(new Error('Simulator không phản hồi'));
-    renderComponent();
-    await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
-    fireEvent.change(screen.getByLabelText('Chọn bộ mô phỏng'), { target: { value: 'iot-demo' } });
-    await screen.findByRole('heading', { name: 'Camera Collector Gap' });
-    expect(await screen.findByText('Không kiểm tra được phiên mô phỏng')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Inject kịch bản này/ })).toBeDisabled();
-  });
-
-  it('keeps Cloud usable while simulator ownership is unavailable and blocks IoT starts', async () => {
-    vi.mocked(labApi.fetchActiveLabRuns).mockResolvedValue({ items: [], total: 0, simulator_error: 'Simulator offline' });
-    renderComponent();
-    await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
-    expect(await screen.findByText('Simulator offline')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Inject kịch bản này/ })).toBeEnabled();
-    fireEvent.change(screen.getByLabelText('Chọn bộ mô phỏng'), { target: { value: 'iot-demo' } });
-    await screen.findByRole('heading', { name: 'Camera Collector Gap' });
-    expect(screen.getByRole('button', { name: /Inject kịch bản này/ })).toBeDisabled();
-  });
-
-  it('can stop an IoT owner from the Cloud catalogue without fetching an undefined tracked run', async () => {
-    const owner = labRun({ domain: 'iot', state: 'FAILED', cleanup_required: true });
-    vi.mocked(labApi.fetchActiveLabRuns).mockResolvedValue({ items: [owner], total: 1 });
-    vi.mocked(labApi.cancelLabRun).mockImplementationOnce(async () => {
-      vi.mocked(labApi.fetchActiveLabRuns).mockResolvedValue({ items: [], total: 0 });
-      return { ...owner, state: 'RECOVERING' };
-    });
-    renderComponent();
-    fireEvent.click(await screen.findByRole('button', { name: 'Dừng mô phỏng' }));
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Dừng mô phỏng' })).not.toBeInTheDocument());
-    expect(labApi.fetchLabRun).not.toHaveBeenCalled();
-  });
-
-  it('allows retrying stop after requested recovery fails and leaves the terminal owner locked', async () => {
-    const owner = labRun({ domain: 'iot', state: 'FAILED', cleanup_required: true, recovery_requested: true });
-    vi.mocked(labApi.fetchActiveLabRuns).mockResolvedValue({ items: [owner], total: 1 });
-    vi.mocked(labApi.fetchLabRun).mockResolvedValue(owner);
-    vi.mocked(labApi.cancelLabRun).mockResolvedValue({ ...owner, state: 'RECOVERING' });
-    renderComponent('/lab?run=run-uuid-1234');
-    const stopButton = await screen.findByRole('button', { name: 'Dừng mô phỏng' });
-    expect(stopButton).toBeEnabled();
-    fireEvent.click(stopButton);
-    await waitFor(() => expect(labApi.cancelLabRun).toHaveBeenCalledWith(owner.run_id));
   });
 
   it('renders the mô phỏng catalogue without production proof wording', async () => {
@@ -617,24 +509,6 @@ describe('LabPage', () => {
     expect(screen.getAllByText('Chưa sẵn sàng').length).toBeGreaterThan(0);
   });
 
-  it('gives a domain-specific disable reason for an unready IoT scenario, not an AIOpsLab/Kubernetes one', async () => {
-    vi.mocked(labApi.fetchScenarioReadiness).mockResolvedValue({
-      ready: false,
-      checks: [{ key: 'iot_target_resolved', met: false, message: 'Không tìm thấy thiết bị CAM-05 trong bộ mô phỏng ITS' }],
-    });
-    renderComponent();
-
-    const suiteSelect = await screen.findByRole('combobox', { name: 'Chọn bộ mô phỏng' });
-    fireEvent.change(suiteSelect, { target: { value: 'iot-demo' } });
-    fireEvent.click(await screen.findByRole('button', { name: /Camera Collector Gap/i }));
-
-    const prerequisites = await screen.findByRole('region', { name: /điều kiện tiên quyết/i });
-    expect(within(prerequisites).getByText(/không tìm thấy thiết bị cam-05/i)).toBeInTheDocument();
-    expect(within(prerequisites).queryByText(/Cụm Kubernetes/i)).not.toBeInTheDocument();
-    expect(within(prerequisites).queryByText(/AIOpsLab runtime/i)).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /inject kịch bản này/i })).toBeDisabled();
-  });
-
   it('does not announce success when a telemetry run fails', async () => {
     vi.mocked(labApi.startLabRun).mockResolvedValueOnce({
       run_id: 'run-uuid-1234',
@@ -756,39 +630,6 @@ describe('LabPage', () => {
     expect(selected).toHaveFocus();
   });
 
-  it('switches between suites without exposing scenarios from the other domain', async () => {
-    renderComponent();
-
-    await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
-    expect(screen.queryByRole('button', { name: /Camera Collector Gap/i })).not.toBeInTheDocument();
-
-    const suiteSelect = screen.getByRole('combobox', { name: 'Chọn bộ mô phỏng' });
-    fireEvent.change(suiteSelect, { target: { value: 'iot-demo' } });
-
-    expect(await screen.findByRole('heading', { name: 'Camera Collector Gap' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Hotel Reservation Misconfiguration/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Social Network CPU Saturation/i })).not.toBeInTheDocument();
-    expect(suiteSelect).toHaveValue('iot-demo');
-  });
-
-  it('never loses or terminates an ongoing run when the suite is switched', async () => {
-    vi.mocked(labApi.startLabRun).mockResolvedValueOnce({
-      run_id: 'run-uuid-1234', accepted: 1, execution_mode: 'telemetry', message: 'Queued.',
-    });
-    renderComponent();
-
-    await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
-    fireEvent.click(screen.getByRole('button', { name: /Social Network CPU Saturation/i }));
-    fireEvent.click(screen.getByRole('button', { name: /inject kịch bản này/i }));
-    expect(await screen.findByText('running')).toBeInTheDocument();
-
-    const suiteSelect = screen.getByRole('combobox', { name: 'Chọn bộ mô phỏng' });
-    fireEvent.change(suiteSelect, { target: { value: 'iot-demo' } });
-
-    expect(screen.getByText('running')).toBeInTheDocument();
-    expect(labApi.cancelLabRun).not.toHaveBeenCalled();
-  });
-
   it('filters out fixture scenarios and only displays telemetry scenarios', async () => {
     const rawFixture = {
       ...firstTelemetryScenario,
@@ -805,15 +646,10 @@ describe('LabPage', () => {
     expect(screen.queryByText('Offline Fixture Only')).not.toBeInTheDocument();
   });
 
-  it('renders the exact Vietnamese source labels for cloud and IoT scenarios', async () => {
+  it('renders the exact Vietnamese source label for cloud scenarios', async () => {
     renderComponent();
     await screen.findByRole('heading', { name: 'Hotel Reservation Misconfiguration' });
     expect(screen.getAllByText('Cloud lab thật').length).toBeGreaterThan(0);
-
-    const suiteSelect = screen.getByRole('combobox', { name: 'Chọn bộ mô phỏng' });
-    fireEvent.change(suiteSelect, { target: { value: 'iot-demo' } });
-    await screen.findByRole('heading', { name: 'Camera Collector Gap' });
-    expect(screen.getAllByText('Thiết bị IoT mô phỏng').length).toBeGreaterThan(0);
   });
 
   it('restores a tracked run from the `run` URL search parameter on load', async () => {

@@ -399,3 +399,133 @@
   gap: 8px;
 }
 
+
+/* Embedded 1-click Investigation Workspace inside IncidentDetailPage */
+.incident-header-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.incident-workspace-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.incident-alert-switcher {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--token-line);
+  border-radius: var(--token-radius);
+  background: var(--token-surface);
+}
+
+.incident-switcher-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--token-muted);
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.incident-switcher-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.incident-alert-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 5px 10px;
+  border: 1px solid var(--token-line);
+  border-radius: var(--token-radius);
+  background: var(--token-surface-soft);
+  color: var(--token-text);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color var(--duration-color) var(--ease-color), background-color var(--duration-color) var(--ease-color), transform var(--duration-press) var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .incident-alert-pill:hover {
+    border-color: var(--line-strong);
+    background: var(--surface-raised);
+  }
+}
+
+.incident-alert-pill:active {
+  transform: scale(var(--scale-press));
+}
+
+.incident-alert-pill.is-active {
+  border-color: var(--token-accent);
+  background: var(--accent-soft);
+}
+
+.incident-pill-name {
+  font-weight: 650;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.incident-pill-svc {
+  color: var(--token-muted);
+  font-size: 11px;
+}
+
+.incident-alert-row.is-selected {
+  background: var(--accent-soft);
+}
+
+/* Telemetry K8s tab inside InvestigationWorkspace */
+.investigation-k8s-telemetry {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.inv-k8s-quickbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--token-line);
+  border-radius: var(--token-radius);
+  background: var(--token-surface-soft);
+}
+
+.inv-k8s-scope {
+  color: var(--token-accent);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.inv-k8s-quicklinks {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .incident-alert-pill {
+    transition: none;
+    transform: none;
+  }
+}

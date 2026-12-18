@@ -1,24 +1,32 @@
-import React from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { Link, useParams } from 'react-router-dom';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
   BellRing,
   CheckCircle2,
   ChevronRight,
   Clock,
   ExternalLink,
+  GitBranch,
   Layers,
   MessageSquareText,
+  Network,
   RotateCw,
   Server,
   ShieldAlert,
+  Sparkles,
 } from 'lucide-react';
+import { fetchAlertDetail, reanalyzeAlert } from '../../api/client';
 import { PageHeader } from '../../components/PageHeader';
 import { StatePanel } from '../../components/StatePanel';
 import { StatusBadge, type StatusBadgeTone } from '../../components/StatusBadge';
+import { useRcaTrace } from '../alerts/useRcaTrace';
+import { InvestigationWorkspace } from '../investigation/InvestigationWorkspace';
+import { runPhase } from '../investigation/model';
 import { fetchIncident, incidentKeys } from './api';
-import type { IncidentSeverity, IncidentStatus } from './types';
+import type { IncidentSeverity, IncidentStatus, LinkedAlertSummary } from './types';
 import './incidents.css';
+import '../alerts/alerts.css';
 
 const statusTone = (status: IncidentStatus): StatusBadgeTone => {
   switch (status) {
@@ -119,8 +127,19 @@ function formatTimestamp(isoString: string | null): string {
   }
 }
 
+function pickPrimaryAlert(alerts: LinkedAlertSummary[]): LinkedAlertSummary | null {
+  if (!alerts.length) return null;
+  const firingCritical = alerts.find((a) => a.status === 'FIRING' && a.severity === 'critical');
+  if (firingCritical) return firingCritical;
+  const firing = alerts.find((a) => a.status === 'FIRING');
+  if (firing) return firing;
+  return alerts[0];
+}
+
 export const IncidentDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const queryClient = useQueryClient();
 
   const {
     data: incident,
@@ -133,6 +152,64 @@ export const IncidentDetailPage: React.FC = () => {
     queryFn: () => fetchIncident(id!),
     enabled: Boolean(id),
   });
+
+  const primaryAlert = useMemo(
+    () => (incident ? pickPrimaryAlert(incident.alerts) : null),
+    [incident],
+  );
+  const requestedAlertId = searchParams.get('alert');
+  const [selectedAlertId, setSelectedAlertId] = useState<string | null>(requestedAlertId);
+
+  useEffect(() => {
+    if (!incident) return;
+    const validIds = new Set(incident.alerts.map((a) => a.id));
+    if (requestedAlertId && validIds.has(requestedAlertId)) {
+      setSelectedAlertId(requestedAlertId);
+      return;
+    }
+    if (!selectedAlertId || !validIds.has(selectedAlertId)) {
+      setSelectedAlertId(primaryAlert?.id ?? null);
+    }
+  }, [incident, primaryAlert, requestedAlertId, selectedAlertId]);
+
+  const activeAlertSummary = useMemo(
+    () => incident?.alerts.find((a) => a.id === selectedAlertId) ?? primaryAlert,
+    [incident, selectedAlertId, primaryAlert],
+  );
+  const activeAlertId = activeAlertSummary?.id ?? null;
+
+  const alertQuery = useQuery({
+    queryKey: ['alert', activeAlertId],
+    queryFn: () => (activeAlertId ? fetchAlertDetail(activeAlertId) : Promise.reject(new Error('No alert'))),
+    enabled: Boolean(activeAlertId),
+    refetchInterval: (query) =>
+      ['QUEUED', 'COLLECTING_CONTEXT', 'ANALYZING'].includes(query.state.data?.latest_rca?.state ?? '')
+        ? 3000
+        : false,
+  });
+
+  const reanalyzeMutation = useMutation({
+    mutationFn: () =>
+      activeAlertId ? reanalyzeAlert(activeAlertId) : Promise.reject(new Error('No alert selected')),
+    onSuccess: () => {
+      if (activeAlertId) {
+        void queryClient.invalidateQueries({ queryKey: ['alert', activeAlertId] });
+      }
+      void alertQuery.refetch();
+    },
+  });
+
+  const activeAlertDetail = alertQuery.data;
+  const activeRun = activeAlertDetail?.latest_rca;
+  const activePhase = runPhase(activeRun);
+  const { data: liveTrace } = useRcaTrace(activeRun?.id, activePhase === 'running');
+
+  const selectAlert = (alertId: string) => {
+    setSelectedAlertId(alertId);
+    const next = new URLSearchParams(searchParams);
+    next.set('alert', alertId);
+    setSearchParams(next, { replace: true });
+  };
 
   if (isLoading) {
     return (
@@ -173,19 +250,41 @@ export const IncidentDetailPage: React.FC = () => {
       </nav>
 
       <PageHeader
-        eyebrow="Chi tiết sự cố"
+        eyebrow="Không gian điều tra sự cố"
         title={incident.title}
         description={`Mã sự cố: ${incident.id} · Quy tắc: ${incident.correlation_rule_label}`}
         actions={
-          <button
-            type="button"
-            className="button button-icon"
-            onClick={() => refetch()}
-            disabled={isFetching}
-            aria-label="Làm mới sự cố"
-          >
-            <RotateCw size={15} className={isFetching ? 'is-spinning' : ''} />
-          </button>
+          <div className="incident-header-actions">
+            {activeAlertId && (
+              <>
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => reanalyzeMutation.mutate()}
+                  disabled={reanalyzeMutation.isPending || activePhase === 'running'}
+                >
+                  <Sparkles size={14} />
+                  <span>{reanalyzeMutation.isPending ? 'Đang khởi chạy…' : 'Phân tích lại'}</span>
+                </button>
+                <Link to={`/alerts/${activeAlertId}`} className="button">
+                  <ExternalLink size={14} />
+                  <span>Mở toàn trang cảnh báo</span>
+                </Link>
+              </>
+            )}
+            <button
+              type="button"
+              className="button button-icon"
+              onClick={() => {
+                void refetch();
+                if (activeAlertId) void alertQuery.refetch();
+              }}
+              disabled={isFetching || alertQuery.isFetching}
+              aria-label="Làm mới sự cố"
+            >
+              <RotateCw size={15} className={isFetching || alertQuery.isFetching ? 'is-spinning' : ''} />
+            </button>
+          </div>
         }
       />
 
@@ -208,14 +307,79 @@ export const IncidentDetailPage: React.FC = () => {
         </span>
       </div>
 
+      {/* 2. Sơ đồ điều tra 3 luồng + ChatOps + Telemetry K8s ngay tại trang Sự cố (1-click) */}
+      {incident.alerts.length > 0 && (
+        <section className="incident-workspace-section" aria-label="Không gian điều tra trực tiếp">
+          <div className="incident-alert-switcher" role="region" aria-label="Chọn cảnh báo để xem sơ đồ điều tra">
+            <span className="incident-switcher-label">
+              <GitBranch size={13} aria-hidden="true" />
+              Sơ đồ điều tra theo cảnh báo:
+            </span>
+            <div className="incident-switcher-pills">
+              {incident.alerts.map((alert) => {
+                const isSelected = alert.id === activeAlertId;
+                return (
+                  <button
+                    key={alert.id}
+                    type="button"
+                    aria-pressed={isSelected}
+                    className={`incident-alert-pill${isSelected ? ' is-active' : ''}`}
+                    onClick={() => selectAlert(alert.id)}
+                  >
+                    <span className="incident-pill-name">{alert.alert_name}</span>
+                    <span className="mono incident-pill-svc">{alert.service}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {alertQuery.isPending ? (
+            <StatePanel
+              state="loading"
+              title="Đang dựng sơ đồ điều tra 3 luồng…"
+              description="Đang tải giả thuyết RCA, chứng cứ và lịch sử trao đổi của cảnh báo đang chọn."
+            />
+          ) : alertQuery.isError || !activeAlertDetail ? (
+            <StatePanel
+              state="unavailable"
+              title="Chưa tải được sơ đồ điều tra cho cảnh báo này"
+              description={
+                (alertQuery.error as Error)?.message ||
+                'Bạn có thể tải lại hoặc mở trực tiếp trang cảnh báo chi tiết bên dưới.'
+              }
+              action={
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => void alertQuery.refetch()}
+                >
+                  Tải lại sơ đồ điều tra
+                </button>
+              }
+            />
+          ) : (
+            <InvestigationWorkspace
+              key={activeAlertDetail.id}
+              alert={activeAlertDetail}
+              run={activeRun}
+              liveTrace={liveTrace}
+              onReanalyze={() => reanalyzeMutation.mutate()}
+              isReanalyzing={reanalyzeMutation.isPending}
+              hideIncidentLink
+            />
+          )}
+        </section>
+      )}
+
+      {/* 3. Hồ sơ gom nhóm, Bảng cảnh báo đính kèm & Trạng thái phục hồi */}
       <div className="incident-detail-layout">
         <div className="incident-detail-main">
-          {/* 2. Đối tượng & Nhóm cảnh báo */}
           <section className="panel" aria-labelledby="incident-subject-title">
             <div className="panel-header">
               <div className="panel-title">
                 <Server size={16} />
-                <h3 id="incident-subject-title">Đối tượng vận hành & Quy tắc gom nhóm</h3>
+                <h3 id="incident-subject-title">Đối tượng vận hành &amp; Quy tắc gom nhóm</h3>
               </div>
             </div>
             <div className="panel-body section-stack">
@@ -255,7 +419,6 @@ export const IncidentDetailPage: React.FC = () => {
             </div>
           </section>
 
-          {/* 3. Tiến trình điều tra & Danh sách cảnh báo với RCA theo từng alert */}
           <section className="panel" aria-labelledby="grouped-alerts-title">
             <div className="panel-header">
               <div className="panel-title">
@@ -284,7 +447,10 @@ export const IncidentDetailPage: React.FC = () => {
                     </thead>
                     <tbody>
                       {incident.alerts.map((alert) => (
-                        <tr key={alert.id} className="incident-alert-row">
+                        <tr
+                          key={alert.id}
+                          className={`incident-alert-row${alert.id === activeAlertId ? ' is-selected' : ''}`}
+                        >
                           <td className="incident-alert-name-cell">
                             <Link
                               to={`/alerts/${alert.id}`}
@@ -326,9 +492,9 @@ export const IncidentDetailPage: React.FC = () => {
                             <Link
                               to={`/alerts/${alert.id}`}
                               className="incident-inspect-btn font-sm"
-                              aria-label={`Xem chứng cứ cảnh báo ${alert.id}`}
+                              aria-label={`Xem sơ đồ điều tra cảnh báo ${alert.id}`}
                             >
-                              <span>Xem chứng cứ</span>
+                              <span>Sơ đồ điều tra</span>
                               <ExternalLink size={11} />
                             </Link>
                           </td>
@@ -342,7 +508,7 @@ export const IncidentDetailPage: React.FC = () => {
           </section>
         </div>
 
-        {/* 4. Cột bên: Phục hồi & ChatOps */}
+        {/* 4. Cột bên: Phục hồi & Liên kết quan sát K8s */}
         <aside className="incident-detail-sidebar">
           <section className="panel" aria-labelledby="recovery-section-title">
             <div className="panel-header">
@@ -378,7 +544,7 @@ export const IncidentDetailPage: React.FC = () => {
                   <div className="chatops-linked-session">
                     <p className="font-sm muted">Trao đổi với Agent cạnh sơ đồ điều tra:</p>
                     <Link
-                      to={`/alerts/${incident.alerts[0].id}`}
+                      to={`/alerts/${activeAlertId ?? incident.alerts[0].id}`}
                       className="button button-primary width-full"
                     >
                       <MessageSquareText size={14} />
@@ -400,6 +566,24 @@ export const IncidentDetailPage: React.FC = () => {
               </div>
             </div>
             <div className="panel-body section-stack">
+              {activeAlertSummary && (
+                <>
+                  <Link
+                    to={`/workloads?search=${encodeURIComponent(activeAlertSummary.service)}`}
+                    className="button button-ghost width-full"
+                  >
+                    <Layers size={14} />
+                    <span>Workloads &amp; Logs ({activeAlertSummary.service})</span>
+                  </Link>
+                  <Link
+                    to={`/cloud-topology?service=${encodeURIComponent(activeAlertSummary.service)}`}
+                    className="button button-ghost width-full"
+                  >
+                    <Network size={14} />
+                    <span>Topology dịch vụ ({activeAlertSummary.service})</span>
+                  </Link>
+                </>
+              )}
               <Link to="/alerts" className="button button-ghost width-full">
                 <span>Xem tất cả cảnh báo thô</span>
               </Link>

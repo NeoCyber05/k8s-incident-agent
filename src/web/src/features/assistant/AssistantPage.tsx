@@ -2,7 +2,8 @@ import type { SessionEventItem } from './sessionTypes';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { type InfiniteData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowDown, Menu, Radar, RotateCw } from 'lucide-react';
+import { ArrowDown, Menu, RotateCw } from 'lucide-react';
+import { AppLogo } from '../../components/AppLogo';
 import { PageHeader } from '../../components/PageHeader';
 import { fetchIncident, incidentKeys } from '../incidents/api';
 import { AssistantTimeline } from './AssistantTimeline';
@@ -480,9 +481,7 @@ export const AssistantPage: React.FC = () => {
             <main className="assistant-chat-scroll" ref={scrollerRef} onScroll={handleChatScroll}>
               {timeline.length === 0 ? (
                 <section className="assistant-empty-state" aria-label="Bắt đầu phiên điều tra">
-                  <span className="assistant-empty-mark">
-                    <Radar size={22} />
-                  </span>
+                  <AppLogo className="assistant-empty-logo" size={52} />
                   <h2>Bắt đầu một phiên điều tra.</h2>
                   <div className="assistant-suggestions">
                     {SUGGESTIONS.map((suggestion) => (
@@ -499,7 +498,7 @@ export const AssistantPage: React.FC = () => {
                 </section>
               ) : (
                 <div className="assistant-conversation">
-                  <AssistantTimeline items={timeline} onActionUpdated={handleActionUpdated} />
+                  <AssistantTimeline items={timeline} onActionUpdated={handleActionUpdated} running={running} />
                   {running ? <AgentActivity phase={activityPhase} /> : null}
                 </div>
               )}

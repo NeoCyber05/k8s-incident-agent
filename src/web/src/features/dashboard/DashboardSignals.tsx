@@ -19,10 +19,7 @@ const SIGNALS = [
     query: 'sum(process_resident_memory_bytes) / 1024 / 1024' },
 ] as const;
 
-const TRENDS = [
-  { key: 'device_availability', label: 'Thiết bị trực tuyến', unit: '%', query: '100 * avg(its_device_up)' },
-  ...SIGNALS,
-] as const;
+const TRENDS = SIGNALS;
 
 export function DashboardSignals({ data, pending, failed, timeRangeMinutes, refreshInterval, onRetry }: {
   data?: DashboardOverviewResponse;
@@ -33,7 +30,7 @@ export function DashboardSignals({ data, pending, failed, timeRangeMinutes, refr
   onRetry: () => void;
 }) {
   const [selection, setSelection] = useState<string | null>(null);
-  const [trendKey, setTrendKey] = useState<(typeof TRENDS)[number]['key']>('device_availability');
+  const [trendKey, setTrendKey] = useState<(typeof TRENDS)[number]['key']>('request_rate_rps');
   const trend = TRENDS.find(item => item.key === trendKey)!;
   const signal = SIGNALS.find(item => item.key === selection);
   const history = useQuery({
@@ -88,7 +85,6 @@ export function DashboardSignals({ data, pending, failed, timeRangeMinutes, refr
           {TRENDS.map(item => <button type="button" key={item.key} aria-pressed={trendKey === item.key}
             onClick={() => setTrendKey(item.key)}>{item.label}</button>)}
         </div>
-        {trendKey === 'device_availability' && <p className="dashboard-chart-caption">Tỷ lệ thiết bị ITS trực tuyến trong số thiết bị có dữ liệu giám sát.</p>}
         {trendHistory.isPending ? <StatePanel state="loading" title="Đang tải diễn biến chỉ số" /> : trendHistory.isError ?
           <StatePanel state="error" title="Không tải được diễn biến chỉ số" description={trendHistory.error.message}
             action={<button type="button" className="button" onClick={() => trendHistory.refetch()}>Thử lại diễn biến</button>} /> :

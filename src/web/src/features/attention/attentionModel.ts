@@ -1,7 +1,6 @@
 import type { IncidentListItem, IncidentSeverity } from '../incidents/types';
-import type { ItsIncident } from '../livemap/types';
 
-export type AttentionDomain = 'its' | 'service';
+export type AttentionDomain = 'service';
 export type AttentionScope = 'total' | AttentionDomain;
 
 export interface AttentionItem {
@@ -43,29 +42,23 @@ function tally(counts: AttentionCounts, item: AttentionItem) {
 const openedTime = (item: AttentionItem) => Date.parse(item.openedAt) || 0;
 
 /**
- * Merge the generic incident list with the ITS topology list.
- * `its === null` means the ITS list is unavailable: every incident is then a
- * non-predictive service incident.
+ * Build attention summary from open service incidents.
  */
-export function buildAttention(incidents: IncidentListItem[], its: ItsIncident[] | null): AttentionSummary {
-  const itsById = new Map((its ?? []).map((incident) => [incident.incident_id, incident]));
+export function buildAttention(incidents: IncidentListItem[]): AttentionSummary {
   const items = incidents
     .filter((incident) => incident.status === 'OPEN')
-    .map((incident): AttentionItem => {
-      const itsIncident = itsById.get(incident.id);
-      return {
-        id: incident.id,
-        title: incident.title,
-        severity: incident.current_severity,
-        domain: itsIncident ? 'its' : 'service',
-        predictive: itsIncident?.predictive === true,
-        openedAt: incident.opened_at,
-      };
-    })
-    .sort((a, b) => Number(a.predictive) - Number(b.predictive) || openedTime(b) - openedTime(a));
+    .map((incident): AttentionItem => ({
+      id: incident.id,
+      title: incident.title,
+      severity: incident.current_severity,
+      domain: 'service',
+      predictive: false,
+      openedAt: incident.opened_at,
+    }))
+    .sort((a, b) => openedTime(b) - openedTime(a));
 
   const total = emptyCounts();
-  const byDomain: Record<AttentionDomain, AttentionCounts> = { its: emptyCounts(), service: emptyCounts() };
+  const byDomain: Record<AttentionDomain, AttentionCounts> = { service: emptyCounts() };
   for (const item of items) {
     tally(total, item);
     tally(byDomain[item.domain], item);

@@ -5,8 +5,6 @@ import { MemoryRouter } from 'react-router-dom';
 import { DashboardPage } from './DashboardPage';
 import * as api from './api';
 import type { DashboardOverviewResponse } from '../../api/types';
-import { forecastState, powerOutageIncident, topologyFixture } from '../livemap/fixtures';
-import { ItsModuleDisabledError } from '../livemap/api';
 
 vi.mock('./api', () => ({
   fetchDashboardOverview: vi.fn(),
@@ -54,20 +52,6 @@ vi.mock('../incidents/api', () => ({
     summary: () => ['incidents', 'summary'] as const,
   },
 }));
-
-const { itsApi } = vi.hoisted(() => ({
-  itsApi: {
-    fetchItsTopology: vi.fn(),
-    fetchItsFieldState: vi.fn(),
-    fetchItsCorridors: vi.fn(),
-    fetchItsActiveIncidents: vi.fn(),
-  },
-}));
-
-vi.mock('../livemap/api', async () => {
-  const actual = await vi.importActual<typeof import('../livemap/api')>('../livemap/api');
-  return { ...actual, ...itsApi };
-});
 
 function renderDashboard(ui: React.ReactElement = <DashboardPage />) {
   const queryClient = new QueryClient({
@@ -135,15 +119,6 @@ describe('DashboardPage', () => {
     vi.clearAllMocks();
     vi.mocked(api.fetchTelemetryQueryRange).mockResolvedValue({ status: 'success', query: '', start: 100, end: 110, step: '10s', result: [] });
     fetchIncidentSummary.mockResolvedValue(mockIncidentSummary);
-    itsApi.fetchItsTopology.mockResolvedValue({ nodes: topologyFixture });
-    itsApi.fetchItsFieldState.mockResolvedValue(forecastState);
-    itsApi.fetchItsCorridors.mockResolvedValue({
-      corridors: [
-        { id: 'truong-chinh', name: 'Trường Chinh', sites: ['nga-tu-so', 'nga-tu-vong'] },
-        { id: 'tay-son', name: 'Tây Sơn', sites: ['nga-tu-so'] },
-      ],
-    });
-    itsApi.fetchItsActiveIncidents.mockResolvedValue({ incidents: [{ ...powerOutageIncident, predictive: true }] });
   });
 
   it('renders the operational overview heading while data is pending', () => {
@@ -167,7 +142,7 @@ describe('DashboardPage', () => {
       '/?severity=critical',
     );
     expect(screen.getByRole('region', { name: 'Áp lực sự cố' })).toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'Hạ tầng giao thông' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Telemetry hệ thống' })).toBeInTheDocument();
   });
 
   it('keeps the compact status strip to at most four summary items and does not duplicate counts', async () => {
@@ -181,7 +156,6 @@ describe('DashboardPage', () => {
 
     expect(document.querySelectorAll('.status-summary-item')).toHaveLength(0);
     expect(document.querySelectorAll('.kpi-box').length).toBe(0);
-    expect(screen.queryByText('Throughput (RPS)')).not.toBeInTheDocument();
     expect(screen.queryByText('Active Incidents')).not.toBeInTheDocument();
 
     expect(within(screen.getByRole('region', { name: 'Áp lực sự cố' })).getAllByText('Nghiêm trọng')).toHaveLength(1);
@@ -247,7 +221,7 @@ describe('DashboardPage', () => {
     });
     renderDashboard();
 
-    const telemetry = screen.getByRole('region', { name: 'Hạ tầng giao thông' });
+    const telemetry = screen.getByRole('region', { name: 'Telemetry hệ thống' });
     await waitFor(() => {
       const states = within(telemetry).getAllByRole('status');
       expect(states.some((el) => el.getAttribute('data-state') === 'unavailable')).toBe(true);
@@ -269,10 +243,9 @@ describe('DashboardPage', () => {
     renderDashboard();
 
     const pressure = await screen.findByRole('region', { name: 'Áp lực sự cố' });
-    const telemetry = screen.getByRole('region', { name: 'Hạ tầng giao thông' });
+    const telemetry = screen.getByRole('region', { name: 'Telemetry hệ thống' });
     expect(pressure.compareDocumentPosition(telemetry) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-    expect(within(telemetry).getByRole('button', { name: /tổng quan its/i })).toBeInTheDocument();
     expect(within(telemetry).getByRole('button', { name: /chỉ số/i })).toBeInTheDocument();
     expect(within(telemetry).getByRole('button', { name: /nhật ký/i })).toBeInTheDocument();
     expect(within(telemetry).queryByText(/promql|loki/i)).not.toBeInTheDocument();
@@ -291,36 +264,10 @@ describe('DashboardPage', () => {
   it('no longer offers AIOpsLab applications and loads overview without app scope', async () => {
     vi.mocked(api.fetchDashboardOverview).mockResolvedValue(mockOverviewData);
     renderDashboard();
-    await screen.findByRole('list', { name: 'Trạng thái thiết bị' });
+    await screen.findByText('14,5');
     expect(screen.queryByRole('combobox', { name: 'Ứng dụng' })).not.toBeInTheDocument();
     expect(screen.queryByText(/hotel reservation|social network/i)).not.toBeInTheDocument();
     expect(api.fetchDashboardOverview).toHaveBeenCalledWith();
-  });
-
-  it('renders ITS field health grouped by intersection without a corridor filter', async () => {
-    vi.mocked(api.fetchDashboardOverview).mockResolvedValue(mockOverviewData);
-    renderDashboard();
-    const health = await screen.findByLabelText('Điểm sức khỏe trung bình');
-    expect(health).toHaveTextContent('6 thiết bị');
-    expect(screen.queryByText('—')).not.toBeInTheDocument();
-    expect(screen.queryByText('–')).not.toBeInTheDocument();
-    expect(screen.queryByRole('combobox', { name: 'Tuyến' })).not.toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'Theo nút giao' })).toBeInTheDocument();
-  });
-
-  it('counts predictive ITS incidents in the incident card', async () => {
-    vi.mocked(api.fetchDashboardOverview).mockResolvedValue(mockOverviewData);
-    renderDashboard();
-    const pressure = screen.getByRole('region', { name: 'Áp lực sự cố' });
-    expect(await within(pressure).findByRole('link', { name: '1 sự cố dự báo' })).toHaveAttribute('href', '/map');
-  });
-
-  it('explains when the ITS module is disabled', async () => {
-    itsApi.fetchItsTopology.mockRejectedValue(new ItsModuleDisabledError());
-    vi.mocked(api.fetchDashboardOverview).mockResolvedValue(mockOverviewData);
-    renderDashboard();
-    const region = screen.getByRole('region', { name: 'Hạ tầng giao thông' });
-    expect(await within(region).findByText('Module ITS chưa bật')).toBeInTheDocument();
   });
 
   it('always shows the improved panels without customization, ignoring old saved choices', () => {
@@ -341,14 +288,17 @@ describe('DashboardPage', () => {
     vi.mocked(api.fetchTelemetryQueryRange).mockResolvedValue({ status: 'success', query: '', start: 100, end: 110, step: '10s', result: [{ metric: {}, values: [[100, '14.5'], [110, '18']] }] });
     renderDashboard();
     await screen.findByText('14,5');
-    expect(api.fetchTelemetryQueryRange).toHaveBeenCalledWith(expect.objectContaining({ query: '100 * avg(its_device_up)' }));
+    expect(api.fetchTelemetryQueryRange).toHaveBeenCalledWith(expect.objectContaining({ query: 'sum(rate(http_requests_total[1m]))' }));
     fireEvent.change(screen.getByRole('combobox', { name: 'Khoảng thời gian' }), { target: { value: '60' } });
     const trigger = screen.getByRole('button', { name: 'Xem biểu đồ Lưu lượng' });
     trigger.focus();
     fireEvent.click(trigger);
     const drawer = screen.getByRole('complementary', { name: 'Chi tiết Lưu lượng' });
     await waitFor(() => expect(drawer.querySelector('svg.metric-svg')).toBeInTheDocument());
-    const request = vi.mocked(api.fetchTelemetryQueryRange).mock.calls.find(([params]) => params.query === 'sum(rate(http_requests_total[1m]))')![0];
+    const matchingCalls = vi.mocked(api.fetchTelemetryQueryRange).mock.calls.filter(
+      ([params]) => params.query === 'sum(rate(http_requests_total[1m]))',
+    );
+    const request = matchingCalls[matchingCalls.length - 1]![0];
     expect(request.end - request.start).toBe(3600);
     expect(request.query).toBe('sum(rate(http_requests_total[1m]))');
     fireEvent.keyDown(within(drawer).getByRole('button', { name: 'Đóng chi tiết' }), { key: 'Escape' });
@@ -378,10 +328,11 @@ describe('DashboardPage', () => {
     renderDashboard();
     await screen.findByText('14,5');
     fireEvent.click(screen.getByRole('button', { name: 'Xem biểu đồ Lưu lượng' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Không tải được biểu đồ');
+    const drawer = screen.getByRole('complementary', { name: 'Chi tiết Lưu lượng' });
+    expect(await within(drawer).findByRole('alert')).toHaveTextContent('Không tải được biểu đồ');
     vi.mocked(api.fetchTelemetryQueryRange).mockResolvedValue({ status: 'success', query: '', start: 100, end: 110, step: '10s', result: [] });
-    fireEvent.click(screen.getByRole('button', { name: 'Thử lại biểu đồ' }));
-    expect(await within(screen.getByRole('complementary', { name: 'Chi tiết Lưu lượng' })).findByText('Chưa có mẫu trong khoảng thời gian này')).toBeInTheDocument();
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Thử lại biểu đồ' }));
+    expect(await within(drawer).findByText('Chưa có mẫu trong khoảng thời gian này')).toBeInTheDocument();
   });
 
   it('does not keep a cached metric snapshot looking current after refresh failure', async () => {
@@ -398,8 +349,7 @@ describe('DashboardPage', () => {
     vi.mocked(api.fetchDashboardOverview).mockResolvedValue(mockOverviewData);
     renderDashboard();
     const trends = screen.getByRole('region', { name: 'Chỉ số theo thời gian' });
-    expect(within(trends).getByText('Tỷ lệ thiết bị ITS trực tuyến trong số thiết bị có dữ liệu giám sát.')).toBeInTheDocument();
-    expect(within(trends).getByRole('button', { name: 'Thiết bị trực tuyến' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(trends).getByRole('button', { name: 'Lưu lượng' })).toHaveAttribute('aria-pressed', 'true');
     fireEvent.change(screen.getByRole('combobox', { name: 'Khoảng thời gian' }), { target: { value: '60' } });
     fireEvent.click(within(trends).getByRole('button', { name: 'Độ trễ p95' }));
     await waitFor(() => expect(api.fetchTelemetryQueryRange).toHaveBeenLastCalledWith(expect.objectContaining({

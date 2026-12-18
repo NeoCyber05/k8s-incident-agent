@@ -28,16 +28,16 @@ describe('lab API client', () => {
   it('loads scenario-scoped readiness checks with domain/suite/scenario query params', async () => {
     const payload = {
       ready: true,
-      checks: [{ key: 'iot_target_resolved', met: true, message: 'resolved CAM-05' }],
+      checks: [{ key: 'kubernetes_reachable', met: true, message: 'cluster ready' }],
     };
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => payload });
     vi.stubGlobal('fetch', fetchMock);
 
     await expect(
-      fetchScenarioReadiness({ domain: 'iot', suiteId: 'iot-demo', scenarioId: 'collector_gap' }),
+      fetchScenarioReadiness({ domain: 'cloud', suiteId: 'aiopslab', scenarioId: 'misconfig_app_hotel_res' }),
     ).resolves.toEqual(payload);
     expect(fetchMock).toHaveBeenCalledWith(
-      '/api/v1/lab/readiness?suite_id=iot-demo&scenario_id=collector_gap&domain=iot',
+      '/api/v1/lab/readiness?suite_id=aiopslab&scenario_id=misconfig_app_hotel_res&domain=cloud',
     );
   });
 
@@ -46,8 +46,8 @@ describe('lab API client', () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => payload });
     vi.stubGlobal('fetch', fetchMock);
 
-    await expect(fetchActiveLabRuns('iot')).resolves.toEqual(payload);
-    expect(fetchMock).toHaveBeenCalledWith('/api/v1/lab/runs?active=true&domain=iot');
+    await expect(fetchActiveLabRuns('cloud')).resolves.toEqual(payload);
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/lab/runs?active=true&domain=cloud');
   });
 
   it('passes idempotency_key/hold_for_demo/demo_hold_seconds through when starting a run', async () => {

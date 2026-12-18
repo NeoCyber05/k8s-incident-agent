@@ -313,9 +313,9 @@ export interface LabScenarioMetadata {
   phase: string;
 }
 
-export type LabDomain = 'cloud' | 'iot';
-export type LabRuntimeKind = 'aiopslab' | 'its_simulator';
-export type LabTargetKind = 'application' | 'cabinet' | 'uplink' | 'device' | 'collector';
+export type LabDomain = 'cloud';
+export type LabRuntimeKind = 'aiopslab';
+export type LabTargetKind = 'application';
 
 export interface LabTargetRef {
   kind: LabTargetKind;
@@ -355,7 +355,6 @@ export interface LabScenario {
   target_ref?: LabTargetRef | null;
   explanation?: LabScenarioExplanation | null;
   expected_alert_names?: string[];
-  simulator_scenario?: string | null;
   prediction_ref?: LabPredictionRef | null;
 }
 
@@ -573,8 +572,7 @@ export interface LabRun {
   runtime_kind?: LabRuntimeKind;
   target_kind?: LabTargetKind | null;
   target_id?: string | null;
-  // Cloud-only legacy identity; always a non-empty string for cloud runs
-  // today, but nullable server-side for IoT runs (see lab/models.py).
+  // Cloud application identity for AIOpsLab runs.
   application_id: string;
   namespace: string;
   affected_node_ids?: string[];
@@ -596,7 +594,6 @@ export interface LabRun {
   manual_investigation?: boolean;
   manual_hold_seconds?: number;
   recovery_requested?: boolean;
-  cleanup_required?: boolean;
   baseline_observation?: LabObservationSnapshot | null;
   current_observation?: LabObservationSnapshot | null;
   recovery_observations?: LabObservationSnapshot[];
@@ -614,7 +611,6 @@ export interface LabRun {
 export interface LabRunsResponse {
   items: LabRun[];
   total: number;
-  simulator_error?: string;
 }
 
 export interface StartLabRunRequest {

@@ -19,7 +19,7 @@ export function serviceTier(node:CloudNode):ServiceTier {
   const name=node.service_name.toLowerCase();
   if(node.kind==='database'||/(^|[-_])(mongodb|mongo|postgres|mysql|redis|memcached|cassandra)([-_]|$)/.test(name))return 'data';
   if(node.kind==='reverse_proxy'||/^(frontend|nginx(?:-thrift)?|api-gateway|gateway|ingress)$/.test(name))return 'gateway';
-  if(['worker','telemetry','collector','field_gateway'].includes(node.kind))return 'infrastructure';
+  if(['worker','telemetry','collector'].includes(node.kind))return 'infrastructure';
   return 'services';
 }
 export type ServiceSort='name'|'health'|'requests'|'error_ratio'|'latency_p95';

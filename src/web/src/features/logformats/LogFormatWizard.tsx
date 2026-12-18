@@ -26,7 +26,7 @@ import {
   type SnippetTarget,
   type SourceInfo,
 } from './api';
-import '../integrations/integrations.css';
+import '../../styles/settings.css';
 import './logformats.css';
 
 const STEPS = ['Dán log mẫu', 'Parse & xem trước', 'Map trường', 'Lưu & kết nối'] as const;

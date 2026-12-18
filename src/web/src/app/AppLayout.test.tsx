@@ -13,12 +13,11 @@ vi.mock('../api/client', () => ({ fetchAlerts }));
 const jsonResponse = (body: unknown) =>
   Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } }));
 
-function stubIncidentApis(incidents: unknown[] = [], its: unknown[] = []) {
+function stubIncidentApis(incidents: unknown[] = []) {
   vi.stubGlobal(
     'fetch',
     vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.startsWith('/api/v1/its/incidents')) return jsonResponse({ incidents: its });
       if (url.startsWith('/api/v1/incidents')) return jsonResponse({ items: incidents, next_cursor: null, total: incidents.length });
       return jsonResponse({});
     }),
@@ -59,34 +58,44 @@ describe('AppLayout', () => {
     vi.unstubAllGlobals();
   });
 
-  it('shows ITS-focused routes under the operational navigation labels', () => {
+  it('pins core routes, keeps Kubernetes open and folds system tools behind a toggle', () => {
     renderLayout();
-
-    expect(screen.getByRole('heading', { name: 'Vận hành' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Kiểm thử' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Hệ thống' })).toBeInTheDocument();
 
     const navigation = screen.getByRole('navigation', { name: 'Điều hướng chính' });
     expect(within(navigation).getByRole('region', { name: 'Vận hành' })).toHaveAttribute('aria-labelledby', 'sidebar-group-operations');
-    expect(within(navigation).getByRole('region', { name: 'Kiểm thử' })).toHaveAttribute('aria-labelledby', 'sidebar-group-testing');
-    expect(within(navigation).getByRole('region', { name: 'Hệ thống' })).toHaveAttribute('aria-labelledby', 'sidebar-group-system');
+    expect(within(navigation).getByRole('region', { name: 'Kubernetes' })).toHaveAttribute('aria-labelledby', 'sidebar-group-kubernetes');
+    const system = within(navigation).getByRole('region', { name: /Hệ thống/ });
 
-    expect(screen.getByRole('link', { name: /tổng quan/i })).toHaveAttribute('href', '/dashboard');
-    expect(screen.getByRole('link', { name: /sự cố/i })).toHaveAttribute('href', '/');
+    const opLinks = within(within(navigation).getByRole('region', { name: 'Vận hành' })).getAllByRole('link');
+    expect(opLinks.map((l) => l.textContent?.trim())).toEqual(['Sự cố', 'Tổng quan', 'Trợ lý AI']);
+    expect(screen.getByRole('link', { name: 'Topology K8s' })).toHaveAttribute('href', '/cloud-topology');
+    expect(screen.queryByRole('link', { name: 'Provider' })).not.toBeInTheDocument();
+
+    const toggle = within(system).getByRole('button', { name: /Hệ thống/ });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByRole('link', { name: /mô phỏng/i })).toHaveAttribute('href', '/lab');
-    expect(screen.queryByRole('link', { name: /integrations/i })).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /trợ lý ai/i })).toHaveAttribute('href', '/assistant');
     expect(screen.getByRole('link', { name: 'Provider' })).toHaveAttribute('href', '/settings/ai');
+    expect(JSON.parse(localStorage.getItem('aiops.sidebar.groups') ?? '{}')).toEqual({ system: true });
+    expect(screen.queryByRole('link', { name: /integrations/i })).not.toBeInTheDocument();
+  });
 
-    const opGroup = within(navigation).getByRole('region', { name: 'Vận hành' });
-    const opLinks = within(opGroup).getAllByRole('link');
-    expect(opLinks.map((l) => l.textContent?.trim())).toEqual([
-      'Sự cố',
-      'Tổng quan',
-      'Bản đồ ITS',
-      'Thiết bị ITS',
-      'Trợ lý AI',
-    ]);
+  it('opens the page palette with Ctrl+K and filters routes without diacritics', () => {
+    renderLayout();
+
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    const palette = screen.getByRole('dialog', { name: 'Chuyển nhanh tới trang' });
+    expect(within(palette).getAllByRole('option')).toHaveLength(10);
+
+    const input = within(palette).getByRole('combobox', { name: 'Tìm trang' });
+    fireEvent.change(input, { target: { value: 'dinh dang' } });
+    expect(within(palette).getAllByRole('option').map((o) => o.textContent)).toEqual([expect.stringContaining('Định dạng log')]);
+
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(screen.queryByRole('dialog', { name: 'Chuyển nhanh tới trang' })).not.toBeInTheDocument();
+    expect(window.location.pathname).toBe('/settings/log-formats');
+    window.history.pushState({}, '', '/');
   });
 
   it('persists a desktop sidebar collapse choice under the dedicated key', () => {
@@ -217,6 +226,7 @@ describe('AppLayout', () => {
     expect(dashboardNav).toBeInTheDocument();
     expect(dashboardNav).toHaveAttribute('href', '/dashboard');
 
+    fireEvent.click(screen.getByRole('button', { name: /Hệ thống/ }));
     const labNav = screen.getByRole('link', { name: /mô phỏng/i });
     expect(labNav).toBeInTheDocument();
     expect(labNav).toHaveAttribute('href', '/lab');
@@ -224,7 +234,7 @@ describe('AppLayout', () => {
     expect(screen.getByText(/telemetry trực tiếp/i)).toBeInTheDocument();
   });
 
-  it('marks ITS navigation with attention dots and shows the incident bubble', async () => {
+  it('marks incident navigation with attention dots and shows the incident bubble', async () => {
     const openIncident = (id: string) => ({
       id,
       title: `Incident ${id}`,
@@ -238,22 +248,17 @@ describe('AppLayout', () => {
       session_id: null,
       correlation_rule_label: 'fingerprint',
     });
-    stubIncidentApis(
-      [openIncident('cab'), openIncident('svc')],
-      [{ incident_id: 'cab', title: 'ITS cab', status: 'OPEN', opened_at: null, sites: [], root_nodes: [], roots: [], symptom_count: 0, root_alerts: [], blast_radius: null, updated_at: null, predictive: true }],
-    );
+    stubIncidentApis([openIncident('svc1'), openIncident('svc2')]);
 
     renderLayout();
 
     const navigation = screen.getByRole('navigation', { name: 'Điều hướng chính' });
     const incidentsLink = within(navigation).getByRole('link', { name: 'Sự cố' });
-    expect(await within(incidentsLink).findByRole('img', { name: '1 sự cố, 1 cảnh báo sớm' })).toBeInTheDocument();
-    expect(within(within(navigation).getByRole('link', { name: 'Bản đồ ITS' })).getByRole('img', { name: '1 cảnh báo sớm' })).toBeInTheDocument();
-    expect(within(navigation).queryByRole('link', { name: 'Dịch vụ Cloud' })).not.toBeInTheDocument();
-    expect(within(within(navigation).getByRole('link', { name: 'Thiết bị ITS' })).getByRole('img', { name: '1 cảnh báo sớm' })).toBeInTheDocument();
-    expect(within(navigation).queryByRole('link', { name: 'Mục tiêu vận hành' })).not.toBeInTheDocument();
+    expect(await within(incidentsLink).findByRole('img', { name: '2 sự cố' })).toBeInTheDocument();
+    expect(within(within(navigation).getByRole('link', { name: 'Topology K8s' })).queryByRole('img')).not.toBeInTheDocument();
+    expect(within(within(navigation).getByRole('link', { name: 'Targets K8s' })).queryByRole('img')).not.toBeInTheDocument();
     expect(within(within(navigation).getByRole('link', { name: 'Tổng quan' })).queryByRole('img')).not.toBeInTheDocument();
 
-    expect(screen.getByRole('button', { name: '1 sự cố, 1 cảnh báo sớm. Mở danh sách sự cố' })).toHaveAttribute('data-tone', 'real');
+    expect(screen.getByRole('button', { name: '2 sự cố. Mở danh sách sự cố' })).toHaveAttribute('data-tone', 'real');
   });
 });

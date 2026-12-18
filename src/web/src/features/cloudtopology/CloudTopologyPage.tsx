@@ -30,7 +30,7 @@ export function CloudTopologyPage(){
   const scopes=useQuery({queryKey:['cloud-scopes'],queryFn:({signal})=>fetchCloudScopes({signal}),staleTime:60000});
   const options=(scopes.data??[]).filter(s=>s.capabilities.runtime!=='unavailable');
   const apps=[...new Map(options.map(s=>[s.application_id,s])).values()];
-  const app=params.get('application_id')??(apps.find(s=>s.application_id==='hotel-reservation')?.application_id??apps.find(s=>s.application_id==='aiops-its-local')?.application_id??apps[0]?.application_id);
+  const app=params.get('application_id')??(apps.find(s=>s.application_id==='hotel-reservation')?.application_id??apps.find(s=>s.application_id==='k8s-incident-agent-local')?.application_id??apps[0]?.application_id);
   const appScopes=options.filter(s=>s.application_id===app);
   const env=params.get('environment')??appScopes[0]?.environment;
   const environments=[...new Set(appScopes.map(s=>s.environment))];

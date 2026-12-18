@@ -55,9 +55,13 @@ export interface InvestigationCanvasProps {
   run?: RcaRun;
   liveTrace?: TraceEvent[];
   onAsk?: (prompt: string) => void;
+  /** Opens a node from outside (e.g. the chat's investigation trail); a new nonce re-opens the same node. */
+  focus?: { selection: InvestigationSelection; nonce: number } | null;
+  /** Node lit up while its counterpart outside the canvas is hovered. */
+  linkedNodeId?: string | null;
 }
 
-export const InvestigationCanvas: React.FC<InvestigationCanvasProps> = ({ alert, run, liveTrace, onAsk }) => {
+export const InvestigationCanvas: React.FC<InvestigationCanvasProps> = ({ alert, run, liveTrace, onAsk, focus, linkedNodeId }) => {
   const [selection, setSelection] = useState<InvestigationSelection | null>(null);
   const flow = useRef<ReactFlowInstance<InvestigationFlowNode, InvestigationFlowEdge> | null>(null);
   const canvasRef = useRef<HTMLElement>(null);
@@ -83,8 +87,8 @@ export const InvestigationCanvas: React.FC<InvestigationCanvasProps> = ({ alert,
   );
   const selectedId = selection ? nodeIdFor(selection) : null;
   const nodes = useMemo(
-    () => scene.nodes.map((node) => ({ ...node, selected: node.id === selectedId })),
-    [scene, selectedId],
+    () => scene.nodes.map((node) => ({ ...node, selected: node.id === selectedId, className: node.id === linkedNodeId ? 'is-linked' : undefined })),
+    [scene, selectedId, linkedNodeId],
   );
   const counts = countHypotheses(model.hypotheses);
   const layoutKey = scene.nodes.map((node) => node.id).join('|');
@@ -132,6 +136,13 @@ export const InvestigationCanvas: React.FC<InvestigationCanvasProps> = ({ alert,
     const centerY = node.position.y + (node.height ?? 0) / 2;
     void instance.setCenter(centerX, centerY, { zoom, duration: 250 });
   };
+
+  useEffect(() => {
+    if (!focus) return;
+    const node = scene.nodes.find((candidate) => candidate.id === nodeIdFor(focus.selection));
+    if (node) select(node);
+    // Only a new focus request should move the canvas.
+  }, [focus]);
 
   return (
     <section

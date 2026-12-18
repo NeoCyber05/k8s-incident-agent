@@ -12,7 +12,7 @@ import {
 import type { LlmBinding, LlmBindingPurpose, LlmConnection, LlmConnectionDraft, LlmModelInfo, LlmProviderKind, LlmSelection } from './types';
 import { ModelExecutionInfo } from './ModelExecutionInfo';
 import { connectionHealth, PROVIDERS, ProviderMark } from './providers';
-import '../integrations/integrations.css';
+import '../../styles/settings.css';
 import './llm.css';
 import './llm-shared.css';
 import './providers.css';

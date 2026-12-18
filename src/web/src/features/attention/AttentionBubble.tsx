@@ -9,7 +9,7 @@ export const TOAST_DURATION_MS = 8_000;
 export const PANEL_LIMIT = 6;
 
 const toneOf = (item: AttentionItem) => (item.predictive ? 'predictive' : 'real');
-const domainLabel = (item: AttentionItem) => (item.domain === 'its' ? 'ITS' : 'Dịch vụ');
+const domainLabel = (_item: AttentionItem) => 'Dịch vụ';
 
 function toastHeading(toast: AttentionToast) {
   if (toast.kind === 'escalated') return 'Dự báo đã thành sự cố';

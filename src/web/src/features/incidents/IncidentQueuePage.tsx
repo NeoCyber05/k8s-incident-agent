@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
-import { BellRing, ExternalLink, RotateCw, Search, X } from 'lucide-react';
+import { BellRing, GitBranch, RotateCw, Search, X } from 'lucide-react';
 import { PageHeader } from '../../components/PageHeader';
 import { StatePanel } from '../../components/StatePanel';
 import { StatusBadge, type StatusBadgeTone } from '../../components/StatusBadge';
@@ -321,8 +321,8 @@ export const IncidentQueuePage: React.FC = () => {
                         className="incident-inspect-btn"
                         aria-label={`Xem sự cố ${item.id}`}
                       >
-                        <span>Xem sự cố</span>
-                        <ExternalLink size={12} />
+                        <GitBranch size={12} aria-hidden="true" />
+                        <span>Điều tra</span>
                       </Link>
                     </td>
                   </tr>

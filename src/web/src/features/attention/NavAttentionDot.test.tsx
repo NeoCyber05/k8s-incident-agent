@@ -7,11 +7,11 @@ import { NavAttentionDot } from './NavAttentionDot';
 const summary = (overrides: Partial<AttentionSummary> = {}): AttentionSummary => ({
   items: [],
   total: { real: 0, predictive: 0 },
-  byDomain: { its: { real: 0, predictive: 0 }, service: { real: 0, predictive: 0 } },
+  byDomain: { service: { real: 0, predictive: 0 } },
   ...overrides,
 });
 
-function renderDot(scope: 'total' | 'its' | 'service', value: AttentionSummary | null) {
+function renderDot(scope: 'total' | 'service', value: AttentionSummary | null) {
   const context: AttentionContextValue = { summary: value, isError: false, toasts: [], dismissToast: () => undefined };
   return render(
     <AttentionContext.Provider value={context}>
@@ -29,7 +29,7 @@ describe('NavAttentionDot', () => {
   });
 
   it('renders nothing when the scope has no open incidents', () => {
-    const { container } = renderDot('its', summary({ total: { real: 2, predictive: 0 } }));
+    const { container } = renderDot('service', summary({ total: { real: 2, predictive: 0 } }));
     expect(container).toBeEmptyDOMElement();
   });
 
@@ -42,8 +42,8 @@ describe('NavAttentionDot', () => {
 
   it('shows an amber dot with the predictive count when only predictions exist', () => {
     renderDot(
-      'its',
-      summary({ byDomain: { its: { real: 0, predictive: 2 }, service: { real: 0, predictive: 0 } } }),
+      'service',
+      summary({ byDomain: { service: { real: 0, predictive: 2 } } }),
     );
     const dot = screen.getByRole('img', { name: '2 cảnh báo sớm' });
     expect(dot).toHaveTextContent('2');

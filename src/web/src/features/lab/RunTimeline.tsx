@@ -4,7 +4,7 @@ import type { LabProgressEvent, LabProgressStatus } from '../../api/types';
 /**
  * Vietnamese milestone titles, shown ONLY once a milestone's own status is
  * `observed`. These are presentation-layer labels keyed by the backend's
- * progress-event key (see aiops_its.lab.progress.build_progress_events);
+ * progress-event key (see k8s_incident_agent.lab.progress.build_progress_events);
  * unknown keys fall back to the raw key so new milestones never disappear
  * silently.
  */

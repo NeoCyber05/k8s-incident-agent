@@ -8,7 +8,7 @@ import { StatusBadge, type StatusBadgeTone } from '../../components/StatusBadge'
 import { StatusSummary } from '../../components/StatusSummary';
 import { Toolbar } from '../../components/Toolbar';
 import { deleteRunbook, fetchRunbook, listRunbooks, type RunbookListItem } from './api';
-import '../integrations/integrations.css';
+import '../../styles/settings.css';
 import '../logformats/logformats.css';
 import './runbooks.css';
 

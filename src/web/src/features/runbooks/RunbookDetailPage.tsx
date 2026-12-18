@@ -8,7 +8,7 @@ import { PageHeader } from '../../components/PageHeader';
 import { StatePanel } from '../../components/StatePanel';
 import { StatusBadge, type StatusBadgeTone } from '../../components/StatusBadge';
 import { deleteRunbook, fetchRunbook, updateRunbook } from './api';
-import '../integrations/integrations.css';
+import '../../styles/settings.css';
 import './runbooks.css';
 
 const SEVERITY_TONE: Record<string, StatusBadgeTone> = {

@@ -28,7 +28,7 @@ export function TargetListPage() {
     <div className="targets-page">
       <PageHeader
         className="targets-page-header"
-        eyebrow="AIOps-ITS · Độ tin cậy"
+        eyebrow="K8s Incident Agent · Độ tin cậy"
         title="Mục tiêu vận hành"
         description={tab === 'slo'
           ? 'SLO theo ứng dụng: mức đạt, ngân sách lỗi còn lại và tốc độ tiêu hao.'

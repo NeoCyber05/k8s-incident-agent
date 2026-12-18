@@ -34,16 +34,13 @@ describe('visibleScenarios', () => {
   it('treats a scenario with no domain field as cloud', () => {
     const scenarios = [scenario({ execution_mode: 'telemetry' })];
     expect(visibleScenarios(scenarios, 'cloud', true)).toEqual(scenarios);
-    expect(visibleScenarios(scenarios, 'iot', true)).toEqual([]);
   });
 
   it('filters by explicit domain', () => {
     const cloudScenario = scenario({ scenario_id: 'cloud-1', domain: 'cloud', execution_mode: 'telemetry' });
-    const iotScenario = scenario({ scenario_id: 'iot-1', domain: 'iot', execution_mode: 'telemetry' });
-    const scenarios = [cloudScenario, iotScenario];
+    const scenarios = [cloudScenario];
 
     expect(visibleScenarios(scenarios, 'cloud', true)).toEqual([cloudScenario]);
-    expect(visibleScenarios(scenarios, 'iot', true)).toEqual([iotScenario]);
   });
 
   it('hides fixtures unless includeFixtures is true', () => {
@@ -57,13 +54,8 @@ describe('visibleScenarios', () => {
 });
 
 describe('sourceLabel', () => {
-  it('labels fixtures as dựng sẵn regardless of domain', () => {
-    expect(sourceLabel({ execution_mode: 'fixture', domain: 'iot' })).toBe('Dữ liệu dựng sẵn');
+  it('labels fixtures as dựng sẵn', () => {
     expect(sourceLabel({ execution_mode: 'fixture', domain: 'cloud' })).toBe('Dữ liệu dựng sẵn');
-  });
-
-  it('labels iot telemetry as thiết bị mô phỏng', () => {
-    expect(sourceLabel({ execution_mode: 'telemetry', domain: 'iot' })).toBe('Thiết bị IoT mô phỏng');
   });
 
   it('labels cloud telemetry (or undefined domain) as cloud lab thật', () => {

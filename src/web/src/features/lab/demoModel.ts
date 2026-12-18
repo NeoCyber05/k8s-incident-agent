@@ -30,7 +30,7 @@ export function visibleScenarios(
   });
 }
 
-export type SourceLabel = 'Cloud lab thật' | 'Thiết bị IoT mô phỏng' | 'Dữ liệu dựng sẵn';
+export type SourceLabel = 'Cloud lab thật' | 'Dữ liệu dựng sẵn';
 
 export interface SourceLabelInput {
   execution_mode: string;
@@ -40,12 +40,11 @@ export interface SourceLabelInput {
 /** Exact Vietnamese source labels required by the demo narrative (never translate ad hoc elsewhere). */
 export function sourceLabel(scenario: SourceLabelInput): SourceLabel {
   if (scenario.execution_mode === 'fixture') return 'Dữ liệu dựng sẵn';
-  return scenario.domain === 'iot' ? 'Thiết bị IoT mô phỏng' : 'Cloud lab thật';
+  return 'Cloud lab thật';
 }
 
 export function sourceLabelTone(label: SourceLabel): StatusBadgeTone {
   if (label === 'Dữ liệu dựng sẵn') return 'info';
-  if (label === 'Thiết bị IoT mô phỏng') return 'warning';
   return 'warning';
 }
 

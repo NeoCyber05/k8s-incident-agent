@@ -20,7 +20,7 @@ const summaryOf = (items: AttentionItem[]): AttentionSummary => {
   return {
     items,
     total: { real, predictive: items.length - real },
-    byDomain: { its: { real: 0, predictive: 0 }, service: { real: 0, predictive: 0 } },
+    byDomain: { service: { real: 0, predictive: 0 } },
   };
 };
 
@@ -90,7 +90,7 @@ describe('AttentionBubble', () => {
 
   it('opens a panel listing at most six incidents with links, and closes on Escape', () => {
     const items = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((id) => item(id));
-    items[0] = item('a', { domain: 'its', predictive: true, title: 'Tủ CAB-03 dự báo quá nhiệt' });
+    items[0] = item('a', { domain: 'service', predictive: true, title: 'Pod payment cảnh báo sớm' });
     renderBubble({ summary: summaryOf(items) });
 
     fireEvent.click(bubble());
@@ -98,8 +98,8 @@ describe('AttentionBubble', () => {
     const links = within(panel).getAllByRole('link');
     expect(links).toHaveLength(7); // 6 incidents + "Xem tất cả"
     expect(links[0]).toHaveAttribute('href', '/incidents/a');
-    expect(links[0]).toHaveTextContent('Tủ CAB-03 dự báo quá nhiệt');
-    expect(links[0]).toHaveTextContent('ITS');
+    expect(links[0]).toHaveTextContent('Pod payment cảnh báo sớm');
+    expect(links[0]).toHaveTextContent('Dịch vụ');
     expect(links[0]).toHaveTextContent('Cảnh báo sớm');
     expect(within(panel).getByRole('link', { name: 'Xem tất cả' })).toHaveAttribute('href', '/');
     expect(bubble()).toHaveAttribute('aria-expanded', 'true');
@@ -118,8 +118,8 @@ describe('AttentionBubble', () => {
   it('renders toast headings per change kind', () => {
     const toasts: AttentionToast[] = [
       { key: 't1', kind: 'opened', item: item('a', { severity: 'critical' }) },
-      { key: 't2', kind: 'opened', item: item('b', { predictive: true, domain: 'its' }) },
-      { key: 't3', kind: 'escalated', item: item('c', { domain: 'its' }) },
+      { key: 't2', kind: 'opened', item: item('b', { predictive: true, domain: 'service' }) },
+      { key: 't3', kind: 'escalated', item: item('c', { domain: 'service' }) },
     ];
     renderBubble({ toasts });
 

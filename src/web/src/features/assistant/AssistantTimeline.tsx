@@ -1,18 +1,32 @@
 import React from 'react';
 import { ActionCard } from './ActionCard';
 import { AgentMessage } from './AgentMessage';
-import { ToolCallCard } from './ToolCallCard';
+import { ToolCallCard, ToolCallGroup } from './ToolCallCard';
 import { ModelExecutionInfo } from '../llm/ModelExecutionInfo';
-import type { ActionTimelineItem, TimelineItem } from './types';
+import type { ActionTimelineItem, TimelineItem, ToolTimelineItem } from './types';
 
 interface AssistantTimelineProps {
   items: TimelineItem[];
   onActionUpdated?: (item: ActionTimelineItem) => void;
+  /** True while the agent run is still producing output; marks the last message as streaming. */
+  running?: boolean;
 }
 
-export const AssistantTimeline: React.FC<AssistantTimelineProps> = ({ items, onActionUpdated }) => (
+type Segment = { item: TimelineItem; index: number } | { tools: ToolTimelineItem[]; index: number };
+
+// Runs of 2+ consecutive tool calls collapse into one group row.
+const segment = (items: TimelineItem[]): Segment[] => items.reduce<Segment[]>((segments, item, index) => {
+  const last = segments[segments.length - 1];
+  if (item.kind === 'tool' && last && 'tools' in last) { last.tools.push(item); return segments; }
+  if (item.kind === 'tool' && items[index + 1]?.kind === 'tool') return [...segments, { tools: [item], index }];
+  return [...segments, { item, index }];
+}, []);
+
+export const AssistantTimeline: React.FC<AssistantTimelineProps> = ({ items, onActionUpdated, running = false }) => (
   <div className="assistant-timeline" aria-live="polite" aria-label="Luồng hội thoại Agent">
-    {items.map((item, index) => {
+    {segment(items).map((entry) => {
+      if ('tools' in entry) return <ToolCallGroup key={`tools-${entry.tools[0].sequence}-${entry.tools[0].id}`} items={entry.tools} />;
+      const { item, index } = entry;
       if (item.kind === 'user') {
         let actorLabel: string | null = null;
         if (item.actor) {
@@ -41,7 +55,7 @@ export const AssistantTimeline: React.FC<AssistantTimelineProps> = ({ items, onA
         );
       }
       if (item.kind === 'agent' || item.kind === 'answer') {
-        return <AgentMessage key={`${item.kind}-${item.sequence}-${index}`} content={item.content} variant={item.kind === 'answer' ? 'answer' : 'narration'} />;
+        return <AgentMessage key={`${item.kind}-${item.sequence}-${index}`} content={item.content} variant={item.kind === 'answer' ? 'answer' : 'narration'} streaming={running && index === items.length - 1} />;
       }
       if (item.kind === 'tool') return <ToolCallCard key={`tool-${item.sequence}-${item.id}`} item={item} />;
       if (item.kind === 'model') return (

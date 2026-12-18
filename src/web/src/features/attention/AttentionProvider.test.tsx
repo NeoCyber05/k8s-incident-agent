@@ -2,16 +2,13 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IncidentListItem } from '../incidents/types';
-import type { ItsIncident } from '../livemap/types';
 import { AttentionProvider, useAttention } from './AttentionProvider';
 
-const { fetchIncidents, fetchItsOpenIncidents } = vi.hoisted(() => ({
+const { fetchIncidents } = vi.hoisted(() => ({
   fetchIncidents: vi.fn(),
-  fetchItsOpenIncidents: vi.fn(),
 }));
 
 vi.mock('../incidents/api', () => ({ fetchIncidents }));
-vi.mock('../livemap/api', () => ({ fetchItsOpenIncidents }));
 
 const incident = (id: string, overrides: Partial<IncidentListItem> = {}): IncidentListItem => ({
   id,
@@ -28,25 +25,8 @@ const incident = (id: string, overrides: Partial<IncidentListItem> = {}): Incide
   ...overrides,
 });
 
-const itsIncident = (id: string, predictive = false): ItsIncident => ({
-  incident_id: id,
-  title: `ITS ${id}`,
-  status: 'OPEN',
-  opened_at: null,
-  sites: [],
-  root_nodes: [],
-  roots: [],
-  symptom_count: 0,
-  root_alerts: [],
-  blast_radius: null,
-  updated_at: null,
-  predictive,
-});
-
-function serve(incidents: IncidentListItem[], its: ItsIncident[] | Error) {
+function serve(incidents: IncidentListItem[]) {
   fetchIncidents.mockResolvedValue({ items: incidents, next_cursor: null, total: incidents.length });
-  if (its instanceof Error) fetchItsOpenIncidents.mockRejectedValue(its);
-  else fetchItsOpenIncidents.mockResolvedValue({ incidents: its });
 }
 
 function Probe() {
@@ -58,7 +38,6 @@ function Probe() {
   return (
     <div>
       <p data-testid="total">{`${total.real}/${total.predictive}`}</p>
-      <p data-testid="its">{`${byDomain.its.real}/${byDomain.its.predictive}`}</p>
       <p data-testid="service">{`${byDomain.service.real}/${byDomain.service.predictive}`}</p>
       <ul aria-label="toasts">
         {attention.toasts.map((toast) => (
@@ -99,54 +78,40 @@ describe('AttentionProvider', () => {
     expect(screen.getByText('no provider')).toBeInTheDocument();
   });
 
-  it('requests open incidents from both endpoints', async () => {
-    serve([], []);
+  it('requests open incidents', async () => {
+    serve([]);
     renderProvider();
     await screen.findByTestId('total');
     expect(fetchIncidents).toHaveBeenCalledWith({ status: 'OPEN', limit: 100 });
-    expect(fetchItsOpenIncidents).toHaveBeenCalled();
   });
 
   it('summarises counts per domain and treats the first load as a silent baseline', async () => {
-    serve([incident('cam'), incident('cab'), incident('svc')], [itsIncident('cam'), itsIncident('cab', true)]);
+    serve([incident('svc1'), incident('svc2')]);
     renderProvider();
 
-    expect(await screen.findByTestId('total')).toHaveTextContent('2/1');
-    expect(screen.getByTestId('its')).toHaveTextContent('1/1');
-    expect(screen.getByTestId('service')).toHaveTextContent('1/0');
+    expect(await screen.findByTestId('total')).toHaveTextContent('2/0');
+    expect(screen.getByTestId('service')).toHaveTextContent('2/0');
     expect(toastTexts()).toEqual([]);
     expect(JSON.parse(sessionStorage.getItem('aiops.attention.seen') ?? 'null')).toEqual({
-      cam: false,
-      cab: true,
-      svc: false,
+      svc1: false,
+      svc2: false,
     });
   });
 
   it('queues an opened toast when a refetch brings a new incident', async () => {
-    serve([incident('a')], []);
+    serve([incident('a')]);
     const queryClient = renderProvider();
     await screen.findByTestId('total');
 
-    serve([incident('a'), incident('b')], []);
+    serve([incident('a'), incident('b')]);
     await act(() => queryClient.invalidateQueries());
 
     await waitFor(() => expect(toastTexts()).toEqual(['opened:b']));
   });
 
-  it('queues an escalated toast when a predictive incident becomes real', async () => {
-    serve([incident('cab')], [itsIncident('cab', true)]);
-    const queryClient = renderProvider();
-    await screen.findByTestId('total');
-
-    serve([incident('cab')], [itsIncident('cab', false)]);
-    await act(() => queryClient.invalidateQueries());
-
-    await waitFor(() => expect(toastTexts()).toEqual(['escalated:cab']));
-  });
-
   it('diffs against the snapshot stored for this tab session', async () => {
     sessionStorage.setItem('aiops.attention.seen', JSON.stringify({ a: false }));
-    serve([incident('a'), incident('b')], []);
+    serve([incident('a'), incident('b')]);
     renderProvider();
 
     await waitFor(() => expect(toastTexts()).toEqual(['opened:b']));
@@ -156,7 +121,6 @@ describe('AttentionProvider', () => {
     sessionStorage.setItem('aiops.attention.seen', JSON.stringify({}));
     serve(
       ['a', 'b', 'c', 'd'].map((id, index) => incident(id, { opened_at: `2026-10-11T0${index}:00:00Z` })),
-      [],
     );
     renderProvider();
 
@@ -166,7 +130,7 @@ describe('AttentionProvider', () => {
 
   it('removes a toast through dismissToast', async () => {
     sessionStorage.setItem('aiops.attention.seen', JSON.stringify({}));
-    serve([incident('a')], []);
+    serve([incident('a')]);
     renderProvider();
     await waitFor(() => expect(toastTexts()).toEqual(['opened:a']));
 
@@ -175,17 +139,8 @@ describe('AttentionProvider', () => {
     expect(toastTexts()).toEqual([]);
   });
 
-  it('falls back to service-only counts when the ITS endpoint fails', async () => {
-    serve([incident('cab')], new Error('ITS disabled'));
-    renderProvider();
-
-    expect(await screen.findByTestId('service')).toHaveTextContent('1/0');
-    expect(screen.getByTestId('its')).toHaveTextContent('0/0');
-  });
-
   it('reports an error when the incident list cannot be loaded', async () => {
     fetchIncidents.mockRejectedValue(new Error('down'));
-    fetchItsOpenIncidents.mockResolvedValue({ incidents: [] });
     renderProvider();
 
     expect(await screen.findByText('error')).toBeInTheDocument();

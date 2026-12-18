@@ -28,8 +28,7 @@ export async function fetchLabReadiness(): Promise<LabReadiness> {
 
 /**
  * Scenario-scoped readiness: routes through the scenario's own runtime
- * driver (Cloud/AIOpsLab or IoT/ITS simulator) and returns its own checks --
- * e.g. an IoT scenario never depends on AIOpsLab/Kubernetes being up.
+ * driver (Cloud/AIOpsLab) and returns its checks.
  */
 export async function fetchScenarioReadiness(query: ScenarioReadinessQuery): Promise<LabScenarioReadiness> {
   const params = new URLSearchParams({ suite_id: query.suiteId, scenario_id: query.scenarioId });

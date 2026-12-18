@@ -6,22 +6,16 @@ import { PageHeader } from '../../components/PageHeader';
 import { StatePanel } from '../../components/StatePanel';
 import { fetchDashboardOverview } from './api';
 import { fetchIncidentSummary, incidentKeys } from '../incidents/api';
-import {
-  ItsModuleDisabledError,
-  fetchItsActiveIncidents,
-  fetchItsFieldState,
-  fetchItsTopology,
-  itsQueryKeys,
-} from '../livemap/api';
-import { ItsFieldOverview } from './ItsFieldOverview';
 import { MetricExplorerView } from './MetricExplorerView';
 import { LokiLogExplorerView } from './LokiLogExplorerView';
 import { DashboardSignals } from './DashboardSignals';
+import { K8sClusterOverview } from '../k8s/K8sClusterOverview';
+import { k8sKeys } from '../k8s/api';
 import './dashboard.css';
 
 export const DashboardPage: React.FC = () => {
   const queryClient = useQueryClient();
-  const [activeTab, setActiveTab] = useState<'its' | 'metrics' | 'logs'>('its');
+  const [activeTab, setActiveTab] = useState<'metrics' | 'logs'>('metrics');
   const [timeRangeMinutes, setTimeRangeMinutes] = useState<number>(15);
   const [refreshInterval, setRefreshInterval] = useState<number>(10000);
   const refetchInterval = refreshInterval || false;
@@ -38,16 +32,8 @@ export const DashboardPage: React.FC = () => {
     refetchInterval,
   });
 
-  const topologyQuery = useQuery({ queryKey: itsQueryKeys.topology, queryFn: fetchItsTopology });
-  const stateQuery = useQuery({ queryKey: itsQueryKeys.state, queryFn: fetchItsFieldState, refetchInterval });
-  const itsIncidentsQuery = useQuery({ queryKey: itsQueryKeys.incidents, queryFn: fetchItsActiveIncidents, refetchInterval });
-
-  const itsQueries = [topologyQuery, stateQuery];
   const dashboardFetching = useIsFetching({ queryKey: ['dashboard'] });
-  const refreshing = dashboardFetching > 0 || topologyQuery.isFetching || stateQuery.isFetching || itsIncidentsQuery.isFetching || incidentsPending;
-  const itsDisabled = itsQueries.some((q) => q.error instanceof ItsModuleDisabledError);
-  const itsError = itsQueries.find((q) => q.isError && !(q.error instanceof ItsModuleDisabledError));
-  const predictiveIncidents = itsIncidentsQuery.data?.incidents.filter((incident) => incident.predictive).length;
+  const refreshing = dashboardFetching > 0 || incidentsPending;
 
   const alertsSummary = data?.alerts_summary;
   const loki = data?.loki;
@@ -59,7 +45,7 @@ export const DashboardPage: React.FC = () => {
   const recoveryPendingIncidents = incidentSummary?.recovery_pending_count;
   const lokiDown = Boolean(loki && !['UP', 'READY'].includes(loki.status.toUpperCase()));
 
-  const observedAt = stateQuery.data?.observed_at ?? data?.timestamp;
+  const observedAt = data?.timestamp;
   const updatedTimeStr = observedAt
     ? new Date(observedAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', hour12: false })
     : null;
@@ -67,11 +53,9 @@ export const DashboardPage: React.FC = () => {
   const refreshAll = () => {
     refetch();
     refetchIncidents();
-    stateQuery.refetch();
-    itsIncidentsQuery.refetch();
-    topologyQuery.refetch();
     queryClient.invalidateQueries({ queryKey: ['telemetry'] });
     queryClient.invalidateQueries({ queryKey: ['dashboard', 'signal'] });
+    queryClient.invalidateQueries({ queryKey: k8sKeys.all });
   };
 
   return (
@@ -113,6 +97,8 @@ export const DashboardPage: React.FC = () => {
       <DashboardSignals data={data} pending={isPending} failed={isError} timeRangeMinutes={timeRangeMinutes} refreshInterval={refreshInterval}
         onRetry={() => refetch()} />
 
+      <K8sClusterOverview timeRangeMinutes={timeRangeMinutes} refreshInterval={refreshInterval} />
+
       <div className="dashboard-operational-grid">
         <section className="dash-panel" aria-label="Áp lực sự cố">
           <header className="dash-panel-head">
@@ -136,11 +122,6 @@ export const DashboardPage: React.FC = () => {
                 <Link className="dash-stat" to="/?status=RECOVERY_PENDING" aria-label={`${recoveryPendingIncidents} sự cố chờ khôi phục`} data-active={recoveryPendingIncidents ? 'info' : undefined}>
                   <span>Chờ khôi phục</span><strong>{recoveryPendingIncidents}</strong>
                 </Link>
-                {predictiveIncidents != null && (
-                  <Link className="dash-stat" to="/map" aria-label={`${predictiveIncidents} sự cố dự báo`} data-active={predictiveIncidents ? 'info' : undefined}>
-                    <span>Dự báo</span><strong>{predictiveIncidents}</strong>
-                  </Link>
-                )}
               </div>
             )}
         </section>
@@ -166,18 +147,10 @@ export const DashboardPage: React.FC = () => {
         </section>
       </div>
 
-      <section id="dashboard-explorers" className="dash-panel dashboard-telemetry" aria-label="Hạ tầng giao thông">
+      <section id="dashboard-explorers" className="dash-panel dashboard-telemetry" aria-label="Telemetry hệ thống">
         <header className="dash-panel-head dash-telemetry-head">
-          <h2>Hạ tầng giao thông</h2>
+          <h2>Telemetry hệ thống</h2>
           <div className="dashboard-nav-tabs" aria-label="Khám phá telemetry">
-            <button
-              type="button"
-              className={`dashboard-nav-btn ${activeTab === 'its' ? 'is-active' : ''}`}
-              aria-pressed={activeTab === 'its'}
-              onClick={() => setActiveTab('its')}
-            >
-              Tổng quan ITS
-            </button>
             <button
               type="button"
               className={`dashboard-nav-btn ${activeTab === 'metrics' ? 'is-active' : ''}`}
@@ -206,24 +179,6 @@ export const DashboardPage: React.FC = () => {
         )}
 
         <div className="dashboard-tab-content">
-          {activeTab === 'its' && (
-            itsDisabled ? (
-              <StatePanel state="unavailable" title="Module ITS chưa bật" description="Bật module ITS trong cấu hình để giám sát hạ tầng hiện trường." />
-            ) : itsError ? (
-              <div className="dashboard-availability" role="alert">
-                Không tải được dữ liệu hạ tầng. {(itsError.error as Error).message}
-                <button type="button" className="dashboard-inline-action" onClick={() => { topologyQuery.refetch(); stateQuery.refetch(); }}>Thử lại</button>
-              </div>
-            ) : topologyQuery.data && stateQuery.data ? (
-              <ItsFieldOverview
-                topology={topologyQuery.data.nodes}
-                state={stateQuery.data}
-              />
-            ) : (
-              <p className="dashboard-availability" role="status">Đang tải hạ tầng giao thông…</p>
-            )
-          )}
-
           {activeTab === 'metrics' && (
             <div className="overview-stack">
               <MetricExplorerView timeRangeMinutes={timeRangeMinutes} refreshInterval={refreshInterval} />

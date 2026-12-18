@@ -8,7 +8,7 @@ import { StatusBadge, type StatusBadgeTone } from '../../components/StatusBadge'
 import { StatusSummary } from '../../components/StatusSummary';
 import { Toolbar } from '../../components/Toolbar';
 import { deleteLogFormat, listLogFormats, SEMANTIC_FIELDS, type LogFormat, type ParserKind } from './api';
-import '../integrations/integrations.css';
+import '../../styles/settings.css';
 import './logformats.css';
 
 type SourceFilter = 'all' | 'builtin' | 'custom';

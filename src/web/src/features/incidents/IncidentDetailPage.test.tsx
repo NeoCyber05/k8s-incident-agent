@@ -9,6 +9,35 @@ const { fetchIncident } = vi.hoisted(() => ({
   fetchIncident: vi.fn(),
 }));
 
+const { fetchAlertDetail, reanalyzeAlert } = vi.hoisted(() => ({
+  fetchAlertDetail: vi.fn(),
+  reanalyzeAlert: vi.fn(),
+}));
+
+vi.mock('../../api/client', () => ({
+  fetchAlertDetail,
+  reanalyzeAlert,
+}));
+
+vi.mock('../dashboard/api', () => ({
+  fetchTelemetryQueryRange: vi.fn().mockResolvedValue({ result: [] }),
+}));
+
+vi.mock('@xyflow/react', async () => {
+  const actual = await vi.importActual<any>('@xyflow/react');
+  return {
+    ...actual,
+    ReactFlow: ({ children }: any) => <div data-testid="embedded-investigation-flow">{children}</div>,
+    Background: () => null,
+    Panel: ({ children }: any) => <div>{children}</div>,
+  };
+});
+
+vi.mock('../assistant/sessionApi', () => ({
+  fetchSessionEvents: vi.fn().mockResolvedValue([]),
+  streamSession: vi.fn().mockResolvedValue(undefined),
+}));
+
 vi.mock('./api', async () => {
   const actual = await vi.importActual<typeof import('./api')>('./api');
   return {
@@ -84,6 +113,29 @@ describe('IncidentDetailPage', () => {
   beforeEach(() => {
     fetchIncident.mockReset();
     fetchIncident.mockResolvedValue(mockDetailWithAlerts);
+    fetchAlertDetail.mockReset();
+    fetchAlertDetail.mockResolvedValue({
+      id: 'alert-a',
+      fingerprint: 'fp-a',
+      alert_name: 'Alert A - Database Connection Pool Exhausted',
+      service: 'db-service',
+      environment: 'production',
+      severity: 'critical',
+      status: 'FIRING',
+      starts_at: '2026-09-23T10:00:00Z',
+      ends_at: null,
+      received_at: '2026-09-23T10:00:01Z',
+      version: 1,
+      labels: { namespace: 'test-hotel-reservation' },
+      annotations: {},
+      notifications: [],
+      incident: {
+        id: 'inc-100',
+        status: 'OPEN',
+        session_id: 'session-abc-123',
+        recovery_close_after: null,
+      },
+    });
   });
 
   it('renders grouped alerts and per-alert RCA states with honest impact and no fabricated aggregate RCA', async () => {
@@ -183,5 +235,16 @@ describe('IncidentDetailPage', () => {
     fireEvent.click(retryBtn);
 
     expect(await screen.findByRole('heading', { level: 1 })).toBeInTheDocument();
+  });
+
+  it('embeds the 3-branch InvestigationCanvas directly on the incident page and switches alerts via switcher pills', async () => {
+    renderDetail();
+
+    expect(await screen.findByRole('region', { name: 'Sơ đồ điều tra' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /Telemetry K8s/i })).toBeInTheDocument();
+
+    const pillB = screen.getByRole('button', { name: /Alert B - Frontend Latency Spikes/i });
+    fireEvent.click(pillB);
+    expect(pillB).toHaveAttribute('aria-pressed', 'true');
   });
 });

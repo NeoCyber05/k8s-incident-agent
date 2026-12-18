@@ -6,7 +6,7 @@ import { PageHeader } from '../../components/PageHeader';
 import { StatePanel } from '../../components/StatePanel';
 import { RunbookApiError, uploadRunbook } from './api';
 import { parseFrontmatterPreview, type ParsedFrontmatterPreview } from './frontmatter';
-import '../integrations/integrations.css';
+import '../../styles/settings.css';
 import './runbooks.css';
 
 export function RunbookUploadPage() {

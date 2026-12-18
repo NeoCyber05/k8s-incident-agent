@@ -1,7 +1,7 @@
 import type { SessionEventItem } from '../assistant/sessionTypes';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bot } from 'lucide-react';
+import { AppLogo } from '../../components/AppLogo';
 import type { AlertIncidentSummary } from '../../api/types';
 import { AssistantTimeline } from '../assistant/AssistantTimeline';
 import { AgentActivity } from '../assistant/AgentActivity';
@@ -30,6 +30,8 @@ export interface IncidentChatPanelProps {
   analysisRunning?: boolean;
   /** Service names rendered as chips inside agent answers. */
   services?: string[];
+  /** Rendered as the conversation's opening turn, e.g. the RCA agent's investigation trail. */
+  lead?: React.ReactNode;
 }
 
 const QUICK_PROMPTS: QuickPrompt[] = [
@@ -43,6 +45,7 @@ export const IncidentChatPanel: React.FC<IncidentChatPanelProps> = ({
   draft,
   analysisRunning = false,
   services = [],
+  lead,
 }) => {
   const queryClient = useQueryClient();
   const [input, setInput] = useState('');
@@ -236,16 +239,19 @@ export const IncidentChatPanel: React.FC<IncidentChatPanelProps> = ({
 
       <div className="incident-chat-body">
         <div className="incident-chat-scroll">
+          {lead}
           {timeline.length === 0 ? (
             <div className="incident-chat-empty">
               <span className="incident-chat-empty-avatar" aria-hidden="true">
-                <Bot size={18} strokeWidth={1.8} />
+                <AppLogo size={28} />
               </span>
               <div>
                 <p>
                   {analysisRunning
                     ? 'Tôi đang điều tra các giả thuyết… Bạn cần hỗ trợ gì trong lúc chờ?'
-                    : 'Chưa có trao đổi nào cho sự cố này.'}
+                    : lead
+                      ? 'Cần làm rõ điểm nào trong kết quả điều tra ở trên?'
+                      : 'Chưa có trao đổi nào cho sự cố này.'}
                 </p>
                 <p className="incident-chat-empty-sub">
                   Hỏi về giả thuyết, chứng cứ hoặc bước khắc phục — hoặc phối hợp xử lý trực tiếp tại đây.

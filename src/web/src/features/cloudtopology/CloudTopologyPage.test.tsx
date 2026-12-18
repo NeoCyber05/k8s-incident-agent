@@ -14,9 +14,9 @@ it('filters by health segment and shows the heatmap matrix',async()=>{
   await screen.findByTestId('graph');
   fireEvent.click(screen.getByRole('button',{name:'Heatmap'}));
   const matrix=screen.getByRole('table',{name:'Ma trận sức khỏe dịch vụ'});
-  expect(within(matrix).getByRole('button',{name:'aiops-its-api'})).toBeVisible();
+  expect(within(matrix).getByRole('button',{name:'k8s-incident-agent-api'})).toBeVisible();
   fireEvent.click(within(screen.getByRole('group',{name:'Lọc trạng thái dịch vụ'})).getByRole('button',{name:/Chưa rõ/}));
-  expect(within(matrix).queryByRole('button',{name:'aiops-its-api'})).toBeNull();
+  expect(within(matrix).queryByRole('button',{name:'k8s-incident-agent-api'})).toBeNull();
   fireEvent.click(within(matrix).getByRole('button',{name:'postgres'}));
   expect(screen.getAllByRole('complementary',{name:'Chi tiết topology'})).toHaveLength(1);
 });
@@ -85,7 +85,7 @@ it('includes disconnected services in the critical segment and its count',async(
   fireEvent.click(screen.getByRole('button',{name:'Nghiêm trọng 2'}));
   fireEvent.click(screen.getByRole('button',{name:'Heatmap'}));
   const matrix=screen.getByRole('table',{name:'Ma trận sức khỏe dịch vụ'});
-  expect(within(matrix).getByRole('button',{name:'aiops-its-api'})).toBeVisible();
+  expect(within(matrix).getByRole('button',{name:'k8s-incident-agent-api'})).toBeVisible();
   expect(within(matrix).getByRole('button',{name:'sample-service'})).toBeVisible();
   expect(within(matrix).queryByRole('button',{name:'postgres'})).toBeNull();
 });
@@ -106,7 +106,7 @@ it('draws KPI trends from distinct fetched snapshots and clears them for another
 it('offers scopes and explains partial sources',async()=>{
   renderPage();
   expect(await screen.findByRole('combobox',{name:'Ứng dụng'})).toBeVisible();
-  expect(await screen.findByTestId('graph')).toHaveTextContent('aiops-its-local');
+  expect(await screen.findByTestId('graph')).toHaveTextContent('k8s-incident-agent-local');
   expect(screen.getByText(/Đang hiển thị bằng chứng cũ/)).toBeVisible();
 });
 it('does not display an old scope while its new request is pending',async()=>{
@@ -143,5 +143,5 @@ it('shows the supported catalog apps and hides unavailable descriptors from an o
   renderPage();
   const select=await screen.findByRole('combobox',{name:'Ứng dụng'});
   await screen.findByRole('option',{name:'Hotel Reservation'});
-  expect(within(select).getAllByRole('option').map(option=>option.getAttribute('value'))).toEqual(['aiops-its-local','hotel-reservation','social-network']);
+  expect(within(select).getAllByRole('option').map(option=>option.getAttribute('value'))).toEqual(['k8s-incident-agent-local','hotel-reservation','social-network']);
 });

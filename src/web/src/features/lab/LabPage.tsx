@@ -13,7 +13,6 @@ import {
   fetchLabRun,
   fetchLabScenarios,
   fetchLabSuites,
-  fetchScenarioReadiness,
   cancelLabRun,
   startLabRun,
 } from './api';
@@ -33,10 +32,7 @@ import './lab.css';
 const TERMINAL_RUN_STATES = ['COMPLETED', 'FAILED', 'TIMED_OUT', 'CANCELLED'];
 const HELD_RUN_STATE = 'AWAITING_MANUAL_RECOVERY';
 
-function getSuiteDomain(suite?: LabSuite): LabDomain {
-  if (!suite) return 'cloud';
-  if (suite.domain) return suite.domain;
-  if (suite.suite_id.includes('iot') || suite.suite_id.includes('predictive')) return 'iot';
+function getSuiteDomain(_suite?: LabSuite): LabDomain {
   return 'cloud';
 }
 
@@ -176,7 +172,7 @@ export const LabPage: React.FC = () => {
     enabled: Boolean(trackedRunId),
     refetchInterval: (query) => {
       const state = query.state.data?.state;
-      return state && TERMINAL_RUN_STATES.includes(state) && !query.state.data?.cleanup_required ? false : 1500;
+      return state && TERMINAL_RUN_STATES.includes(state) ? false : 1500;
     },
   });
 
@@ -210,46 +206,21 @@ export const LabPage: React.FC = () => {
     setEnvironmentOverride(null);
   }, [currentScenario?.scenario_id, selectedScenarioId]);
 
-  const { data: scenarioReadinessData } = useQuery({
-    queryKey: ['lab-scenario-readiness', domain, currentScenario?.suite_id, currentScenario?.scenario_id],
-    queryFn: () => fetchScenarioReadiness({
-      domain,
-      suiteId: currentScenario!.suite_id,
-      scenarioId: currentScenario!.scenario_id,
-    }),
-    enabled: Boolean(currentScenario) && domain === 'iot',
-  });
-
-  const isIotScenario = domain === 'iot';
-  const iotReadinessLoading = isIotScenario && scenarioReadinessData === undefined;
-
   const prerequisites: PrerequisiteItem[] = !currentScenario
     ? []
-    : isIotScenario
-      ? (scenarioReadinessData?.checks ?? []).map((check) => ({
-          id: check.key,
-          label: check.key,
-          value: check.message,
-          met: check.met,
-        }))
-      : telemetryPrerequisites(currentScenario, environmentInput, readiness);
+    : telemetryPrerequisites(currentScenario, environmentInput, readiness);
 
   const missingPrerequisite = prerequisites.some((item) => !item.met);
-  const unfinishedRun = activeRun && (!TERMINAL_RUN_STATES.includes(activeRun.state) || activeRun.cleanup_required)
+  const unfinishedRun = activeRun && !TERMINAL_RUN_STATES.includes(activeRun.state)
     ? activeRun : null;
-  const simulatorOwner = activeRunsData?.items.find((run) => run.domain === 'iot');
-  const stopRun = simulatorOwner?.cleanup_required ? simulatorOwner
-    : activeRunsData?.items.find((run) => (run.domain ?? 'cloud') === domain) ?? simulatorOwner ?? unfinishedRun;
+  const stopRun = activeRunsData?.items[0] ?? unfinishedRun;
   const stopping = Boolean(stopRun && !TERMINAL_RUN_STATES.includes(stopRun.state)
     && (['RECOVERING', 'VERIFYING_RECOVERY'].includes(stopRun.state) || stopRun.recovery_requested));
-  const ownershipError = (activeRunsError as Error | null)?.message || activeRunsData?.simulator_error;
-  const simulatorBusy = isIotScenario && Boolean(!activeRunsData || ownershipError || simulatorOwner || unfinishedRun?.domain === 'iot');
+  const ownershipError = (activeRunsError as Error | null)?.message;
   const canStart =
     Boolean(currentScenario) &&
     !isSubmitting &&
-    !missingPrerequisite &&
-    !iotReadinessLoading &&
-    !simulatorBusy;
+    !missingPrerequisite;
 
   const handleRetryCatalogue = () => {
     void refetchSuites();
@@ -257,7 +228,7 @@ export const LabPage: React.FC = () => {
   };
 
   const handleStartRun = async (scenario: LabScenario | undefined = currentScenario, selectedEnvironment = environmentInput) => {
-    if (!scenario || isSubmitting || simulatorBusy) return;
+    if (!scenario || isSubmitting) return;
     setIsSubmitting(true);
     setRunReceipt(null);
 
@@ -320,9 +291,6 @@ export const LabPage: React.FC = () => {
   const currentObservation = activeRun?.observations?.current ?? activeRun?.current_observation ?? null;
   const hasObservations = Boolean(baselineObservation || currentObservation);
 
-  const cloudSuites = suites.filter((s) => getSuiteDomain(s) === 'cloud');
-  const iotSuites = suites.filter((s) => getSuiteDomain(s) === 'iot');
-
   return (
     <div className="lab-page">
       <PageHeader
@@ -357,7 +325,7 @@ export const LabPage: React.FC = () => {
       {stopRun ? (
         <section className="lab-run-panel" aria-label="Điều khiển mô phỏng">
           <p className="lab-run-copy">
-            {stopRun.cleanup_required ? 'Phiên còn giữ simulator, cần khôi phục trước khi chạy tiếp.' : 'Phiên mô phỏng đang hoạt động.'}
+            Phiên mô phỏng đang hoạt động.
             {' '}Kịch bản: {stopRun.scenario_id}. Run ID: <code className="mono">{stopRun.run_id}</code>
           </p>
           <div className="lab-run-actions">
@@ -366,7 +334,7 @@ export const LabPage: React.FC = () => {
               Dừng mô phỏng
             </button>
             {stopRun.run_id !== trackedRunId ? (
-              <Link className="button button-ghost button-sm" to={`?run=${encodeURIComponent(stopRun.run_id)}`}>Xem phiên đang giữ simulator</Link>
+              <Link className="button button-ghost button-sm" to={`?run=${encodeURIComponent(stopRun.run_id)}`}>Xem phiên đang chạy</Link>
             ) : null}
           </div>
           {isStopping || stopping ? <p className="lab-run-copy" role="status">Đang khôi phục và kiểm tra telemetry trước khi giải phóng phiên…</p> : null}
@@ -491,30 +459,11 @@ export const LabPage: React.FC = () => {
                     setEnvironmentOverride(null);
                   }}
                 >
-                  {cloudSuites.length > 0 && iotSuites.length > 0 ? (
-                    <>
-                      <optgroup label="Cloud Services">
-                        {cloudSuites.map((suite) => (
-                          <option key={suite.suite_id} value={suite.suite_id}>
-                            {suite.name} ({suite.scenario_count})
-                          </option>
-                        ))}
-                      </optgroup>
-                      <optgroup label="Hạ tầng IoT">
-                        {iotSuites.map((suite) => (
-                          <option key={suite.suite_id} value={suite.suite_id}>
-                            {suite.name} ({suite.scenario_count})
-                          </option>
-                        ))}
-                      </optgroup>
-                    </>
-                  ) : (
-                    suites.map((suite) => (
-                      <option key={suite.suite_id} value={suite.suite_id}>
-                        {suite.name} ({suite.scenario_count})
-                      </option>
-                    ))
-                  )}
+                  {suites.map((suite) => (
+                    <option key={suite.suite_id} value={suite.suite_id}>
+                      {suite.name} ({suite.scenario_count})
+                    </option>
+                  ))}
                 </select>
               </div>
             ) : null}
@@ -650,11 +599,7 @@ export const LabPage: React.FC = () => {
                       <StatePanel
                         state="insufficient"
                         title="Thiếu điều kiện tiên quyết"
-                        description={
-                          isIotScenario
-                            ? 'Kịch bản IoT cần bộ mô phỏng ITS và các thiết bị liên quan sẵn sàng trước khi kích hoạt.'
-                            : 'Kịch bản cần ứng dụng đã đăng ký và môi trường thực thi trước khi kích hoạt.'
-                        }
+                        description="Kịch bản cần ứng dụng đã đăng ký và môi trường thực thi trước khi kích hoạt."
                       />
                     ) : null}
                   </section>
