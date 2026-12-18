@@ -68,8 +68,8 @@ class ScenarioResult:
 
 
 def load_gala_fixture(fixture_path: Path):
-    from aiops_its.alerts.domain import AlertRecord, AlertStatus
-    from aiops_its.rca.evidence import EvidenceBundle, EvidenceItem
+    from k8s_incident_agent.alerts.domain import AlertRecord, AlertStatus
+    from k8s_incident_agent.rca.evidence import EvidenceBundle, EvidenceItem
 
     with fixture_path.open("r", encoding="utf-8") as f:
         data = json.load(f)
@@ -118,12 +118,12 @@ async def run_scenario_benchmark(
     fixture_path: Path,
     mode: str,
 ) -> ScenarioResult:
-    from aiops_its.agent.gala.config import GalaConfig
-    from aiops_its.agent.gala.runner import run_gala_graph
-    from aiops_its.agent.tools.base import ToolRegistry
-    from aiops_its.rca.evidence import EvidenceCollector
-    from aiops_its.rca.providers import LiteLlmProvider
-    from aiops_its.rca.trace import TraceRecorder
+    from k8s_incident_agent.agent.gala.config import GalaConfig
+    from k8s_incident_agent.agent.gala.runner import run_gala_graph
+    from k8s_incident_agent.agent.tools.base import ToolRegistry
+    from k8s_incident_agent.rca.evidence import EvidenceCollector
+    from k8s_incident_agent.rca.providers import LiteLlmProvider
+    from k8s_incident_agent.rca.trace import TraceRecorder
 
     alert, bundle, expected, desc = load_gala_fixture(fixture_path)
     scenario_id = fixture_path.stem

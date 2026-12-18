@@ -1,5 +1,5 @@
 # scripts/accept-aiopslab.ps1
-# Top-level Real Acceptance Orchestrator for AIOps-ITS AIOpsLab Integration
+# Top-level Real Acceptance Orchestrator for K8s Incident Agent AIOpsLab Integration
 # Fail-closed execution harness: No fake data, no simulated benchmarks, guaranteed recovery in finally.
 
 [CmdletBinding()]
@@ -43,7 +43,7 @@ if (-not (Test-Path $libPath)) {
 Import-Module $libPath -Force
 
 Write-Host "=========================================================="
-Write-Host " AIOps-ITS AIOpsLab Real Acceptance Harness"
+Write-Host " K8s Incident Agent AIOpsLab Real Acceptance Harness"
 Write-Host " Application: $Application"
 Write-Host " Scenario:    $Scenario"
 Write-Host " SoakMinutes: $SoakMinutes"

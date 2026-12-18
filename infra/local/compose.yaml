@@ -4,7 +4,7 @@ services:
     build:
       context: ../..
       dockerfile: infra/local/Dockerfile.sample-service
-    container_name: aiops-its-sample-service
+    container_name: k8s-incident-agent-sample-service
     ports:
       - "8001:8000"
     environment:
@@ -12,9 +12,9 @@ services:
       - ENVIRONMENT=development
       - OTEL_EXPORTER_OTLP_ENDPOINT=http://alloy:4318
     labels:
-      aiops_its_service: sample-service
-      aiops_its_environment: development
-      aiops_its_log_type: application_json
+      k8s_incident_agent_service: sample-service
+      k8s_incident_agent_environment: development
+      k8s_incident_agent_log_type: application_json
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\""]
       interval: 5s
@@ -23,20 +23,12 @@ services:
 
   prometheus:
     image: prom/prometheus:v2.50.1
-    container_name: aiops-its-prometheus
+    container_name: k8s-incident-agent-prometheus
     ports:
       - "9090:9090"
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./prometheus/rules.yml:/etc/prometheus/rules.yml:ro
-      - ./prometheus/its_rules.yml:/etc/prometheus/its_rules.yml:ro
-      - ./prometheus/its_smart_rules.yml:/etc/prometheus/its_smart_rules.yml:ro
-      - ./prometheus/targets:/etc/prometheus/targets:ro
-      # Named volume (Task 11): the TSDB data dir used to have no explicit
-      # mapping here (container-default/anonymous storage). Mounting this
-      # named volume does NOT migrate any pre-existing history forward --
-      # see docs/operations/its-smart-alerting.md before relying on this
-      # for continuity of real data.
       - prometheus_data:/prometheus
 
     command:
@@ -48,7 +40,7 @@ services:
 
   alertmanager:
     image: prom/alertmanager:v0.27.0
-    container_name: aiops-its-alertmanager
+    container_name: k8s-incident-agent-alertmanager
     ports:
       - "9093:9093"
     volumes:
@@ -59,7 +51,7 @@ services:
 
   loki:
     image: grafana/loki:3.0.0
-    container_name: aiops-its-loki
+    container_name: k8s-incident-agent-loki
     ports:
       - "3100:3100"
     volumes:
@@ -68,7 +60,7 @@ services:
 
   tempo:
     image: grafana/tempo:2.4.1
-    container_name: aiops-its-tempo
+    container_name: k8s-incident-agent-tempo
     # Local dev: run as root so Tempo can write its WAL inside the container.
     user: "0"
     command: ["-config.file=/etc/tempo/tempo.yml"]
@@ -80,7 +72,7 @@ services:
 
   alloy:
     image: grafana/alloy:v1.0.0
-    container_name: aiops-its-alloy
+    container_name: k8s-incident-agent-alloy
     ports:
       - "4318:4318" # OTLP HTTP
       - "4317:4317" # OTLP gRPC
@@ -88,7 +80,7 @@ services:
     volumes:
       - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
-      - ./logs:/var/log/aiops-its:ro
+      - ./logs:/var/log/k8s-incident-agent:ro
     command:
       - "run"
       - "--server.http.listen-addr=0.0.0.0:12345"
@@ -97,133 +89,29 @@ services:
       - loki
       - tempo
 
-  # ITS field-device simulator + embedded collector (Prometheus :9105,
-  # control API :9106). Start with: docker compose --profile its up -d
-  its-simulator:
-    profiles: ["its"]
-    build:
-      context: ../..
-      dockerfile: infra/local/Dockerfile.backend
-    container_name: aiops-its-simulator
-    command: ["python", "-m", "aiops_its.its.simulator", "--port", "9106", "--metrics-port", "9105"]
-    restart: unless-stopped
-    ports:
-      - "9105:9105"
-      - "9106:9106"
-    environment:
-      - ITS_SIMULATOR_TOKEN=${ITS_SIMULATOR_TOKEN:-}
-      - ITS_INVENTORY_URL=${ITS_INVENTORY_URL:-http://aiops-its-api:8000}
-      - ITS_TELEMETRY_INGEST_URL=${ITS_TELEMETRY_INGEST_DOCKER_URL:-http://aiops-its-api:8000}
-      - ITS_TELEMETRY_INGEST_TOKEN=${ITS_TELEMETRY_INGEST_TOKEN:-aiops-its-telemetry-ingest-local}
-      - ITS_TELEMETRY_INTERVAL_SECONDS=${ITS_TELEMETRY_INTERVAL_SECONDS:-15}
-      # Durable simulator session-ownership ledger (lab run control plane).
-      - ITS_SIMULATOR_CONTROL_PATH=${ITS_SIMULATOR_CONTROL_PATH:-/data/simulator-control.sqlite3}
-    labels:
-      aiops_its_service: its-collector
-      aiops_its_environment: development
-      aiops_its_log_type: its_device_json
-    volumes:
-      - ../../src/backend:/app/src/backend
-      - ../../config:/app/config:ro
-      - its-simulator-control:/data
-    healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:9106/healthz')\""]
-      interval: 5s
-      timeout: 3s
-      retries: 5
-
-  # Real lab cabinet (plan_its_iot_production_integration.md). Start with:
-  #   docker compose --profile its --profile field up -d
-  # Needs infra/local/mosquitto/passwd and ../../.env.field (see .env.field.example).
-  mosquitto:
-    profiles: ["field"]
-    image: eclipse-mosquitto:2
-    container_name: aiops-its-mosquitto
-    restart: unless-stopped
-    ports:
-      - "1883:1883"
-    volumes:
-      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
-      - ./mosquitto/acl:/mosquitto/config/acl:ro
-      - ./mosquitto/passwd:/mosquitto/config/passwd:ro
-      - mosquitto_data:/mosquitto/data
-
-  # Collector + control API for telemetry_source: real sites (metrics :9107,
-  # API :9108); the simulator skips those sites, so series never overlap.
-  its-field-gateway:
-    profiles: ["field"]
-    build:
-      context: ../..
-      dockerfile: infra/local/Dockerfile.backend
-    container_name: aiops-its-field-gateway
-    command: ["python", "-m", "aiops_its.its.gateway", "--port", "9108", "--metrics-port", "9107"]
-    restart: unless-stopped
-    depends_on:
-      - mosquitto
-    ports:
-      - "9107:9107"
-      - "9108:9108"
-    env_file:
-      - path: ../../.env.field
-        required: false
-    environment:
-      - ITS_FIELD_GATEWAY_TOKEN=${ITS_FIELD_GATEWAY_TOKEN:-}
-      - ITS_INVENTORY_URL=${ITS_INVENTORY_URL:-http://aiops-its-api:8000}
-      - ITS_TELEMETRY_INGEST_URL=${ITS_TELEMETRY_INGEST_DOCKER_URL:-http://aiops-its-api:8000}
-      - ITS_TELEMETRY_INGEST_TOKEN=${ITS_TELEMETRY_INGEST_TOKEN:-aiops-its-telemetry-ingest-local}
-      - ITS_TELEMETRY_INTERVAL_SECONDS=${ITS_TELEMETRY_INTERVAL_SECONDS:-15}
-      - MQTT_HOST=mosquitto
-      - ITS_FIELD_WORK_ORDERS_PATH=/data/work_orders.json
-    labels:
-      aiops_its_service: its-collector
-      aiops_its_environment: development
-      aiops_its_log_type: its_device_json
-    volumes:
-      - ../../src/backend:/app/src/backend
-      - ../../config:/app/config:ro
-      - field_gateway_data:/data
-    healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:9108/healthz')\""]
-      interval: 5s
-      timeout: 3s
-      retries: 5
-
-  # ITS smart alerting worker (detection/smart, design doc section 9; Task
-  # 8-11). Opt-in via compose profile "smart-alerting" -- a plain
-  # `docker compose up` never starts this. Start with:
-  #   docker compose --profile smart-alerting up -d its-smart-alert-worker
-  # Enabling this profile is a DISTINCT step from flipping any individual
-  # monitor's `mode: shadow` -> `mode: alert` in
-  # config/its_smart_monitors.yaml -- see docs/operations/its-smart-alerting.md
-  # before doing either. Metrics (:9107) are internal-network-only (no host
-  # port publish): there is no query endpoint, only a Prometheus scrape
-  # target reachable as "its-smart-alert-worker:9107" from inside compose.
-  its-smart-alert-worker:
+  # Smart alerting worker (detection/smart). Opt-in via compose profile "smart-alerting".
+  smart-alert-worker:
     profiles: ["smart-alerting"]
     build:
       context: ../..
       dockerfile: infra/local/Dockerfile.backend
-    container_name: aiops-its-smart-alert-worker
-    command: ["python", "-m", "aiops_its.apps.smart_alert_worker"]
+    container_name: k8s-incident-agent-smart-alert-worker
+    command: ["python", "-m", "k8s_incident_agent.apps.smart_alert_worker"]
     restart: unless-stopped
     environment:
-      - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-aiops_its}:${MONGODB_ROOT_PASSWORD:-aiops_its_secret}@mongodb:27017/?directConnection=true&authSource=admin
-      - MONGODB_DATABASE=${MONGODB_DATABASE:-aiops_its}
-      - SMART_ALERT_MONITORS_PATH=${SMART_ALERT_MONITORS_PATH:-/app/config/its_smart_monitors.yaml}
+      - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-k8s_incident_agent}:${MONGODB_ROOT_PASSWORD:-k8s_incident_agent_secret}@mongodb:27017/?directConnection=true&authSource=admin
+      - MONGODB_DATABASE=${MONGODB_DATABASE:-k8s_incident_agent}
+      - SMART_ALERT_MONITORS_PATH=${SMART_ALERT_MONITORS_PATH:-/app/config/aiopslab_smart_monitors.yaml}
       - SMART_ALERT_TICK_INTERVAL_SECONDS=${SMART_ALERT_TICK_INTERVAL_SECONDS:-60.0}
       - SMART_ALERT_LEASE_SECONDS=${SMART_ALERT_LEASE_SECONDS:-120}
       - SMART_ALERT_METRICS_PORT=${SMART_ALERT_METRICS_PORT:-9107}
       - SMART_ALERT_DIAGNOSTIC_SNAPSHOT_SECONDS=${SMART_ALERT_DIAGNOSTIC_SNAPSHOT_SECONDS:-300.0}
       - TELEMETRY_SOURCES_PATH=${TELEMETRY_SOURCES_PATH:-/app/config/lab/telemetry_sources.yaml}
     labels:
-      aiops_its_service: its-smart-alerting
-      aiops_its_environment: development
+      k8s_incident_agent_service: smart-alerting
+      k8s_incident_agent_environment: development
     volumes:
       - ../../src/backend:/app/src/backend
-      # Whole config/ dir (ro), same convention as aiops-its-lab-worker and
-      # aiops-its-notification-worker: this worker needs both
-      # its_smart_monitors.yaml and config/lab/telemetry_sources.yaml, so a
-      # single-file mount would not be enough.
       - ../../config:/app/config:ro
     depends_on:
       mongodb:
@@ -233,11 +121,11 @@ services:
   # Atlas Local = single-node replica set (transactions, change streams) + mongot (Atlas Search, Vector Search).
   mongodb:
     image: mongodb/mongodb-atlas-local:8.0
-    container_name: aiops-its-mongodb
+    container_name: k8s-incident-agent-mongodb
     hostname: mongodb
     environment:
-      MONGODB_INITDB_ROOT_USERNAME: ${MONGODB_ROOT_USERNAME:-aiops_its}
-      MONGODB_INITDB_ROOT_PASSWORD: ${MONGODB_ROOT_PASSWORD:-aiops_its_secret}
+      MONGODB_INITDB_ROOT_USERNAME: ${MONGODB_ROOT_USERNAME:-k8s_incident_agent}
+      MONGODB_INITDB_ROOT_PASSWORD: ${MONGODB_ROOT_PASSWORD:-k8s_incident_agent_secret}
     ports:
       - "27017:27017"
     volumes:
@@ -251,21 +139,19 @@ services:
       retries: 30
       start_period: 20s
 
-  aiops-its-api:
+  k8s-incident-agent-api:
     build:
       context: ../..
       dockerfile: infra/local/Dockerfile.backend
-    container_name: aiops-its-api
-    command: ["sh", "-c", "cd /app/src/backend && python -m aiops_its.mongo_bootstrap --seed-demo && cd /app && uvicorn aiops_its.apps.api:app --host 0.0.0.0 --port 8000"]
+    container_name: k8s-incident-agent-api
+    command: ["sh", "-c", "cd /app/src/backend && python -m k8s_incident_agent.mongo_bootstrap --seed-demo && cd /app && uvicorn k8s_incident_agent.apps.api:app --host 0.0.0.0 --port 8000"]
     ports:
       - "8000:8000"
     environment:
       - TELEMETRY_SOURCES_PATH=${TELEMETRY_SOURCES_PATH:-/app/config/lab/telemetry_sources.yaml}
       - OTEL_EXPORTER_OTLP_ENDPOINT=http://alloy:4318
-      - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-aiops_its}:${MONGODB_ROOT_PASSWORD:-aiops_its_secret}@mongodb:27017/?directConnection=true&authSource=admin
-      - MONGODB_DATABASE=${MONGODB_DATABASE:-aiops_its}
-      - ITS_TELEMETRY_TTL_SECONDS=${ITS_TELEMETRY_TTL_SECONDS:-604800}
-      - ITS_TELEMETRY_INGEST_TOKEN=${ITS_TELEMETRY_INGEST_TOKEN:-aiops-its-telemetry-ingest-local}
+      - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-k8s_incident_agent}:${MONGODB_ROOT_PASSWORD:-k8s_incident_agent_secret}@mongodb:27017/?directConnection=true&authSource=admin
+      - MONGODB_DATABASE=${MONGODB_DATABASE:-k8s_incident_agent}
       - PROMETHEUS_URL=http://prometheus:9090
       - LOKI_URL=http://loki:3100
       - LOG_PROFILES_PATH=/app/config/log_profiles.yaml
@@ -274,9 +160,9 @@ services:
       - SERVICE_CATALOG_PATH=/app/config/service_catalog.yaml
       - SIGNAL_FAMILIES_PATH=/app/config/signal_families.yaml
       - AIOPSLAB_RUNTIME_URL=${AIOPSLAB_RUNTIME_URL:-http://aiopslab-runtime:1818}
-      - WEBHOOK_SECRET=aiops-its-webhook-secret-local
+      - WEBHOOK_SECRET=k8s-incident-agent-webhook-secret-local
 
-      - INTEGRATIONS_ADMIN_TOKEN=${INTEGRATIONS_ADMIN_TOKEN:-aiops-its-integrations-admin-local}
+      - INTEGRATIONS_ADMIN_TOKEN=${INTEGRATIONS_ADMIN_TOKEN:-k8s-incident-agent-integrations-admin-local}
       - LLM_API_KEY=${LLM_API_KEY:-fake-key}
       - LLM_MODEL=${LLM_MODEL:-gemini/gemini-2.0-flash}
       - LLM_SECRET_KEY=${LLM_SECRET_KEY:-}
@@ -288,11 +174,7 @@ services:
       - INTEGRATION_MARKETPLACE_ENABLED=${INTEGRATION_MARKETPLACE_ENABLED:-false}
       - PROVIDER_GATEWAY_ENABLED=${PROVIDER_GATEWAY_ENABLED:-false}
       - PROVIDER_RUNNER_TOKEN=${PROVIDER_RUNNER_TOKEN:-local-provider-runner-token}
-      - ACTIONS_OPERATOR_TOKEN=${ACTIONS_OPERATOR_TOKEN:-aiops-its-actions-operator-local}
-      - ITS_MODULE_ENABLED=${ITS_MODULE_ENABLED:-false}
-      - ITS_INVENTORY_BACKEND=${ITS_INVENTORY_BACKEND:-db}
-      - ITS_INVENTORY_ADMIN_TOKEN=${ITS_INVENTORY_ADMIN_TOKEN:-aiops-its-inventory-admin-local}
-      - ITS_SYMPTOM_PROMOTION_GRACE_SECONDS=${ITS_SYMPTOM_PROMOTION_GRACE_SECONDS:-60}
+      - ACTIONS_OPERATOR_TOKEN=${ACTIONS_OPERATOR_TOKEN:-k8s-incident-agent-actions-operator-local}
       - INCIDENT_CLOSE_GRACE_SECONDS=${INCIDENT_CLOSE_GRACE_SECONDS:-600}
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health/live')\""]
@@ -307,25 +189,19 @@ services:
       mongodb:
         condition: service_healthy
 
-  aiops-its-action-runner:
+  k8s-incident-agent-action-runner:
     build:
       context: ../..
       dockerfile: infra/local/Dockerfile.backend
-    container_name: aiops-its-action-runner
-    command: uvicorn aiops_its.apps.action_runner:app --host 0.0.0.0 --port 8020
+    container_name: k8s-incident-agent-action-runner
+    command: uvicorn k8s_incident_agent.apps.action_runner:app --host 0.0.0.0 --port 8020
     environment:
       - TELEMETRY_SOURCES_PATH=${TELEMETRY_SOURCES_PATH:-/app/config/lab/telemetry_sources.yaml}
-      - ACTION_RUNNER_TOKEN=${ACTION_RUNNER_TOKEN:-aiops-its-action-runner-local}
+      - ACTION_RUNNER_TOKEN=${ACTION_RUNNER_TOKEN:-k8s-incident-agent-action-runner-local}
       - ACTION_TARGETS_PATH=/app/config/actions/targets.yaml
       - KUBECONFIG=/kube/config
-      - ITS_MODULE_ENABLED=${ITS_MODULE_ENABLED:-false}
-      - ITS_INVENTORY_BACKEND=${ITS_INVENTORY_BACKEND:-db}
-      - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-aiops_its}:${MONGODB_ROOT_PASSWORD:-aiops_its_secret}@mongodb:27017/?directConnection=true&authSource=admin
-      - MONGODB_DATABASE=${MONGODB_DATABASE:-aiops_its}
-      - ITS_SIMULATOR_URL=${ITS_SIMULATOR_URL:-http://its-simulator:9106}
-      - ITS_SIMULATOR_TOKEN=${ITS_SIMULATOR_TOKEN:-}
-      - ITS_FIELD_GATEWAY_URL=${ITS_FIELD_GATEWAY_URL:-http://its-field-gateway:9108}
-      - ITS_FIELD_GATEWAY_TOKEN=${ITS_FIELD_GATEWAY_TOKEN:-}
+      - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-k8s_incident_agent}:${MONGODB_ROOT_PASSWORD:-k8s_incident_agent_secret}@mongodb:27017/?directConnection=true&authSource=admin
+      - MONGODB_DATABASE=${MONGODB_DATABASE:-k8s_incident_agent}
     volumes:
       - ../../src/backend:/app/src/backend
       - ../../config:/app/config:ro
@@ -341,50 +217,44 @@ services:
       mongodb:
         condition: service_healthy
 
-  aiops-its-action-worker:
+  k8s-incident-agent-action-worker:
     build:
       context: ../..
       dockerfile: infra/local/Dockerfile.backend
-    container_name: aiops-its-action-worker
-    command: python -m aiops_its.apps.action_worker
+    container_name: k8s-incident-agent-action-worker
+    command: python -m k8s_incident_agent.apps.action_worker
     restart: unless-stopped
     environment:
       - TELEMETRY_SOURCES_PATH=${TELEMETRY_SOURCES_PATH:-/app/config/lab/telemetry_sources.yaml}
-      - ACTION_RUNNER_URL=${ACTION_RUNNER_URL:-http://aiops-its-action-runner:8020}
-      - ACTION_RUNNER_TOKEN=${ACTION_RUNNER_TOKEN:-aiops-its-action-runner-local}
+      - ACTION_RUNNER_URL=${ACTION_RUNNER_URL:-http://k8s-incident-agent-action-runner:8020}
+      - ACTION_RUNNER_TOKEN=${ACTION_RUNNER_TOKEN:-k8s-incident-agent-action-runner-local}
       - ACTION_TARGETS_PATH=/app/config/actions/targets.yaml
       - PROMETHEUS_URL=http://prometheus:9090
-      - ITS_MODULE_ENABLED=${ITS_MODULE_ENABLED:-false}
-      - ITS_INVENTORY_BACKEND=${ITS_INVENTORY_BACKEND:-db}
-      - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-aiops_its}:${MONGODB_ROOT_PASSWORD:-aiops_its_secret}@mongodb:27017/?directConnection=true&authSource=admin
-      - MONGODB_DATABASE=${MONGODB_DATABASE:-aiops_its}
-      - ITS_SIMULATOR_URL=${ITS_SIMULATOR_URL:-http://its-simulator:9106}
-      - ITS_SIMULATOR_TOKEN=${ITS_SIMULATOR_TOKEN:-}
-      - ITS_FIELD_GATEWAY_URL=${ITS_FIELD_GATEWAY_URL:-http://its-field-gateway:9108}
-      - ITS_FIELD_GATEWAY_TOKEN=${ITS_FIELD_GATEWAY_TOKEN:-}
+      - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-k8s_incident_agent}:${MONGODB_ROOT_PASSWORD:-k8s_incident_agent_secret}@mongodb:27017/?directConnection=true&authSource=admin
+      - MONGODB_DATABASE=${MONGODB_DATABASE:-k8s_incident_agent}
     volumes:
       - ../../src/backend:/app/src/backend
       - ../../config:/app/config:ro
     depends_on:
-      aiops-its-api:
+      k8s-incident-agent-api:
         condition: service_healthy
-      aiops-its-action-runner:
+      k8s-incident-agent-action-runner:
         condition: service_healthy
       mongodb:
         condition: service_healthy
 
-  aiops-its-provider-runner:
+  k8s-incident-agent-provider-runner:
     build:
       context: ../..
       dockerfile: infra/local/Dockerfile.backend
-    container_name: aiops-its-provider-runner
-    command: uvicorn aiops_its.apps.provider_runner:app --host 0.0.0.0 --port 8010
+    container_name: k8s-incident-agent-provider-runner
+    command: uvicorn k8s_incident_agent.apps.provider_runner:app --host 0.0.0.0 --port 8010
     restart: unless-stopped
     environment:
       - PROVIDER_RUNNER_TOKEN=${PROVIDER_RUNNER_TOKEN:-local-provider-runner-token}
       - PROVIDER_PROTOCOL_VERSION=${PROVIDER_PROTOCOL_VERSION:-v1}
     volumes:
-      - provider_plugins:/var/lib/aiops-its/providers
+      - provider_plugins:/var/lib/k8s-incident-agent/providers
       - ../../src/backend:/app/src/backend
     expose:
       - "8010"
@@ -394,16 +264,16 @@ services:
       timeout: 3s
       retries: 5
 
-  aiops-its-integration-worker:
+  k8s-incident-agent-integration-worker:
     build:
       context: ../..
       dockerfile: infra/local/Dockerfile.backend
-    container_name: aiops-its-integration-worker
-    command: python -m aiops_its.apps.integration_worker
+    container_name: k8s-incident-agent-integration-worker
+    command: python -m k8s_incident_agent.apps.integration_worker
     restart: unless-stopped
     environment:
-      - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-aiops_its}:${MONGODB_ROOT_PASSWORD:-aiops_its_secret}@mongodb:27017/?directConnection=true&authSource=admin
-      - MONGODB_DATABASE=${MONGODB_DATABASE:-aiops_its}
+      - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-k8s_incident_agent}:${MONGODB_ROOT_PASSWORD:-k8s_incident_agent_secret}@mongodb:27017/?directConnection=true&authSource=admin
+      - MONGODB_DATABASE=${MONGODB_DATABASE:-k8s_incident_agent}
       - PROVIDER_GATEWAY_ENABLED=${PROVIDER_GATEWAY_ENABLED:-false}
       - PROVIDER_RUNNER_TOKEN=${PROVIDER_RUNNER_TOKEN:-local-provider-runner-token}
     volumes:
@@ -411,17 +281,17 @@ services:
     depends_on:
       mongodb:
         condition: service_healthy
-      aiops-its-api:
+      k8s-incident-agent-api:
         condition: service_healthy
-      aiops-its-provider-runner:
+      k8s-incident-agent-provider-runner:
         condition: service_healthy
 
-  aiops-its-rca-worker:
+  k8s-incident-agent-rca-worker:
     build:
       context: ../..
       dockerfile: infra/local/Dockerfile.backend
-    container_name: aiops-its-rca-worker
-    command: python -m aiops_its.apps.rca_worker
+    container_name: k8s-incident-agent-rca-worker
+    command: python -m k8s_incident_agent.apps.rca_worker
     restart: unless-stopped
     ports:
       - "9101:9101"
@@ -442,23 +312,21 @@ services:
       - LLM_API_KEY=${LLM_API_KEY:-fake-key}
       - LLM_MODEL=${LLM_MODEL:-gemini/gemini-2.0-flash}
       - LLM_SECRET_KEY=${LLM_SECRET_KEY:-}
-      - INTEGRATIONS_ADMIN_TOKEN=${INTEGRATIONS_ADMIN_TOKEN:-aiops-its-integrations-admin-local}
+      - INTEGRATIONS_ADMIN_TOKEN=${INTEGRATIONS_ADMIN_TOKEN:-k8s-incident-agent-integrations-admin-local}
       - WORK_SWEEP_INTERVAL_SECONDS=${WORK_SWEEP_INTERVAL_SECONDS:-30}
       - RCA_WORKER_BATCH_SIZE=${RCA_WORKER_BATCH_SIZE:-4}
       - RCA_WORKER_CONCURRENCY=${RCA_WORKER_CONCURRENCY:-2}
       - RCA_LEASE_SECONDS=${RCA_LEASE_SECONDS:-300}
       - RCA_METRICS_PORT=${RCA_METRICS_PORT:-9101}
-      - ITS_MODULE_ENABLED=${ITS_MODULE_ENABLED:-false}
-      - ITS_INVENTORY_BACKEND=${ITS_INVENTORY_BACKEND:-db}
-      - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-aiops_its}:${MONGODB_ROOT_PASSWORD:-aiops_its_secret}@mongodb:27017/?directConnection=true&authSource=admin
-      - MONGODB_DATABASE=${MONGODB_DATABASE:-aiops_its}
+      - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-k8s_incident_agent}:${MONGODB_ROOT_PASSWORD:-k8s_incident_agent_secret}@mongodb:27017/?directConnection=true&authSource=admin
+      - MONGODB_DATABASE=${MONGODB_DATABASE:-k8s_incident_agent}
       - TEMPO_URL=http://tempo:3200
       - TRACE_EVIDENCE_ENABLED=${TRACE_EVIDENCE_ENABLED:-true}
     volumes:
       - ../../src/backend:/app/src/backend
       - ../../config:/app/config
     depends_on:
-      aiops-its-api:
+      k8s-incident-agent-api:
         condition: service_healthy
       mongodb:
         condition: service_healthy
@@ -468,7 +336,7 @@ services:
     build:
       context: ../..
       dockerfile: infra/local/Dockerfile.aiopslab-runtime
-    container_name: aiops-its-aiopslab-runtime
+    container_name: k8s-incident-agent-aiopslab-runtime
     restart: unless-stopped
     ports:
       - "1818:1818"
@@ -487,21 +355,19 @@ services:
       timeout: 3s
       retries: 5
 
-  aiops-its-lab-worker:
+  k8s-incident-agent-lab-worker:
     build:
       context: ../..
       dockerfile: infra/local/Dockerfile.backend
-    container_name: aiops-its-lab-worker
-    command: python -m aiops_its.lab.worker
+    container_name: k8s-incident-agent-lab-worker
+    command: python -m k8s_incident_agent.lab.worker
     restart: unless-stopped
     environment:
-      - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-aiops_its}:${MONGODB_ROOT_PASSWORD:-aiops_its_secret}@mongodb:27017/?directConnection=true&authSource=admin
-      - MONGODB_DATABASE=${MONGODB_DATABASE:-aiops_its}
+      - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-k8s_incident_agent}:${MONGODB_ROOT_PASSWORD:-k8s_incident_agent_secret}@mongodb:27017/?directConnection=true&authSource=admin
+      - MONGODB_DATABASE=${MONGODB_DATABASE:-k8s_incident_agent}
       - AIOPSLAB_RUNTIME_URL=${AIOPSLAB_RUNTIME_URL:-http://aiopslab-runtime:1818}
       - PROMETHEUS_URL=http://prometheus:9090
       - LAB_ALERTMANAGER_URL=http://alertmanager:9093
-      - ITS_SIMULATOR_URL=${ITS_SIMULATOR_URL:-http://its-simulator:9106}
-      - ITS_SIMULATOR_TOKEN=${ITS_SIMULATOR_TOKEN:-}
       - LAB_SUITES_PATH=/app/config/lab/suites
       - LAB_APPLICATIONS_PATH=/app/config/lab/applications
       - TELEMETRY_SOURCES_PATH=${TELEMETRY_SOURCES_PATH:-/app/config/lab/telemetry_sources.yaml}
@@ -511,16 +377,16 @@ services:
     depends_on:
       mongodb:
         condition: service_healthy
-      aiops-its-api:
+      k8s-incident-agent-api:
         condition: service_healthy
 
 
-  aiops-its-notification-worker:
+  k8s-incident-agent-notification-worker:
     build:
       context: ../..
       dockerfile: infra/local/Dockerfile.backend
-    container_name: aiops-its-notification-worker
-    command: python -m aiops_its.apps.notification_worker
+    container_name: k8s-incident-agent-notification-worker
+    command: python -m k8s_incident_agent.apps.notification_worker
     restart: unless-stopped
     ports:
       - "9102:9102"
@@ -535,34 +401,30 @@ services:
       - NOTIFICATION_WORKER_CONCURRENCY=${NOTIFICATION_WORKER_CONCURRENCY:-8}
       - NOTIFICATION_LEASE_SECONDS=${NOTIFICATION_LEASE_SECONDS:-60}
       - NOTIFICATION_METRICS_PORT=${NOTIFICATION_METRICS_PORT:-9102}
-      - ITS_MODULE_ENABLED=${ITS_MODULE_ENABLED:-false}
-      - ITS_INVENTORY_BACKEND=${ITS_INVENTORY_BACKEND:-db}
-      - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-aiops_its}:${MONGODB_ROOT_PASSWORD:-aiops_its_secret}@mongodb:27017/?directConnection=true&authSource=admin
-      - MONGODB_DATABASE=${MONGODB_DATABASE:-aiops_its}
+      - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-k8s_incident_agent}:${MONGODB_ROOT_PASSWORD:-k8s_incident_agent_secret}@mongodb:27017/?directConnection=true&authSource=admin
+      - MONGODB_DATABASE=${MONGODB_DATABASE:-k8s_incident_agent}
     volumes:
       - ../../src/backend:/app/src/backend
       - ../../config:/app/config:ro
     depends_on:
-      aiops-its-api:
+      k8s-incident-agent-api:
         condition: service_healthy
       mongodb:
         condition: service_healthy
 
-  aiops-its-telegram-chat-worker:
+  k8s-incident-agent-telegram-chat-worker:
     build:
       context: ../..
       dockerfile: infra/local/Dockerfile.backend
-    container_name: aiops-its-telegram-chat-worker
-    command: python -m aiops_its.apps.telegram_chat_worker
+    container_name: k8s-incident-agent-telegram-chat-worker
+    command: python -m k8s_incident_agent.apps.telegram_chat_worker
     restart: unless-stopped
     ports:
       - "9103:9103"
     environment:
       - TELEMETRY_SOURCES_PATH=${TELEMETRY_SOURCES_PATH:-/app/config/lab/telemetry_sources.yaml}
-      - ITS_MODULE_ENABLED=${ITS_MODULE_ENABLED:-false}
-      - ITS_INVENTORY_BACKEND=${ITS_INVENTORY_BACKEND:-db}
-      - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-aiops_its}:${MONGODB_ROOT_PASSWORD:-aiops_its_secret}@mongodb:27017/?directConnection=true&authSource=admin
-      - MONGODB_DATABASE=${MONGODB_DATABASE:-aiops_its}
+      - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-k8s_incident_agent}:${MONGODB_ROOT_PASSWORD:-k8s_incident_agent_secret}@mongodb:27017/?directConnection=true&authSource=admin
+      - MONGODB_DATABASE=${MONGODB_DATABASE:-k8s_incident_agent}
       - PROMETHEUS_URL=http://prometheus:9090
       - LOKI_URL=http://loki:3100
       - LOG_PROFILES_PATH=/app/config/log_profiles.yaml
@@ -572,7 +434,7 @@ services:
       - LLM_API_KEY=${LLM_API_KEY:-fake-key}
       - LLM_MODEL=${LLM_MODEL:-gemini/gemini-2.0-flash}
       - LLM_SECRET_KEY=${LLM_SECRET_KEY:-}
-      - INTEGRATIONS_ADMIN_TOKEN=${INTEGRATIONS_ADMIN_TOKEN:-aiops-its-integrations-admin-local}
+      - INTEGRATIONS_ADMIN_TOKEN=${INTEGRATIONS_ADMIN_TOKEN:-k8s-incident-agent-integrations-admin-local}
       - LLM_BASE_URL=${LLM_BASE_URL:-}
       - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-fake-bot-token}
       - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-fake-chat-id}
@@ -591,28 +453,26 @@ services:
       - ../../src/backend:/app/src/backend
       - ../../config:/app/config
     depends_on:
-      aiops-its-api:
+      k8s-incident-agent-api:
         condition: service_healthy
       mongodb:
         condition: service_healthy
 
-  aiops-its-chat-session-worker:
+  k8s-incident-agent-chat-session-worker:
     build:
       context: ../..
       dockerfile: infra/local/Dockerfile.backend
-    container_name: aiops-its-chat-session-worker
-    command: python -m aiops_its.apps.chat_session_worker
+    container_name: k8s-incident-agent-chat-session-worker
+    command: python -m k8s_incident_agent.apps.chat_session_worker
     restart: unless-stopped
     environment:
       - TELEMETRY_SOURCES_PATH=${TELEMETRY_SOURCES_PATH:-/app/config/lab/telemetry_sources.yaml}
-      - ITS_MODULE_ENABLED=${ITS_MODULE_ENABLED:-false}
-      - ITS_INVENTORY_BACKEND=${ITS_INVENTORY_BACKEND:-db}
-      - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-aiops_its}:${MONGODB_ROOT_PASSWORD:-aiops_its_secret}@mongodb:27017/?directConnection=true&authSource=admin
-      - MONGODB_DATABASE=${MONGODB_DATABASE:-aiops_its}
+      - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-k8s_incident_agent}:${MONGODB_ROOT_PASSWORD:-k8s_incident_agent_secret}@mongodb:27017/?directConnection=true&authSource=admin
+      - MONGODB_DATABASE=${MONGODB_DATABASE:-k8s_incident_agent}
       - LLM_API_KEY=${LLM_API_KEY:-fake-key}
       - LLM_MODEL=${LLM_MODEL:-gemini/gemini-2.0-flash}
       - LLM_SECRET_KEY=${LLM_SECRET_KEY:-}
-      - INTEGRATIONS_ADMIN_TOKEN=${INTEGRATIONS_ADMIN_TOKEN:-aiops-its-integrations-admin-local}
+      - INTEGRATIONS_ADMIN_TOKEN=${INTEGRATIONS_ADMIN_TOKEN:-k8s-incident-agent-integrations-admin-local}
       - LLM_BASE_URL=${LLM_BASE_URL:-}
       - LLM_TIMEOUT_SECONDS=${LLM_TIMEOUT_SECONDS:-30.0}
       - CHAT_SESSION_MAINTENANCE_LEASE_SECONDS=${CHAT_SESSION_MAINTENANCE_LEASE_SECONDS:-300}
@@ -623,39 +483,39 @@ services:
       - ../../src/backend:/app/src/backend
       - ../../config:/app/config
     depends_on:
-      aiops-its-api:
+      k8s-incident-agent-api:
         condition: service_healthy
       mongodb:
         condition: service_healthy
 
-  aiops-its-outbox-relay:
+  k8s-incident-agent-outbox-relay:
     build:
       context: ../..
       dockerfile: infra/local/Dockerfile.backend
-    container_name: aiops-its-outbox-relay
-    command: python -m aiops_its.apps.outbox_relay
+    container_name: k8s-incident-agent-outbox-relay
+    command: python -m k8s_incident_agent.apps.outbox_relay
     restart: unless-stopped
     environment:
-      - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-aiops_its}:${MONGODB_ROOT_PASSWORD:-aiops_its_secret}@mongodb:27017/?directConnection=true&authSource=admin
-      - MONGODB_DATABASE=${MONGODB_DATABASE:-aiops_its}
+      - MONGODB_URI=mongodb://${MONGODB_ROOT_USERNAME:-k8s_incident_agent}:${MONGODB_ROOT_PASSWORD:-k8s_incident_agent_secret}@mongodb:27017/?directConnection=true&authSource=admin
+      - MONGODB_DATABASE=${MONGODB_DATABASE:-k8s_incident_agent}
     volumes:
       - ../../src/backend:/app/src/backend
     depends_on:
       mongodb:
         condition: service_healthy
 
-  aiops-its-web:
+  k8s-incident-agent-web:
     build:
       context: ../..
       dockerfile: infra/local/Dockerfile.web
-    container_name: aiops-its-web
+    container_name: k8s-incident-agent-web
     ports:
       - "3000:80"
     volumes:
       - ./web-nginx.conf:/etc/nginx/conf.d/default.conf:ro
       - ../../src/web/dist:/usr/share/nginx/html:ro
     depends_on:
-      aiops-its-api:
+      k8s-incident-agent-api:
         condition: service_healthy
 
   # Public HTTPS tunnel for the Telegram webhook (profile "tunnel").
@@ -664,15 +524,15 @@ services:
   ngrok:
     profiles: ["tunnel"]
     image: ngrok/ngrok:latest
-    container_name: aiops-its-ngrok
-    command: ["http", "aiops-its-api:8000", "--url=${NGROK_DOMAIN:-}"]
+    container_name: k8s-incident-agent-ngrok
+    command: ["http", "k8s-incident-agent-api:8000", "--url=${NGROK_DOMAIN:-}"]
     restart: unless-stopped
     environment:
       - NGROK_AUTHTOKEN=${NGROK_AUTHTOKEN:-}
     ports:
       - "4040:4040"
     depends_on:
-      aiops-its-api:
+      k8s-incident-agent-api:
         condition: service_healthy
 
   # One-shot: register TELEGRAM_WEBHOOK_URL with Telegram once the tunnel is up.
@@ -681,8 +541,8 @@ services:
     build:
       context: ../..
       dockerfile: infra/local/Dockerfile.backend
-    container_name: aiops-its-telegram-webhook-setup
-    command: ["python", "-m", "aiops_its.apps.telegram_webhook", "setup"]
+    container_name: k8s-incident-agent-telegram-webhook-setup
+    command: ["python", "-m", "k8s_incident_agent.apps.telegram_webhook", "setup"]
     # Retry: the first call can race the new container's DNS on a cold start.
     restart: "on-failure:5"
     environment:
@@ -703,7 +563,4 @@ volumes:
   mongodb_config:
   mongodb_mongot:
   provider_plugins:
-  mosquitto_data:
-  field_gateway_data:
   prometheus_data:
-  its-simulator-control:

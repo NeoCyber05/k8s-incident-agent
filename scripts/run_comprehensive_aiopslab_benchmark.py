@@ -30,16 +30,16 @@ for path in (str(BACKEND_SRC), str(AIOPSLAB_ROOT)):
     if path not in sys.path:
         sys.path.insert(0, path)
 
-from aiops_its.agent.gala.config import GalaConfig
-from aiops_its.agent.gala.fcadl import FcAdlLocalizer, build_delta_graph, random_walk_with_restart
-from aiops_its.agent.gala.fusion import fuse_rankings
-from aiops_its.agent.gala.graph import (
+from k8s_incident_agent.agent.gala.config import GalaConfig
+from k8s_incident_agent.agent.gala.fcadl import FcAdlLocalizer, build_delta_graph, random_walk_with_restart
+from k8s_incident_agent.agent.gala.fusion import fuse_rankings
+from k8s_incident_agent.agent.gala.graph import (
     DirectSynthesisOutput,
     create_deterministic_fallback,
     run_direct_synthesis,
     synthesize_result,
 )
-from aiops_its.agent.gala.models import (
+from k8s_incident_agent.agent.gala.models import (
     DependencyGraph,
     DiagnosticBundle,
     EdgeObservation,
@@ -52,15 +52,15 @@ from aiops_its.agent.gala.models import (
     ServiceKey,
     TraceSpan,
 )
-from aiops_its.agent.gala.runner import run_gala_graph
-from aiops_its.agent.gala.snapshot import build_incident_snapshot
-from aiops_its.agent.gala.topology import TopologyBuilder
-from aiops_its.agent.tools import ToolRegistry, build_default_tool_registry
-from aiops_its.alerts.domain import AlertRecord, AlertStatus
-from aiops_its.detection.service import FCADLDetector
-from aiops_its.rca.evidence import EvidenceBundle, EvidenceCollector, EvidenceItem
-from aiops_its.rca.providers import LiteLlmProvider
-from aiops_its.rca.trace import TraceRecorder
+from k8s_incident_agent.agent.gala.runner import run_gala_graph
+from k8s_incident_agent.agent.gala.snapshot import build_incident_snapshot
+from k8s_incident_agent.agent.gala.topology import TopologyBuilder
+from k8s_incident_agent.agent.tools import ToolRegistry, build_default_tool_registry
+from k8s_incident_agent.alerts.domain import AlertRecord, AlertStatus
+from k8s_incident_agent.detection.service import FCADLDetector
+from k8s_incident_agent.rca.evidence import EvidenceBundle, EvidenceCollector, EvidenceItem
+from k8s_incident_agent.rca.providers import LiteLlmProvider
+from k8s_incident_agent.rca.trace import TraceRecorder
 
 OPENROUTER_MODEL = "openrouter/z-ai/glm-5.3-flash"
 OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")

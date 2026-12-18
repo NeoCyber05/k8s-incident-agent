@@ -1,4 +1,4 @@
-.PHONY: help install test test-unit test-integration test-e2e test-web mongo-up test-mongo up down logs verify demo benchmark-aiopslab benchmark-its benchmark-its-smoke
+.PHONY: help install test test-unit test-integration test-e2e test-web mongo-up test-mongo up down logs verify demo benchmark-aiopslab
 
 help:
 	@echo "AIOps Development Commands:"
@@ -8,9 +8,7 @@ help:
 	@echo "  make down           - Stop local developer stack"
 	@echo "  make verify         - Run health verification on running stack"
 	@echo "  make demo           - Trigger high_error mode demo on sample service"
-	@echo "  make benchmark-aiopslab - Bootstrap kind and score AIOps-ITS on Hotel Reservation"
-	@echo "  make benchmark-its  - ITS Scientific Benchmark Suite, live named suite (needs stack)"
-	@echo "  make benchmark-its-smoke - Quick ITS benchmark sanity run (6 named cases)"
+	@echo "  make benchmark-aiopslab - Bootstrap kind and score K8s Incident Agent on Hotel Reservation"
 
 install:
 	uv sync
@@ -38,7 +36,7 @@ test-web:
 test: test-unit test-integration test-e2e test-web
 
 up:
-	powershell -ExecutionPolicy Bypass -File scripts/start-aiops-its.ps1
+	powershell -ExecutionPolicy Bypass -File scripts/start-k8s-incident-agent.ps1
 
 down:
 	docker compose -f infra/local/compose.yaml down --remove-orphans
@@ -56,9 +54,3 @@ demo:
 benchmark-aiopslab:
 	powershell -ExecutionPolicy Bypass -File scripts/bootstrap-aiopslab-kind.ps1
 	AIOpsLab\.venv\Scripts\python.exe scripts/run_aiopslab_benchmark.py
-
-benchmark-its:
-	uv run python scripts/run_its_benchmark.py
-
-benchmark-its-smoke:
-	uv run python scripts/run_its_benchmark.py --suite smoke

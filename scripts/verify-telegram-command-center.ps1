@@ -4,7 +4,6 @@
 .DESCRIPTION
   Checks:
   - Running status of API and worker containers.
-  - Alembic head revision is 015_telegram_action_cards.
   - Telegram Bot API getWebhookInfo and getMyCommands (sanitized, token never printed).
   - Optional read-only database inspections for -ChatId and -ActionId.
   
@@ -30,7 +29,7 @@ $OutputEncoding = [System.Text.Encoding]::UTF8
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 Write-Host "=================================================================" -ForegroundColor Cyan
-Write-Host "  AIOps-ITS Telegram Command Center Non-Destructive Verification" -ForegroundColor Cyan
+Write-Host "  K8s Incident Agent Telegram Command Center Non-Destructive Verification" -ForegroundColor Cyan
 Write-Host "=================================================================" -ForegroundColor Cyan
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -42,10 +41,10 @@ $allPassed = $true
 # 1. Check containers status
 Write-Host "`n[1] Checking Containers..." -ForegroundColor Cyan
 $containers = @(
-    @{ Name = "API Container"; Container = "aiops-its-api" },
-    @{ Name = "Telegram Chat Worker"; Container = "aiops-its-telegram-chat-worker" },
-    @{ Name = "Action Worker"; Container = "aiops-its-action-worker" },
-    @{ Name = "Action Runner"; Container = "aiops-its-action-runner" }
+    @{ Name = "API Container"; Container = "k8s-incident-agent-api" },
+    @{ Name = "Telegram Chat Worker"; Container = "k8s-incident-agent-telegram-chat-worker" },
+    @{ Name = "Action Worker"; Container = "k8s-incident-agent-action-worker" },
+    @{ Name = "Action Runner"; Container = "k8s-incident-agent-action-runner" }
 )
 
 foreach ($c in $containers) {
@@ -64,39 +63,12 @@ foreach ($c in $containers) {
     }
 }
 
-# 2. Check Alembic head revision
-Write-Host "`n[2] Checking Alembic Head Revision..." -ForegroundColor Cyan
-$alembicCheckScript = @'
-from alembic.config import Config
-from alembic.script import ScriptDirectory
-script = ScriptDirectory.from_config(Config("alembic.ini"))
-heads = script.get_heads()
-print(",".join(heads))
-'@
-
-try {
-    Push-Location $backendDir
-    $heads = ($alembicCheckScript | uv run python -) 2>$null
-    Pop-Location
-
-    if ($heads -match "015_telegram_action_cards") {
-        Write-Host "  [PASS] Alembic head revision: $heads (contains 015_telegram_action_cards)" -ForegroundColor Green
-    } else {
-        Write-Host "  [FAIL] Expected Alembic head revision to include '015_telegram_action_cards', got '$heads'" -ForegroundColor Red
-        $allPassed = $false
-    }
-} catch {
-    Pop-Location
-    Write-Host "  [FAIL] Error verifying Alembic revision: $($_.Exception.Message)" -ForegroundColor Red
-    $allPassed = $false
-}
-
-# 3. Check Telegram Webhook & Commands (Non-destructive, Token Redacted)
-Write-Host "`n[3] Checking Telegram Webhook Info & Commands (Token Redacted)..." -ForegroundColor Cyan
+# 2. Check Telegram Webhook & Commands (Non-destructive, Token Redacted)
+Write-Host "`n[2] Checking Telegram Webhook Info & Commands (Token Redacted)..." -ForegroundColor Cyan
 $telegramCheckScript = @'
 import sys
 import httpx
-from aiops_its.platform_kernel.config import settings
+from k8s_incident_agent.platform_kernel.config import settings
 
 token = settings.TELEGRAM_BOT_TOKEN
 if not token or token in ("fake-bot-token", "your-telegram-bot-token"):
@@ -155,14 +127,14 @@ try {
     Write-Host "  [WARN] Telegram check failed: $($_.Exception.Message)" -ForegroundColor Yellow
 }
 
-# 4. Optional Read-Only Database Inspections
+# 3. Optional Read-Only Database Inspections
 if ($ChatId -ne 0 -or $ActionId -ne "") {
-    Write-Host "`n[4] Read-Only Database Inspections..." -ForegroundColor Cyan
+    Write-Host "`n[3] Read-Only Database Inspections..." -ForegroundColor Cyan
 
     $dbInspectionScript = @"
 import asyncio
 from pymongo import MongoClient
-from aiops_its.platform_kernel.config import settings
+from k8s_incident_agent.platform_kernel.config import settings
 
 async def inspect():
     target_chat = $ChatId

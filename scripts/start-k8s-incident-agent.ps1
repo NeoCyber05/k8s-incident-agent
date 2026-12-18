@@ -9,7 +9,7 @@ $KubeconfigPlaceholder = Join-Path $RepoRoot "infra\local\kubeconfig.placeholder
 $KubeconfigContainer = Join-Path $RepoRoot "infra\local\kubeconfig.container"
 
 Write-Host "=================================================================" -ForegroundColor Cyan
-Write-Host "  Starting AIOps-ITS Platform & Always-on Application Fleet" -ForegroundColor Cyan
+Write-Host "  Starting K8s Incident Agent Platform & Always-on Application Fleet" -ForegroundColor Cyan
 Write-Host "=================================================================" -ForegroundColor Cyan
 
 # Step 1: Bootstrap Kind cluster with 5 gateway ports
@@ -84,5 +84,5 @@ if (-not $ready) {
     Write-Host "[WARN] Application fleet is still reconciling. Check status with 'make verify'." -ForegroundColor Yellow
 }
 
-Write-Host "AIOps-ITS startup sequence completed." -ForegroundColor Green
+Write-Host "K8s Incident Agent startup sequence completed." -ForegroundColor Green
 exit 0

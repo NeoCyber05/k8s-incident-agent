@@ -11,7 +11,7 @@ $OutputEncoding = [System.Text.Encoding]::UTF8
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 Write-Host "=================================================================" -ForegroundColor Cyan
-Write-Host "  AIOps-ITS 5-Layer Fleet & Platform Verification" -ForegroundColor Cyan
+Write-Host "  K8s Incident Agent 5-Layer Fleet & Platform Verification" -ForegroundColor Cyan
 Write-Host "=================================================================" -ForegroundColor Cyan
 
 $allPassed = $true
@@ -21,12 +21,12 @@ $allPassed = $true
 # -----------------------------------------------------------------
 Write-Host "`n[Layer 1] Container Health Checks:" -ForegroundColor Yellow
 $containers = @(
-    "aiops-its-api",
-    "aiops-its-lab-worker",
-    "aiops-its-aiopslab-runtime",
-    "aiops-its-prometheus",
-    "aiops-its-loki",
-    "aiops-its-postgres"
+    "k8s-incident-agent-api",
+    "k8s-incident-agent-lab-worker",
+    "k8s-incident-agent-aiopslab-runtime",
+    "k8s-incident-agent-prometheus",
+    "k8s-incident-agent-loki",
+    "k8s-incident-agent-postgres"
 )
 
 foreach ($c in $containers) {

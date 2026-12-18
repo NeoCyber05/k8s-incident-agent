@@ -18,8 +18,8 @@ if str(backend_path) not in sys.path:
     sys.path.insert(0, str(backend_path))
 
 import httpx
-from aiops_its.notifications.telegram import TelegramClient
-from aiops_its.platform_kernel.config import settings
+from k8s_incident_agent.notifications.telegram import TelegramClient
+from k8s_incident_agent.platform_kernel.config import settings
 
 logging.basicConfig(
     level=logging.INFO,
@@ -30,7 +30,7 @@ logger = logging.getLogger("telegram_polling_bridge")
 
 async def main() -> None:
     client = TelegramClient()
-    secret = settings.TELEGRAM_WEBHOOK_SECRET or "aiops-its-webhook-secret-local"
+    secret = settings.TELEGRAM_WEBHOOK_SECRET or "k8s-incident-agent-webhook-secret-local"
     webhook_url = "http://localhost:8000/api/v1/telegram/webhook"
 
     logger.info("Starting Telegram Polling Bridge for local development...")

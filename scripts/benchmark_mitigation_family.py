@@ -182,7 +182,7 @@ class MitigationAgentDecision:
         return resp.choices[0].message.content or ""
 
     async def __call__(self, observation: str, state: dict[str, Any]) -> Any:
-        from aiops_its.agent.benchmark.protocol import BenchmarkAction
+        from k8s_incident_agent.agent.benchmark.protocol import BenchmarkAction
 
         step = int(state.get("step") or 0)
         namespace = str(state.get("namespace") or "test-hotel-reservation")
@@ -238,7 +238,7 @@ class MitigationAgentDecision:
                 desc, namespace, step, self.history_records, observation
             )
             resp = await self._call_llm(prompt)
-            from aiops_its.agent.benchmark.protocol import parse_fenced_action, BenchmarkCapabilities
+            from k8s_incident_agent.agent.benchmark.protocol import parse_fenced_action, BenchmarkCapabilities
 
             caps = BenchmarkCapabilities.from_advertised(
                 state.get("available_actions") or {}, allow_write=True
@@ -267,8 +267,8 @@ async def run_single_mitigation(
     api_key: str,
     max_steps: int = 16,
 ) -> MitigationProblemResult:
-    from aiops_its.agent.benchmark.adapter import AiopsItsBenchmarkAgent
-    from aiops_its.agent.benchmark.runner import advertised_components_from_services, _service_names
+    from k8s_incident_agent.agent.benchmark.adapter import AiopsItsBenchmarkAgent
+    from k8s_incident_agent.agent.benchmark.runner import advertised_components_from_services, _service_names
     from aiopslab.orchestrator import Orchestrator
 
     os.environ["AIOPSLAB_AUTO_APPROVE"] = "1"
@@ -335,12 +335,12 @@ async def run_single_mitigation(
 
 async def main() -> None:
     load_dotenv(REPO_ROOT / ".env")
-    from aiops_its.platform_kernel.config import settings
+    from k8s_incident_agent.platform_kernel.config import settings
 
     model = settings.LLM_MODEL or "gemini/gemini-2.5-flash"
     api_key = settings.LLM_API_KEY or os.environ.get("GEMINI_API_KEY", "")
 
-    from aiops_its.agent.benchmark.runner import MITIGATION_PROBLEMS
+    from k8s_incident_agent.agent.benchmark.runner import MITIGATION_PROBLEMS
 
     parser = argparse.ArgumentParser(description="Run AIOpsLab Mitigation benchmark.")
     parser.add_argument("--problems", nargs="+", default=list(MITIGATION_PROBLEMS))

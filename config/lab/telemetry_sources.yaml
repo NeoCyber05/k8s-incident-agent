@@ -8,7 +8,7 @@ sources:
       development:
         backend: tempo
         url: http://tempo:3200
-        application_id: aiops-its-local
+        application_id: k8s-incident-agent-local
         environment: development
   - source_id: aiopslab-cluster
     prometheus_url: http://host.docker.internal:32000

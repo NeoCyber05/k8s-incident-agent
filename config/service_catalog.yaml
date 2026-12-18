@@ -3,8 +3,8 @@
 default_log_profiles: [raw_text]
 
 applications:
-  aiops-its-local:
-    display_name: aiops-its Local Services
+  k8s-incident-agent-local:
+    display_name: K8s Incident Agent Local Services
     description: Local MVP services used by the alert-to-RCA flow.
     operations: [health_check, http_requests]
     environments:
@@ -36,12 +36,12 @@ applications:
         metrics:
           request_error_rate: [http_requests_5xx_rate]
           request_latency: [http_request_p95_latency]
-      aiops-its-api:
-        cloud: {job: aiops-its-api, instance: 'aiops-its-api:8000'}
-        aliases: [aiops-its-api, backend, api]
+      k8s-incident-agent-api:
+        cloud: {job: k8s-incident-agent-api, instance: 'k8s-incident-agent-api:8000'}
+        aliases: [k8s-incident-agent-api, backend, api]
         kind: http
         workloads:
-          - match: {container: aiops-its-api}
+          - match: {container: k8s-incident-agent-api}
             telemetry:
               logs:
                 - profile: application_json
@@ -67,19 +67,16 @@ applications:
 
       rca-worker:
         kind: worker
-        cloud: {optional: true, job: aiops-its-rca-worker, instance: 'aiops-its-rca-worker:9101', display_name: RCA Worker}
+        cloud: {optional: true, job: k8s-incident-agent-rca-worker, instance: 'k8s-incident-agent-rca-worker:9101', display_name: RCA Worker}
       notification-worker:
         kind: worker
-        cloud: {optional: true, job: aiops-its-notification-worker, instance: 'aiops-its-notification-worker:9102'}
+        cloud: {optional: true, job: k8s-incident-agent-notification-worker, instance: 'k8s-incident-agent-notification-worker:9102'}
       telegram-worker:
         kind: worker
-        cloud: {optional: true, job: aiops-its-telegram-worker, instance: 'aiops-its-telegram-chat-worker:9103'}
+        cloud: {optional: true, job: k8s-incident-agent-telegram-worker, instance: 'k8s-incident-agent-telegram-chat-worker:9103'}
       smart-alert-worker:
         kind: worker
-        cloud: {optional: true, job: its-smart-alerting, instance: 'its-smart-alert-worker:9107'}
-      its-simulator:
-        kind: field_gateway
-        cloud: {optional: true, job: its-devices, instance: 'its-simulator:9105'}
+        cloud: {optional: true, job: smart-alerting, instance: 'smart-alert-worker:9107'}
       postgres: {kind: database}
       mongo: {kind: database}
       prometheus: {kind: telemetry}

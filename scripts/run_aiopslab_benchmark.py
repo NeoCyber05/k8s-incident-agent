@@ -84,14 +84,14 @@ async def main() -> int:
     if not os.environ.get("AIOPSLAB_SKIP_PROMETHEUS"):
         os.environ["AIOPSLAB_SKIP_PROMETHEUS"] = "1"
 
-    from aiops_its.agent.benchmark.runner import (
+    from k8s_incident_agent.agent.benchmark.runner import (
         DEFAULT_PROBLEMS,
         MITIGATION_PROBLEMS,
         run_problem,
         summarize_payload,
         write_summary,
     )
-    from aiops_its.platform_kernel.config import settings
+    from k8s_incident_agent.platform_kernel.config import settings
 
     # The official orchestrator owns fault injection, workload and recovery.
     # Starting a runtime scenario in parallel would mutate the same target twice.

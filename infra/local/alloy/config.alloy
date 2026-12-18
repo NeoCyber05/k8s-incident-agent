@@ -83,19 +83,19 @@ discovery.relabel "docker_logs" {
   }
 
   rule {
-    source_labels = ["__meta_docker_container_label_aiops_its_service"]
+    source_labels = ["__meta_docker_container_label_k8s_incident_agent_service"]
     regex         = ".+"
     target_label  = "service"
   }
 
   rule {
-    source_labels = ["__meta_docker_container_label_aiops_its_environment"]
+    source_labels = ["__meta_docker_container_label_k8s_incident_agent_environment"]
     regex         = ".+"
     target_label  = "environment"
   }
 
   rule {
-    source_labels = ["__meta_docker_container_label_aiops_its_log_type"]
+    source_labels = ["__meta_docker_container_label_k8s_incident_agent_log_type"]
     regex         = ".+"
     target_label  = "log_type"
   }
@@ -116,10 +116,10 @@ loki.source.docker "containers" {
 }
 
 // A deterministic mounted file source demonstrates nginx_access collection.
-local.file_match "aiops_its_files" {
+local.file_match "k8s_incident_agent_files" {
   path_targets = [
     {
-      __path__     = "/var/log/aiops-its/*.log",
+      __path__     = "/var/log/k8s-incident-agent/*.log",
       service      = "nginx",
       environment  = "development",
       log_type     = "nginx_access",
@@ -128,8 +128,8 @@ local.file_match "aiops_its_files" {
   ]
 }
 
-loki.source.file "aiops_its_files" {
-  targets    = local.file_match.aiops_its_files.targets
+loki.source.file "k8s_incident_agent_files" {
+  targets    = local.file_match.k8s_incident_agent_files.targets
   forward_to = [loki.write.default.receiver]
 }
 

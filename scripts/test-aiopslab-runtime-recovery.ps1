@@ -25,7 +25,7 @@ $libPath = Join-Path $scriptDir "lib\AIOpsLabAcceptance.psm1"
 Import-Module $libPath -Force
 
 Write-Host "=========================================================="
-Write-Host " AIOps-ITS Dual Container & Expired Lease Recovery Drill"
+Write-Host " K8s Incident Agent Dual Container & Expired Lease Recovery Drill"
 Write-Host " Target Application: $Application"
 Write-Host " Scenario:           $Scenario"
 Write-Host "=========================================================="
@@ -49,7 +49,7 @@ try {
 
     # 3. Simulate process crash: Stop both worker and runtime containers
     Write-Host "[Step 2] Simulating total controller crash: stopping worker and runtime containers..."
-    docker stop aiops-its-lab-worker 2>$null | Out-Null
+    docker stop k8s-incident-agent-lab-worker 2>$null | Out-Null
     docker stop aiopslab-runtime 2>$null | Out-Null
     Write-Host "Both containers stopped."
 
@@ -86,8 +86,8 @@ try {
     }
 
     # 7. Restart worker container
-    Write-Host "[Step 6] Restarting aiops-its-lab-worker..."
-    docker start aiops-its-lab-worker | Out-Null
+    Write-Host "[Step 6] Restarting k8s-incident-agent-lab-worker..."
+    docker start k8s-incident-agent-lab-worker | Out-Null
     Start-Sleep -Seconds 5
 
     # 8. Verify target application returns to READY
@@ -108,7 +108,7 @@ finally {
     Write-Host "Executing cleanup in finally block..."
     try {
         docker start aiopslab-runtime 2>$null | Out-Null
-        docker start aiops-its-lab-worker 2>$null | Out-Null
+        docker start k8s-incident-agent-lab-worker 2>$null | Out-Null
     } catch {
         Write-Warning "Failed to ensure containers started in finally: $_"
     }

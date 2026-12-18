@@ -1,5 +1,5 @@
 # Module: AIOpsLabAcceptance.psm1
-# Fail-closed Acceptance & Recovery Drills Helper Library for AIOps-ITS
+# Fail-closed Acceptance & Recovery Drills Helper Library for K8s Incident Agent
 
 Set-StrictMode -Version Latest
 

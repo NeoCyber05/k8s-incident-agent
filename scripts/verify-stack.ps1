@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Verify health and endpoints of the entire aiops-its local development stack.
+  Verify health and endpoints of the entire k8s-incident-agent local development stack.
 #>
 
 $OutputEncoding = [System.Text.Encoding]::UTF8
@@ -41,12 +41,12 @@ foreach ($ep in $endpoints) {
 }
 
 $containerChecks = @(
-    @{ Name = "MongoDB container"; Container = "aiops-its-mongodb" },
-    @{ Name = "Action Runner container"; Container = "aiops-its-action-runner" },
-    @{ Name = "Action Worker container"; Container = "aiops-its-action-worker" },
-    @{ Name = "Outbox Relay container"; Container = "aiops-its-outbox-relay" },
-    @{ Name = "Telegram Chat Worker container"; Container = "aiops-its-telegram-chat-worker" },
-    @{ Name = "AIOpsLab Runtime container"; Container = "aiops-its-aiopslab-runtime" }
+    @{ Name = "MongoDB container"; Container = "k8s-incident-agent-mongodb" },
+    @{ Name = "Action Runner container"; Container = "k8s-incident-agent-action-runner" },
+    @{ Name = "Action Worker container"; Container = "k8s-incident-agent-action-worker" },
+    @{ Name = "Outbox Relay container"; Container = "k8s-incident-agent-outbox-relay" },
+    @{ Name = "Telegram Chat Worker container"; Container = "k8s-incident-agent-telegram-chat-worker" },
+    @{ Name = "AIOpsLab Runtime container"; Container = "k8s-incident-agent-aiopslab-runtime" }
 )
 
 foreach ($check in $containerChecks) {

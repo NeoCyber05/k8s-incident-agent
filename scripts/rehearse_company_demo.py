@@ -29,7 +29,7 @@ backend_dir = ROOT / "src" / "backend"
 if str(backend_dir) not in sys.path:
     sys.path.insert(0, str(backend_dir))
 
-from aiops_its.lab.runner import load_configured_lab_catalog
+from k8s_incident_agent.lab.runner import load_configured_lab_catalog
 
 DEFAULT_BASE_URL = "http://localhost:8000"
 DEFAULT_OUTPUT_DIR = Path("plans/reports/company-demo")
