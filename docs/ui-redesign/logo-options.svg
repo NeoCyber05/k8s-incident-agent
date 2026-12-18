@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 330" width="900" height="330" font-family="Segoe UI Variable, Segoe UI, sans-serif">
+  <rect width="900" height="330" fill="#090D13"/>
+  <defs>
+    <linearGradient id="bg" x1="2" y1="2" x2="30" y2="30" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#7AB6FF"/><stop offset="1" stop-color="#3DD39A"/></linearGradient>
+    <linearGradient id="sh" x1="16" y1="0" x2="16" y2="18" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff" stop-opacity=".35"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <path id="spark" d="M16 10.2C16.7 14.3 17.7 15.3 21.8 16 17.7 16.7 16.7 17.7 16 21.8 15.3 17.7 14.3 16.7 10.2 16 14.3 15.3 15.3 14.3 16 10.2Z"/>
+    <g id="A"><rect width="32" height="32" rx="9" fill="url(#bg)"/><rect width="32" height="32" rx="9" fill="url(#sh)"/>
+      <path d="M16 5.2 24.7 9.4 26.9 18.8 20.9 26.4H11.1L5.1 18.8 7.3 9.4Z" fill="none" stroke="#06101C" stroke-width="2" stroke-linejoin="round"/>
+      <use href="#spark" fill="#06101C"/>
+      <circle cx="16" cy="5.2" r="1.9" fill="#06101C"/><circle cx="26.9" cy="18.8" r="1.9" fill="#06101C"/><circle cx="11.1" cy="26.4" r="1.9" fill="#06101C"/></g>
+    <g id="B"><rect width="32" height="32" rx="9" fill="url(#bg)"/><rect width="32" height="32" rx="9" fill="url(#sh)"/>
+      <path d="M16 6.5 24.5 11.2V20.8L16 25.5 7.5 20.8V11.2Z" fill="none" stroke="#06101C" stroke-width="2" stroke-linejoin="round"/>
+      <path d="M7.5 11.2 16 16 24.5 11.2M16 16V25.5" fill="none" stroke="#06101C" stroke-opacity=".45" stroke-width="1.6" stroke-linejoin="round"/>
+      <path d="M24.5 3.6C24.9 5.9 25.6 6.6 27.9 7 25.6 7.4 24.9 8.1 24.5 10.4 24.1 8.1 23.4 7.4 21.1 7 23.4 6.6 24.1 5.9 24.5 3.6Z" fill="#06101C"/></g>
+    <g id="C"><rect width="32" height="32" rx="9" fill="url(#bg)"/><rect width="32" height="32" rx="9" fill="url(#sh)"/>
+      <path d="M9 22 16 9.5 23 22Z" fill="none" stroke="#06101C" stroke-opacity=".45" stroke-width="1.6" stroke-linejoin="round"/>
+      <circle cx="16" cy="9.5" r="3" fill="#06101C"/><circle cx="9" cy="22" r="3" fill="#06101C"/><circle cx="23" cy="22" r="3" fill="none" stroke="#06101C" stroke-width="2"/>
+      <circle cx="23" cy="22" r="1" fill="#06101C"/><use href="#spark" transform="translate(8.6 7.6) scale(.46)" fill="#06101C"/></g>
+  </defs>
+  <g fill="#E7EDF4">
+    <use href="#A" transform="translate(70 40) scale(4)"/><use href="#A" transform="translate(212 104) scale(1)"/><use href="#A" transform="translate(250 98) scale(1.4)"/>
+    <text x="70" y="210" font-size="22" font-weight="700">A · Cluster Spark</text>
+    <text x="70" y="236" font-size="13" fill="#94A3B8">Heptagon = cụm K8s, chấm = node,</text><text x="70" y="254" font-size="13" fill="#94A3B8">ngôi sao 4 cánh = agent AI ở giữa</text>
+    <text x="70" y="290" font-size="12" fill="#3DD39A" font-family="Cascadia Code, Consolas, monospace">ĐANG DÙNG</text>
+    <use href="#B" transform="translate(370 40) scale(4)"/><use href="#B" transform="translate(512 104) scale(1)"/><use href="#B" transform="translate(550 98) scale(1.4)"/>
+    <text x="370" y="210" font-size="22" font-weight="700">B · Pod Spark</text>
+    <text x="370" y="236" font-size="13" fill="#94A3B8">Khối lục giác = container/pod,</text><text x="370" y="254" font-size="13" fill="#94A3B8">tia sáng góc = agent đang soi</text>
+    <use href="#C" transform="translate(670 40) scale(4)"/><use href="#C" transform="translate(812 104) scale(1)"/><use href="#C" transform="translate(850 98) scale(1.4)"/>
+    <text x="670" y="210" font-size="22" font-weight="700">C · Root-cause Graph</text>
+    <text x="670" y="236" font-size="13" fill="#94A3B8">Đồ thị dịch vụ, node khoanh tròn</text><text x="670" y="254" font-size="13" fill="#94A3B8">= nguyên nhân gốc agent tìm ra</text>
+  </g>
+</svg>
