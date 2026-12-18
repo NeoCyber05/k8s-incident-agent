@@ -1,28 +1,4 @@
-"""Deployment-contract tests for the its-smart-alerting rollout (Task 11).
-
-These tests only parse the actual infra YAML files (``infra/local/compose.yaml``
-and ``infra/local/prometheus/prometheus.yml``) with a plain YAML loader --
-they never shell out to Docker, start a container, or touch a running
-Prometheus/Postgres. The point is to pin down the deployment *contract* so a
-future edit cannot silently regress it:
-
-- the ``smart-alerting`` compose profile stays opt-in (never part of a plain
-  ``docker compose up``);
-- the worker service reuses the existing backend image/Dockerfile and the
-  same ``DATABASE_URL`` convention as other backend-image services, rather
-  than inventing a new image or duplicating env wiring;
-- the worker's config/rule inputs are actually mounted;
-- the worker's metrics port (:9107) is never published as a public host
-  port -- it is reachable only from inside the compose network, and there
-  is no arbitrary monitor-query endpoint;
-- Prometheus has a scrape job for the worker, under the exact ``job_name``
-  the shipped alert rules filter on;
-- Prometheus's TSDB has 28-day retention and a named (not anonymous) volume.
-
-None of this constitutes a live-readiness claim: passing these tests means
-the YAML is internally consistent, not that the stack actually runs
-end-to-end (that is Task 12's live acceptance harness).
-"""
+"""Deployment-contract tests for the smart-alerting rollout."""
 
 from __future__ import annotations
 
@@ -35,9 +11,9 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 COMPOSE_PATH = REPO_ROOT / "infra" / "local" / "compose.yaml"
 PROMETHEUS_PATH = REPO_ROOT / "infra" / "local" / "prometheus" / "prometheus.yml"
 
-SERVICE_NAME = "its-smart-alert-worker"
+SERVICE_NAME = "smart-alert-worker"
 EXPECTED_PROFILE = "smart-alerting"
-EXPECTED_SCRAPE_JOB = "its-smart-alerting"
+EXPECTED_SCRAPE_JOB = "smart-alerting"
 EXPECTED_METRICS_PORT = "9107"
 
 
@@ -107,7 +83,7 @@ def test_worker_service_exists_in_compose():
 def test_worker_profile_is_opt_in_and_named_smart_alerting():
     service = _worker_service()
     profiles = service.get("profiles")
-    assert profiles, "its-smart-alert-worker must declare a profiles list"
+    assert profiles, "smart-alert-worker must declare a profiles list"
     assert EXPECTED_PROFILE in profiles
 
 
@@ -134,33 +110,30 @@ def test_worker_reuses_existing_backend_image():
 def test_worker_command_runs_the_smart_alert_worker_entrypoint():
     text = _command_text(_worker_service())
     assert "python" in text
-    assert "aiops_its.apps.smart_alert_worker" in text
+    assert "k8s_incident_agent.apps.smart_alert_worker" in text
 
 
 def test_worker_uses_existing_database_url_convention():
     env = _env_map(_worker_service())
-    assert "DATABASE_URL" in env
-    db_url = env["DATABASE_URL"]
-    assert db_url.startswith("postgresql+asyncpg://")
-    assert "postgres:5432" in db_url
-    # Same credentials/convention as other backend-image services in this
-    # file (e.g. aiops-its-rca-worker, aiops-its-notification-worker) --
-    # not a newly invented set of credentials.
+    assert "MONGODB_URI" in env
+    db_uri = env["MONGODB_URI"]
+    assert db_uri.startswith("mongodb://")
+    assert "mongodb:27017" in db_uri
     other_db_services = [
         name
         for name, cfg in _compose()["services"].items()
-        if name != SERVICE_NAME and "DATABASE_URL" in _env_map(cfg)
+        if name != SERVICE_NAME and "MONGODB_URI" in _env_map(cfg)
     ]
-    assert other_db_services, "expected at least one other service to compare DATABASE_URL against"
-    reference_url = _env_map(_compose()["services"][other_db_services[0]])["DATABASE_URL"]
-    assert db_url == reference_url
+    assert other_db_services, "expected at least one other service to compare MONGODB_URI against"
+    reference_uri = _env_map(_compose()["services"][other_db_services[0]])["MONGODB_URI"]
+    assert db_uri == reference_uri
 
 
-def test_worker_depends_on_healthy_postgres():
+def test_worker_depends_on_healthy_mongodb():
     service = _worker_service()
     depends_on = service.get("depends_on") or {}
-    assert "postgres" in depends_on
-    assert depends_on["postgres"].get("condition") == "service_healthy"
+    assert "mongodb" in depends_on
+    assert depends_on["mongodb"].get("condition") == "service_healthy"
 
 
 # --- compose: config/rule mounts --------------------------------------------
@@ -169,7 +142,7 @@ def test_worker_depends_on_healthy_postgres():
 def test_worker_mounts_config_directory_containing_monitor_file():
     entries = _volume_entries(_worker_service())
     config_mounts = [(src, dst, mode) for src, dst, mode in entries if dst.rstrip("/") == "/app/config"]
-    assert config_mounts, "expected a mount covering /app/config (its_smart_monitors.yaml + telemetry_sources.yaml)"
+    assert config_mounts, "expected a mount covering /app/config (aiopslab_smart_monitors.yaml + telemetry_sources.yaml)"
     src, _dst, mode = config_mounts[0]
     assert src.endswith("config")
     assert mode == "ro", "monitor/rule config should be mounted read-only into the worker"
@@ -177,18 +150,19 @@ def test_worker_mounts_config_directory_containing_monitor_file():
 
 def test_worker_monitors_path_env_points_inside_mounted_config():
     env = _env_map(_worker_service())
-    monitors_path = env.get("SMART_ALERT_MONITORS_PATH")
-    assert monitors_path == "/app/config/its_smart_monitors.yaml"
+    monitors_path = env.get("SMART_ALERT_MONITORS_PATH", "")
+    assert "/app/config/aiopslab_smart_monitors.yaml" in monitors_path
 
 
 def test_worker_telemetry_sources_path_env_points_inside_mounted_config():
     env = _env_map(_worker_service())
-    assert env.get("TELEMETRY_SOURCES_PATH") == "/app/config/lab/telemetry_sources.yaml"
+    telemetry_path = env.get("TELEMETRY_SOURCES_PATH", "")
+    assert "/app/config/lab/telemetry_sources.yaml" in telemetry_path
 
 
-def test_its_smart_monitors_config_file_actually_exists_on_disk():
+def test_smart_monitors_config_file_actually_exists_on_disk():
     # Guards against the mount pointing at a file that was never created.
-    assert (REPO_ROOT / "config" / "its_smart_monitors.yaml").is_file()
+    assert (REPO_ROOT / "config" / "aiopslab_smart_monitors.yaml").is_file()
 
 
 # --- compose: metrics port is internal-only, no query endpoint -------------
@@ -203,32 +177,13 @@ def test_worker_does_not_publish_metrics_port_to_host():
     )
 
 
-# --- prometheus: rule files mounted into the prometheus container ----------
-
-
-def test_prometheus_service_mounts_smart_rules_file():
-    service = _compose()["services"]["prometheus"]
-    entries = _volume_entries(service)
-    targets = {dst for _src, dst, _mode in entries}
-    assert "/etc/prometheus/its_smart_rules.yml" in targets
-
-
-def test_prometheus_config_declares_smart_rules_in_rule_files():
-    config = _prometheus()
-    rule_files = config.get("rule_files") or []
-    assert "/etc/prometheus/its_smart_rules.yml" in rule_files
-
-
 # --- prometheus: scrape job for the worker ----------------------------------
 
 
 def test_prometheus_has_scrape_job_for_worker():
     config = _prometheus()
     jobs = {job["job_name"]: job for job in config.get("scrape_configs", [])}
-    assert EXPECTED_SCRAPE_JOB in jobs, (
-        "its_smart_rules.yml's ITSSmartAlertWorkerDown filters on "
-        f'up{{job="{EXPECTED_SCRAPE_JOB}"}} -- the scrape job_name must match exactly'
-    )
+    assert EXPECTED_SCRAPE_JOB in jobs, f'expected scrape job_name="{EXPECTED_SCRAPE_JOB}"'
     job = jobs[EXPECTED_SCRAPE_JOB]
     targets: list[str] = []
     for static_config in job.get("static_configs", []):

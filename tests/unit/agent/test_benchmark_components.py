@@ -1,5 +1,5 @@
-from aiops_its.agent.benchmark.protocol import BenchmarkAction
-from aiops_its.agent.benchmark.runner import (
+from k8s_incident_agent.agent.benchmark.protocol import BenchmarkAction
+from k8s_incident_agent.agent.benchmark.runner import (
     advertised_components_from_services,
     render_summary_markdown,
     stub_decision,

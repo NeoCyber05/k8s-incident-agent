@@ -6,12 +6,12 @@ from uuid import UUID
 
 import pytest
 
-from aiops_its.agent.chat.graph import run_chat_graph
-from aiops_its.agent.chat.provider import FakeChatModelProvider
-from aiops_its.agent.chat.schemas import ChatDecision, ChatEventEnvelope, ChatToolCall
-from aiops_its.agent.tools import ToolResult
-from aiops_its.agent.tools.actions import ProposeScaleWorkloadTool
-from aiops_its.agent.tools.base import AgentTool
+from k8s_incident_agent.agent.chat.graph import run_chat_graph
+from k8s_incident_agent.agent.chat.provider import FakeChatModelProvider
+from k8s_incident_agent.agent.chat.schemas import ChatDecision, ChatEventEnvelope, ChatToolCall
+from k8s_incident_agent.agent.tools import ToolResult
+from k8s_incident_agent.agent.tools.actions import ProposeScaleWorkloadTool
+from k8s_incident_agent.agent.tools.base import AgentTool
 
 
 VALID_ARGS = {

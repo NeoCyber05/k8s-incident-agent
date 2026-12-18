@@ -4,7 +4,7 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 import pytest
 
-from aiops_its.platform_kernel.mongo_queue import (
+from k8s_incident_agent.platform_kernel.mongo_queue import (
     QueueClaim,
     claim_one,
     fenced_update,

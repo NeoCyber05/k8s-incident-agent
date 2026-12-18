@@ -4,16 +4,16 @@ from datetime import datetime, timedelta, timezone
 import uuid
 import pytest
 
-from aiops_its.actions.domain import (
+from k8s_incident_agent.actions.domain import (
     ActionProposalSource,
     ActionRequest,
     ActionRisk,
     ActionState,
     TargetRef,
 )
-from aiops_its.actions.repository import ActionRepository
-from aiops_its.telegram_chat.action_models import CallbackIntent
-from aiops_its.telegram_chat.action_repository import (
+from k8s_incident_agent.actions.repository import ActionRepository
+from k8s_incident_agent.telegram_chat.action_models import CallbackIntent
+from k8s_incident_agent.telegram_chat.action_repository import (
     CallbackConsumed,
     CallbackExpired,
     CallbackMessageMismatch,

@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 
-from aiops_its.llm.contracts import LlmExecutionSnapshot
-from aiops_its.llm.usage import execution_view
+from k8s_incident_agent.llm.contracts import LlmExecutionSnapshot
+from k8s_incident_agent.llm.usage import execution_view
 
 
 def test_legacy_run_does_not_invent_provider_or_model():

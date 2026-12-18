@@ -2,14 +2,14 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from aiops_its.providers.contracts import (
+from k8s_incident_agent.providers.contracts import (
     InvocationContext,
     ProviderCapability,
     ProviderError,
     ProviderErrorCode,
     ProviderResult,
 )
-from aiops_its.providers.gateway import ProviderGateway
+from k8s_incident_agent.providers.gateway import ProviderGateway
 
 
 class FakeRunner:

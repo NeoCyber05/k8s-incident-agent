@@ -5,12 +5,12 @@ import uuid
 
 import pytest
 from tests.mongo_seed import seed, flush
-from aiops_its.platform_kernel.mongo import commit_unit
+from k8s_incident_agent.platform_kernel.mongo import commit_unit
 
-from aiops_its.actions.domain import ActionProposalSource, ActionState, TargetRef
-from aiops_its.actions.repository import ActionRepository
-from aiops_its.actions.service import ActionService
-from aiops_its.chat_sessions.domain import (
+from k8s_incident_agent.actions.domain import ActionProposalSource, ActionState, TargetRef
+from k8s_incident_agent.actions.repository import ActionRepository
+from k8s_incident_agent.actions.service import ActionService
+from k8s_incident_agent.chat_sessions.domain import (
     BindingKind,
     IncidentStatus,
     ScopeType,
@@ -20,24 +20,24 @@ from aiops_its.chat_sessions.domain import (
     TitleSource,
     TitleState,
 )
-from aiops_its.chat_sessions.persistence import (
+from k8s_incident_agent.chat_sessions.persistence import (
     ChatChannelBindingModel,
     ChatSessionModel,
     IncidentCaseModel,
 )
-from aiops_its.platform_kernel.config import settings
-from aiops_its.telegram_chat.action_integration import (
+from k8s_incident_agent.platform_kernel.config import settings
+from k8s_incident_agent.telegram_chat.action_integration import (
     TelegramActionTransitionRecorder,
     build_runtime_action_service,
 )
-from aiops_its.telegram_chat.action_models import TelegramActionCardModel
-from aiops_its.telegram_chat.action_repository import TelegramActionCardRepository
-from aiops_its.telegram_chat.persistence import TelegramChatTargetModel
+from k8s_incident_agent.telegram_chat.action_models import TelegramActionCardModel
+from k8s_incident_agent.telegram_chat.action_repository import TelegramActionCardRepository
+from k8s_incident_agent.telegram_chat.persistence import TelegramChatTargetModel
 
-import aiops_its.actions.models  # noqa: F401
-import aiops_its.chat_sessions.persistence  # noqa: F401
-import aiops_its.telegram_chat.action_models  # noqa: F401
-import aiops_its.telegram_chat.persistence  # noqa: F401
+import k8s_incident_agent.actions.models  # noqa: F401
+import k8s_incident_agent.chat_sessions.persistence  # noqa: F401
+import k8s_incident_agent.telegram_chat.action_models  # noqa: F401
+import k8s_incident_agent.telegram_chat.persistence  # noqa: F401
 
 TARGET = TargetRef(
     cluster="primary",

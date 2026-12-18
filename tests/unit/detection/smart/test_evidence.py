@@ -1,6 +1,6 @@
 """Unit tests for Task 9's smart-alerting -> RCA evidence bridge.
 
-Covers both halves of ``aiops_its.detection.smart.evidence``:
+Covers both halves of ``k8s_incident_agent.detection.smart.evidence``:
 ``EvidenceRef.from_alert`` (built strictly from an alert's own labels/
 annotations -- never a channel for arbitrary PromQL or a fetch target) and
 ``SmartEvidenceAdapter.collect`` (resolves the latest retained snapshot via
@@ -16,19 +16,19 @@ from types import SimpleNamespace
 
 import pytest
 
-import aiops_its.detection.smart.persistence  # noqa: F401  — register tables on Base.metadata
-from aiops_its.detection.smart.evidence import (
+import k8s_incident_agent.detection.smart.persistence  # noqa: F401  — register tables on Base.metadata
+from k8s_incident_agent.detection.smart.evidence import (
     SUPPORTED_SCHEMA_VERSION,
     EvidenceRef,
     SmartEvidenceAdapter,
     parse_bounded_evidence_epoch,
 )
-from aiops_its.detection.smart.lifecycle import new_alarm
-from aiops_its.detection.smart.models import DataStatus, EvaluationResult, SeriesKey
-from aiops_its.detection.smart.repository import MonitorIdentity, SmartMonitorRepository
-from aiops_its.platform_kernel.database import Base
+from k8s_incident_agent.detection.smart.lifecycle import new_alarm
+from k8s_incident_agent.detection.smart.models import DataStatus, EvaluationResult, SeriesKey
+from k8s_incident_agent.detection.smart.repository import MonitorIdentity, SmartMonitorRepository
+from k8s_incident_agent.platform_kernel.database import Base
 
-NOW = datetime(2026, 10, 7, 12, 0, tzinfo=timezone.utc)
+NOW = datetime.now(timezone.utc)
 NOW_EPOCH = NOW.timestamp()
 
 _IDENTITY = dict(

@@ -1,7 +1,7 @@
 import pytest
 
-from aiops_its.agent.benchmark.decision import LiteLlmBenchmarkDecision
-from aiops_its.agent.benchmark.protocol import BenchmarkProtocolError
+from k8s_incident_agent.agent.benchmark.decision import LiteLlmBenchmarkDecision
+from k8s_incident_agent.agent.benchmark.protocol import BenchmarkProtocolError
 
 
 @pytest.mark.asyncio
@@ -109,7 +109,7 @@ def test_system_prompt_for_mitigation_includes_instructions_and_playbook():
 
 
 def test_stub_decision_supports_mitigation():
-    from aiops_its.agent.benchmark.runner import stub_decision
+    from k8s_incident_agent.agent.benchmark.runner import stub_decision
 
     action_step0 = stub_decision(
         "observe",

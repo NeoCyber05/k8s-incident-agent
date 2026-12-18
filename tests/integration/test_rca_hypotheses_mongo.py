@@ -6,15 +6,15 @@ import uuid
 import httpx
 import pytest
 
-from aiops_its.alerts.domain import AlertRecord
-from aiops_its.alerts.repository import AlertRepository
-from aiops_its.apps.api import create_app
-from aiops_its.platform_kernel.mongo import commit_unit, rollback_unit
-from aiops_its.rca.domain import RcaRun, RcaState
-from aiops_its.rca.evidence import EvidenceBundle, EvidenceItem
-from aiops_its.rca.providers import FakeLlmProvider
-from aiops_its.rca.repository import RcaRepository
-from aiops_its.rca.service import RcaService
+from k8s_incident_agent.alerts.domain import AlertRecord
+from k8s_incident_agent.alerts.repository import AlertRepository
+from k8s_incident_agent.apps.api import create_app
+from k8s_incident_agent.platform_kernel.mongo import commit_unit, rollback_unit
+from k8s_incident_agent.rca.domain import RcaRun, RcaState
+from k8s_incident_agent.rca.evidence import EvidenceBundle, EvidenceItem
+from k8s_incident_agent.rca.providers import FakeLlmProvider
+from k8s_incident_agent.rca.repository import RcaRepository
+from k8s_incident_agent.rca.service import RcaService
 
 
 class SingleMetricCollector:

@@ -3,7 +3,7 @@ from __future__ import annotations
 from pymongo.errors import OperationFailure, WriteError
 import pytest
 
-from aiops_its.platform_kernel.mongo_schema import (
+from k8s_incident_agent.platform_kernel.mongo_schema import (
     CollectionSpec,
     IndexSpec,
     TimeSeriesSpec,

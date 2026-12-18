@@ -2,8 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from aiops_its.platform_kernel.config import settings
-from aiops_its.rca.log_profiles import (
+from k8s_incident_agent.platform_kernel.config import settings
+from k8s_incident_agent.rca.log_profiles import (
     LogProfileConfigurationError,
     LogProfileRegistry,
     MultilineSpec,

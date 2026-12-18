@@ -1,7 +1,7 @@
 import pytest
 from pathlib import Path
-from aiops_its.lab.application_catalog import ApplicationCatalog
-from aiops_its.aiopslab_runtime.application_adapter import KubernetesApplicationAdapter
+from k8s_incident_agent.lab.application_catalog import ApplicationCatalog
+from k8s_incident_agent.aiopslab_runtime.application_adapter import KubernetesApplicationAdapter
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -130,7 +130,7 @@ async def test_adapter_reconcile_calls_prereqs_and_deploy(catalog, monkeypatch):
     assert obs.is_ready is False
 
     commands = []
-    monkeypatch.setattr("aiops_its.aiopslab_runtime.application_adapter.subprocess.run", lambda command, **kwargs: commands.append(command))
+    monkeypatch.setattr("k8s_incident_agent.aiopslab_runtime.application_adapter.subprocess.run", lambda command, **kwargs: commands.append(command))
     await adapter.reconcile(spec, obs)
     assert mock_app.prereqs_called is True
     assert mock_app.deploy_called is True
@@ -152,7 +152,7 @@ def test_trace_restore_does_not_remove_previous_backend_when_collector_fails(cat
         if command[1] == "rollout":
             raise subprocess.CalledProcessError(1, command)
 
-    monkeypatch.setattr("aiops_its.aiopslab_runtime.application_adapter.subprocess.run", fail_rollout)
+    monkeypatch.setattr("k8s_incident_agent.aiopslab_runtime.application_adapter.subprocess.run", fail_rollout)
     with pytest.raises(subprocess.CalledProcessError):
         KubernetesApplicationAdapter()._restore_trace_receiver(catalog.get("hotel-reservation"))
     assert len(commands) == 3

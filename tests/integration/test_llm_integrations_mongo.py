@@ -8,13 +8,13 @@ from uuid import uuid4
 
 import pytest
 
-from aiops_its.integrations.documents import (
+from k8s_incident_agent.integrations.documents import (
     ProviderBindingDTO,
     ProviderConnectionDTO,
     ProviderInstallationDTO,
     ProviderOperationDTO,
 )
-from aiops_its.integrations.repository import (
+from k8s_incident_agent.integrations.repository import (
     AuditRepository,
     BindingRepository,
     CatalogRepository,
@@ -22,14 +22,14 @@ from aiops_its.integrations.repository import (
     InstallationRepository,
     ProviderOperationRepository,
 )
-from aiops_its.integrations.schemas import OperationStatus, OperationType
-from aiops_its.llm.contracts import LlmSelection
-from aiops_its.llm.repository import LlmRepository
-from aiops_its.llm.routing import resolve_llm_for_purpose
-from aiops_its.llm.secrets import encrypt_api_key
-from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.errors import ConflictError, DomainError
-from aiops_its.providers import ProviderCapability, ProviderManifest
+from k8s_incident_agent.integrations.schemas import OperationStatus, OperationType
+from k8s_incident_agent.llm.contracts import LlmSelection
+from k8s_incident_agent.llm.repository import LlmRepository
+from k8s_incident_agent.llm.routing import resolve_llm_for_purpose
+from k8s_incident_agent.llm.secrets import encrypt_api_key
+from k8s_incident_agent.platform_kernel.config import settings
+from k8s_incident_agent.platform_kernel.errors import ConflictError, DomainError
+from k8s_incident_agent.providers import ProviderCapability, ProviderManifest
 
 
 @dataclass
@@ -100,7 +100,7 @@ async def test_llm_binding_keeps_purpose_specific_model(mongo_db, purpose_bindin
 async def test_llm_connections_mongo_crud_and_optimistic_concurrency(mongo_db, monkeypatch):
     """Prove optimistic CAS revision handling and reference protection on MongoDB."""
     monkeypatch.setattr(settings, "LLM_SECRET_KEY", "")
-    from aiops_its.llm.connections import LlmConnectionsService, LlmConnectionCreate, LlmConnectionUpdate
+    from k8s_incident_agent.llm.connections import LlmConnectionsService, LlmConnectionCreate, LlmConnectionUpdate
 
     service = LlmConnectionsService(mongo_db)
 

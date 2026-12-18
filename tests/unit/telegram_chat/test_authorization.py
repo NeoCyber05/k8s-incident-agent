@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from aiops_its.telegram_chat.authorization import TelegramOperatorAuthorizer
+from k8s_incident_agent.telegram_chat.authorization import TelegramOperatorAuthorizer
 
 
 def test_allowed_chat_user_is_not_automatically_an_approver():

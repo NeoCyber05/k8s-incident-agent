@@ -4,10 +4,10 @@ import json
 
 import pytest
 
-from aiops_its.agent.chat.provider import FakeChatModelProvider
-from aiops_its.agent.chat.schemas import ChatDecision, ChatRequest
-from aiops_its.agent.chat.service import ChatRunService
-from aiops_its.agent.tools import ToolResult
+from k8s_incident_agent.agent.chat.provider import FakeChatModelProvider
+from k8s_incident_agent.agent.chat.schemas import ChatDecision, ChatRequest
+from k8s_incident_agent.agent.chat.service import ChatRunService
+from k8s_incident_agent.agent.tools import ToolResult
 
 
 class Registry:

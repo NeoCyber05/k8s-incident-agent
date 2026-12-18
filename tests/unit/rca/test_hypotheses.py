@@ -1,5 +1,5 @@
-from aiops_its.rca.hypotheses import finalize_hypotheses, hypotheses_from_analysis
-from aiops_its.rca.schemas import Hypothesis, RcaAnalysisResult
+from k8s_incident_agent.rca.hypotheses import finalize_hypotheses, hypotheses_from_analysis
+from k8s_incident_agent.rca.schemas import Hypothesis, RcaAnalysisResult
 
 
 def _result(**overrides) -> RcaAnalysisResult:

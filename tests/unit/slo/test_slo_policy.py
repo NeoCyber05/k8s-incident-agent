@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from aiops_its.lab.application_catalog import SloPolicy, load_configured_application_catalog
+from k8s_incident_agent.lab.application_catalog import SloPolicy, load_configured_application_catalog
 
 
 def test_defaults_are_conservative() -> None:

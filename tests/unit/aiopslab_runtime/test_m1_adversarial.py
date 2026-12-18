@@ -16,19 +16,19 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from aiops_its.aiopslab_runtime.app import create_app
-from aiops_its.aiopslab_runtime.fleet_controller import (
+from k8s_incident_agent.aiopslab_runtime.app import create_app
+from k8s_incident_agent.aiopslab_runtime.fleet_controller import (
     ApplicationFleetController,
     LeaseReader,
 )
-from aiops_its.aiopslab_runtime.fleet_models import (
+from k8s_incident_agent.aiopslab_runtime.fleet_models import (
     EndpointStatus,
     ObservedTargetState,
     TargetObservation,
     TargetStatus,
     WorkloadStatus,
 )
-from aiops_its.lab.application_catalog import ApplicationCatalog, LabApplication
+from k8s_incident_agent.lab.application_catalog import ApplicationCatalog, LabApplication
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 APPLICATIONS_PATH = REPO_ROOT / "config" / "lab" / "applications"
@@ -717,7 +717,7 @@ class TestAdvancedFleetDynamicsAdversarial:
     @pytest.mark.asyncio
     async def test_kubernetes_lease_reader_empirical_behavior(self) -> None:
         """Empirically test KubernetesLeaseReader's response parsing with mock kubectl."""
-        from aiops_its.aiopslab_runtime.fleet_controller import KubernetesLeaseReader
+        from k8s_incident_agent.aiopslab_runtime.fleet_controller import KubernetesLeaseReader
 
         class MockKubectl:
             def __init__(self, response: str = "", raises: Exception | None = None) -> None:

@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from aiops_its.providers.contracts import ProviderError, ProviderErrorCode
-from aiops_its.integrations.worker import ProviderOperationWorker
+from k8s_incident_agent.providers.contracts import ProviderError, ProviderErrorCode
+from k8s_incident_agent.integrations.worker import ProviderOperationWorker
 
 
 class FakeOperation:

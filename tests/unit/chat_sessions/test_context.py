@@ -6,26 +6,26 @@ from datetime import datetime, timezone
 from unittest.mock import AsyncMock
 import pytest
 from tests.mongo_seed import seed, flush
-from aiops_its.platform_kernel.mongo import commit_unit
+from k8s_incident_agent.platform_kernel.mongo import commit_unit
 
-from aiops_its.alerts.persistence import AlertRecordModel
-from aiops_its.chat_sessions import persistence as chat_session_persistence
-from aiops_its.chat_sessions.context import SessionContextBuilder
-from aiops_its.chat_sessions.domain import (
+from k8s_incident_agent.alerts.persistence import AlertRecordModel
+from k8s_incident_agent.chat_sessions import persistence as chat_session_persistence
+from k8s_incident_agent.chat_sessions.context import SessionContextBuilder
+from k8s_incident_agent.chat_sessions.domain import (
     ChatSession,
     ScopeType,
     SessionKind,
     SessionScope,
 )
-from aiops_its.chat_sessions.persistence import (
+from k8s_incident_agent.chat_sessions.persistence import (
     ChatSessionModel,
     IncidentAlertModel,
     IncidentCaseModel,
 )
-from aiops_its.platform_kernel.config import settings
-from aiops_its.rca.domain import RcaReport, RcaRun, RcaState
-from aiops_its.rca.repository import RcaRepository
-from aiops_its.targets.models import OperationalTargetContext, OperationalTargetSummary
+from k8s_incident_agent.platform_kernel.config import settings
+from k8s_incident_agent.rca.domain import RcaReport, RcaRun, RcaState
+from k8s_incident_agent.rca.repository import RcaRepository
+from k8s_incident_agent.targets.models import OperationalTargetContext, OperationalTargetSummary
 
 NOW = datetime(2026, 9, 14, 10, 0, tzinfo=timezone.utc)
 

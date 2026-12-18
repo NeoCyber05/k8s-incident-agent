@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from aiops_its.chat_sessions.proactive_events import append_agent_event_once
+from k8s_incident_agent.chat_sessions.proactive_events import append_agent_event_once
 
 
 @pytest.mark.asyncio

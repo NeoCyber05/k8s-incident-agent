@@ -1,7 +1,7 @@
 """Unit tests for recursive sensitive key redaction and evidence hygiene."""
 
 import pytest
-from aiops_its.aiopslab_runtime.session_models import redact_secrets
+from k8s_incident_agent.aiopslab_runtime.session_models import redact_secrets
 
 
 def test_redact_secrets_cleans_sensitive_keys():

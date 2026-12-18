@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from aiops_its.detection.smart.config import (
+from k8s_incident_agent.detection.smart.config import (
     AnomalySpec,
     ForecastSpec,
     OutlierSpec,
@@ -301,25 +301,6 @@ def test_min_coverage_ratio_below_80pct_rejected():
 
 
 # --- repo config file loads cleanly ------------------------------------------
-
-
-def test_repo_its_smart_monitors_config_loads():
-    repo_root = Path(__file__).resolve().parents[4]
-    config_path = repo_root / "config" / "its_smart_monitors.yaml"
-    specs = load_monitors(config_path)
-    assert len(specs) >= 3
-    by_id = {s.monitor_id: s for s in specs}
-
-    storage = next(s for s in specs if isinstance(s, ForecastSpec) and s.metric_family == "storage")
-    assert storage.enabled is False
-    assert storage.activation_reason == "missing_storage_telemetry"
-
-    thermal = next(s for s in specs if s.monitor_id == "cabinet-thermal-forecast")
-    assert thermal.mode == "alert"
-    shadow_monitors = [s for s in specs if s.monitor_id not in {storage.monitor_id, thermal.monitor_id}]
-    assert shadow_monitors, "expected at least one non-storage monitor"
-    assert all(s.mode == "shadow" for s in shadow_monitors)
-    assert all(s.enabled for s in shadow_monitors)
 
 
 def test_repo_aiopslab_smart_monitors_config_loads():

@@ -7,8 +7,8 @@ import json
 
 import pytest
 
-from aiops_its.agent.benchmark.protocol import BenchmarkAction
-from aiops_its.agent.benchmark.gala_adapter import GalaBenchmarkDecision, load_metric_snapshot
+from k8s_incident_agent.agent.benchmark.protocol import BenchmarkAction
+from k8s_incident_agent.agent.benchmark.gala_adapter import GalaBenchmarkDecision, load_metric_snapshot
 
 
 def _metrics(tmp_path: Path, *, anomalous: str = "rate") -> Path:
@@ -72,7 +72,7 @@ async def test_detection_uses_scrape_coverage_when_fcadl_finds_no_changepoint(tm
         seen["window_size"] = config.window_size
         return SimpleNamespace(has_anomaly=False)
 
-    monkeypatch.setattr("aiops_its.agent.benchmark.gala_adapter.FCADLDetector.detect_dataframe", detect)
+    monkeypatch.setattr("k8s_incident_agent.agent.benchmark.gala_adapter.FCADLDetector.detect_dataframe", detect)
     decision = GalaBenchmarkDecision(export_root=tmp_path / "metrics_output")
     state = {"task_family": "detection", "step": 1, "namespace": "test-hotel-reservation",
              "advertised_components": ("geo", "rate", "frontend"), "available_actions": {"submit": {}}}
@@ -94,7 +94,7 @@ async def test_gala_localization_uses_metric_fusion_result(tmp_path: Path, monke
     first = await decision("Please take the next action", state)
     assert isinstance(first, BenchmarkAction) and first.name == "get_metrics"
 
-    from aiops_its.agent.gala.models import FusionCandidate, FusionResult, ServiceKey
+    from k8s_incident_agent.agent.gala.models import FusionCandidate, FusionResult, ServiceKey
 
     candidate = FusionCandidate(ServiceKey("hotel-reservation", "benchmark", "test-hotel-reservation", "rate"), 1, 1.0)
     monkeypatch.setattr(decision, "_rank", lambda snapshot: FusionResult(top_candidates=(candidate,)))
@@ -121,7 +121,7 @@ async def test_gala_does_not_guess_when_metrics_are_unavailable() -> None:
 async def test_analysis_uses_ranked_service_and_observed_image_drift(tmp_path: Path, monkeypatch) -> None:
     path = _metrics(tmp_path)
     decision = GalaBenchmarkDecision(export_root=tmp_path / "metrics_output")
-    from aiops_its.agent.gala.models import FusionCandidate, FusionResult, ServiceKey
+    from k8s_incident_agent.agent.gala.models import FusionCandidate, FusionResult, ServiceKey
     candidate = FusionCandidate(ServiceKey("hotel-reservation", "benchmark", "test-hotel-reservation", "rate"), 1, 1.0)
     monkeypatch.setattr(decision, "_rank", lambda snapshot: FusionResult(top_candidates=(candidate,)))
     state = {
@@ -152,7 +152,7 @@ async def test_analysis_uses_ranked_service_and_observed_image_drift(tmp_path: P
 async def test_mitigation_uses_applied_image_and_verifies_rollout(tmp_path: Path, monkeypatch) -> None:
     path = _metrics(tmp_path)
     decision = GalaBenchmarkDecision(export_root=tmp_path / "metrics_output")
-    from aiops_its.agent.gala.models import FusionCandidate, FusionResult, ServiceKey
+    from k8s_incident_agent.agent.gala.models import FusionCandidate, FusionResult, ServiceKey
     candidate = FusionCandidate(ServiceKey("hotel-reservation", "benchmark", "test-hotel-reservation", "rate"), 1, 1.0)
     monkeypatch.setattr(decision, "_rank", lambda snapshot: FusionResult(top_candidates=(candidate,)))
     state = {
@@ -185,7 +185,7 @@ async def test_mitigation_uses_applied_image_and_verifies_rollout(tmp_path: Path
 async def test_mitigation_uses_observed_drift_when_metric_top_candidate_is_healthy(tmp_path: Path, monkeypatch) -> None:
     path = _metrics(tmp_path)
     decision = GalaBenchmarkDecision(export_root=tmp_path / "metrics_output")
-    from aiops_its.agent.gala.models import FusionCandidate, FusionResult, ServiceKey
+    from k8s_incident_agent.agent.gala.models import FusionCandidate, FusionResult, ServiceKey
     candidate = FusionCandidate(ServiceKey("hotel-reservation", "benchmark", "test-hotel-reservation", "rate"), 1, 1.0)
     monkeypatch.setattr(decision, "_rank", lambda snapshot: FusionResult(top_candidates=(candidate,)))
     state = {"task_family": "mitigation", "step": 1,
@@ -214,7 +214,7 @@ def _detection_state(step: int) -> dict:
 
 @pytest.mark.parametrize("anomalous,expected", [("rate", "Yes"), ("none", "No")])
 def test_static_rule_engine_reads_metric_export(tmp_path: Path, anomalous: str, expected: str) -> None:
-    from aiops_its.agent.benchmark.runner import MetricDetectionDecision, static_rule_detects
+    from k8s_incident_agent.agent.benchmark.runner import MetricDetectionDecision, static_rule_detects
 
     decision = MetricDetectionDecision(static_rule_detects, export_root=tmp_path / "metrics_output")
     assert decision("", _detection_state(0)) == BenchmarkAction("get_metrics", args=("test-hotel-reservation",))
@@ -223,7 +223,7 @@ def test_static_rule_engine_reads_metric_export(tmp_path: Path, anomalous: str, 
 
 
 def test_metric_engine_fails_instead_of_defaulting_to_yes(tmp_path: Path) -> None:
-    from aiops_its.agent.benchmark.runner import MetricDetectionDecision, fcadl_detects
+    from k8s_incident_agent.agent.benchmark.runner import MetricDetectionDecision, fcadl_detects
 
     decision = MetricDetectionDecision(fcadl_detects, export_root=tmp_path / "metrics_output")
     with pytest.raises(ValueError, match="export path"):

@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from aiops_its.agent.skills.models import Skill
-from aiops_its.agent.tools.load_skill import LoadSkillTool
+from k8s_incident_agent.agent.skills.models import Skill
+from k8s_incident_agent.agent.tools.load_skill import LoadSkillTool
 
 
 def _skill(name: str) -> Skill:

@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import pytest
 
-from aiops_its.detection.smart.documents import (
+from k8s_incident_agent.detection.smart.documents import (
     deserialize_key,
     deserialize_result,
     new_smart_monitor_snapshot_document,
@@ -14,14 +14,14 @@ from aiops_its.detection.smart.documents import (
     serialize_result,
     state_doc_to_alarm_state,
 )
-from aiops_its.detection.smart.models import (
+from k8s_incident_agent.detection.smart.models import (
     AlarmPhase,
     AlarmState,
     DataStatus,
     EvaluationResult,
     SeriesKey,
 )
-from aiops_its.detection.smart.repository import MonitorIdentity
+from k8s_incident_agent.detection.smart.repository import MonitorIdentity
 
 
 def test_series_key_serialization_roundtrip():

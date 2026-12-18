@@ -1,7 +1,7 @@
 import pytest
 
-from aiops_its.rca.live_trace import LiveTraceWriter, RcaTraceRepository
-from aiops_its.rca.trace import TraceEventDraft, TraceEventKind, TraceEventStatus, TraceRecorder
+from k8s_incident_agent.rca.live_trace import LiveTraceWriter, RcaTraceRepository
+from k8s_incident_agent.rca.trace import TraceEventDraft, TraceEventKind, TraceEventStatus, TraceRecorder
 
 
 @pytest.fixture
@@ -63,7 +63,7 @@ async def test_writer_failure_never_breaks_the_rca_run(factory):
 @pytest.mark.asyncio
 async def test_trace_endpoint_returns_live_steps_in_order(mongo_db):
     import httpx
-    from aiops_its.apps.api import create_app
+    from k8s_incident_agent.apps.api import create_app
 
     writer = LiveTraceWriter(mongo_db, run_id="run-9", alert_id="alert-9")
     recorder = TraceRecorder(on_record=writer.enqueue)

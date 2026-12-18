@@ -5,8 +5,8 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from aiops_its.agent.gala.config import GalaConfig
-from aiops_its.platform_kernel.config import settings
+from k8s_incident_agent.agent.gala.config import GalaConfig
+from k8s_incident_agent.platform_kernel.config import settings
 
 
 def test_agent_budget_defaults() -> None:

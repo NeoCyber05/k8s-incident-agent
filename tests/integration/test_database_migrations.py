@@ -10,33 +10,33 @@ from datetime import datetime, timezone
 import json
 import pytest
 
-from aiops_its.mongo_collections import all_collection_specs
-from aiops_its.platform_kernel.mongo_schema import ensure_schema
-from aiops_its.rca.domain import RcaRun, RcaState, RcaReport
-from aiops_its.rca.trace import TraceEvent, TraceEventKind, TraceEventStatus
-from aiops_its.rca.documents import (
+from k8s_incident_agent.mongo_collections import all_collection_specs
+from k8s_incident_agent.platform_kernel.mongo_schema import ensure_schema
+from k8s_incident_agent.rca.domain import RcaRun, RcaState, RcaReport
+from k8s_incident_agent.rca.trace import TraceEvent, TraceEventKind, TraceEventStatus
+from k8s_incident_agent.rca.documents import (
     rca_run_to_document,
     document_to_rca_run,
     report_to_document,
     document_to_report,
 )
-from aiops_its.actions.domain import (
+from k8s_incident_agent.actions.domain import (
     ActionProposalSource,
     ActionRequest,
     ActionRisk,
     ActionState,
     TargetRef,
 )
-from aiops_its.actions.documents import (
+from k8s_incident_agent.actions.documents import (
     action_request_to_document,
     document_to_action_request,
 )
-from aiops_its.alerts.domain import AlertRecord, AlertStatus
-from aiops_its.alerts.documents import (
+from k8s_incident_agent.alerts.domain import AlertRecord, AlertStatus
+from k8s_incident_agent.alerts.documents import (
     alert_to_document,
     alert_from_document,
 )
-from aiops_its.chat_sessions.domain import (
+from k8s_incident_agent.chat_sessions.domain import (
     ChatSession,
     SessionKind,
     SessionStatus,
@@ -46,7 +46,7 @@ from aiops_its.chat_sessions.domain import (
     ChatActor,
     TitleSource,
 )
-from aiops_its.chat_sessions.documents import (
+from k8s_incident_agent.chat_sessions.documents import (
     new_adhoc_session_document,
     chat_session_from_document,
 )
@@ -78,7 +78,6 @@ def test_operational_collection_specs_integrity():
         "smart_monitor_snapshots",
         "outbox_events",
         "inbox_events",
-        "its_inventory",
         "lab_runs",
     }
     missing = expected_collections - set(names)

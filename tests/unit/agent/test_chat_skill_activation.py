@@ -4,13 +4,13 @@ from pathlib import Path
 
 import pytest
 
-from aiops_its.agent.chat.graph import run_chat_graph
-from aiops_its.agent.chat.provider import FakeChatModelProvider
-from aiops_its.agent.chat.schemas import ChatDecision, ChatToolCall
-from aiops_its.agent.skills.activation import ChatSkillRuntime
-from aiops_its.agent.skills.models import Skill
-from aiops_its.agent.tools import ToolResult
-from aiops_its.agent.tools.load_skill import LoadSkillTool
+from k8s_incident_agent.agent.chat.graph import run_chat_graph
+from k8s_incident_agent.agent.chat.provider import FakeChatModelProvider
+from k8s_incident_agent.agent.chat.schemas import ChatDecision, ChatToolCall
+from k8s_incident_agent.agent.skills.activation import ChatSkillRuntime
+from k8s_incident_agent.agent.skills.models import Skill
+from k8s_incident_agent.agent.tools import ToolResult
+from k8s_incident_agent.agent.tools.load_skill import LoadSkillTool
 
 
 class RecordingSink:

@@ -8,14 +8,14 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 def catalog():
-    from aiops_its.cloud_topology.catalog import CloudCatalog
-    from aiops_its.lab.application_catalog import load_configured_application_catalog
+    from k8s_incident_agent.cloud_topology.catalog import CloudCatalog
+    from k8s_incident_agent.lab.application_catalog import load_configured_application_catalog
     return CloudCatalog.from_files(ROOT / 'config/service_catalog.yaml', ROOT / 'config/cloud_topology.yaml', load_configured_application_catalog())
 
 
 def test_all_apps_and_descriptor_services_are_selectable():
     c = catalog()
-    assert {'aiops-its-local', 'hotel-reservation', 'social-network'} == {s.application_id for s in c.list_scopes()}
+    assert {'k8s-incident-agent-local', 'hotel-reservation', 'social-network'} == {s.application_id for s in c.list_scopes()}
     s = c.resolve_scope('hotel-reservation', 'benchmark', 'test-hotel-reservation')
     assert {'frontend', 'reservation', 'search'} <= {n.key.service_name for n in c.nodes(s)}
     assert c.resolve_name(s, 'hotel-geo-service') == 'geo'
@@ -26,7 +26,7 @@ def test_all_apps_and_descriptor_services_are_selectable():
 @pytest.mark.asyncio
 async def test_local_full_stack_and_configured_edges():
     c = catalog()
-    s = c.resolve_scope('aiops-its-local', 'development', 'development')
+    s = c.resolve_scope('k8s-incident-agent-local', 'development', 'development')
     at = datetime.now(timezone.utc)
     batch = await c.collect(s, at, at)
     assert {'mongo', 'postgres', 'tempo', 'rca-worker', 'sample-service'} <= {n.key.service_name for n in batch.nodes}
@@ -35,7 +35,7 @@ async def test_local_full_stack_and_configured_edges():
 
 
 def test_dangling_relation_and_ambiguous_alias_rejected(tmp_path):
-    from aiops_its.cloud_topology.catalog import CloudCatalog
+    from k8s_incident_agent.cloud_topology.catalog import CloudCatalog
     services = {'applications': {'app': {'environments': {'dev': {'namespaces': ['ns']}}, 'services': {'a': {'aliases': ['same']}, 'b': {'aliases': ['same']}}}}}
     sp, tp = tmp_path / 's.yaml', tmp_path / 't.yaml'
     sp.write_text(yaml.safe_dump(services))

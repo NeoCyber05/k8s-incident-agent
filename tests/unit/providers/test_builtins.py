@@ -1,5 +1,5 @@
-from aiops_its.providers.builtins import BUILTIN_PROVIDER_IDS, builtin_manifests
-from aiops_its.providers.contracts import ProviderCapability
+from k8s_incident_agent.providers.builtins import BUILTIN_PROVIDER_IDS, builtin_manifests
+from k8s_incident_agent.providers.contracts import ProviderCapability
 
 
 def test_builtin_catalogue_covers_all_v1_provider_capabilities():

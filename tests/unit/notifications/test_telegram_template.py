@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
-from aiops_its.alerts.domain import AlertRecord
-from aiops_its.notifications.telegram import format_telegram_message
-from aiops_its.rca.domain import RcaReport
+from k8s_incident_agent.alerts.domain import AlertRecord
+from k8s_incident_agent.notifications.telegram import format_telegram_message
+from k8s_incident_agent.rca.domain import RcaReport
 
 
 def test_telegram_message_formatting():

@@ -6,8 +6,8 @@ from datetime import datetime, timezone
 import httpx
 import pytest
 
-from aiops_its.apps.api import create_app
-from aiops_its.integrations.documents import (
+from k8s_incident_agent.apps.api import create_app
+from k8s_incident_agent.integrations.documents import (
     binding_to_document,
     catalog_to_document,
     connection_from_document,
@@ -16,14 +16,14 @@ from aiops_its.integrations.documents import (
     installation_to_document,
     operation_to_document,
 )
-from aiops_its.integrations.models import (
+from k8s_incident_agent.integrations.models import (
     ProviderBindingModel,
     ProviderCatalogEntryModel,
     ProviderConnectionModel,
     ProviderInstallationModel,
     ProviderOperationModel,
 )
-from aiops_its.platform_kernel.config import settings
+from k8s_incident_agent.platform_kernel.config import settings
 
 ADMIN_TOKEN = "integration-admin-test-token"
 AUTH = {"Authorization": f"Bearer {ADMIN_TOKEN}"}

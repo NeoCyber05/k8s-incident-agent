@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import pytest
 
-from aiops_its.detection.smart.config import OutlierSpec
-from aiops_its.detection.smart.models import Sample
-from aiops_its.detection.smart.series import (
+from k8s_incident_agent.detection.smart.config import OutlierSpec
+from k8s_incident_agent.detection.smart.models import Sample
+from k8s_incident_agent.detection.smart.series import (
     MAX_BATCH_SIZE,
     MAX_POINTS_PER_SERIES_QUERY,
     MAX_SERIES_PER_MONITOR,
@@ -99,7 +99,7 @@ def test_lookback_seconds_rolling_basic_uses_window_evaluations():
 
 def test_lookback_seconds_capped_at_28_days():
     spec = monitor("forecast", fit_window_seconds=60 * 24 * 3600, horizon_seconds=3600)
-    from aiops_its.detection.smart.series import MAX_LOOKBACK_SECONDS
+    from k8s_incident_agent.detection.smart.series import MAX_LOOKBACK_SECONDS
 
     assert lookback_seconds(spec) == MAX_LOOKBACK_SECONDS
 

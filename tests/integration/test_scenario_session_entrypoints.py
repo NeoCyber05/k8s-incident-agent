@@ -5,14 +5,14 @@ from __future__ import annotations
 from typing import Any
 import pytest
 
-from aiops_its.actions.domain import ActionProposalSource, ActionState, TargetRef
-from aiops_its.actions.executors.aiopslab import AIOpsLabActionExecutor
-from aiops_its.actions.executors.base import ExecutorRequest
-from aiops_its.actions.service import ActionService
-from aiops_its.agent.benchmark.runner import run_problem
-from aiops_its.apps.action_runner import create_action_runner_app
+from k8s_incident_agent.actions.domain import ActionProposalSource, ActionState, TargetRef
+from k8s_incident_agent.actions.executors.aiopslab import AIOpsLabActionExecutor
+from k8s_incident_agent.actions.executors.base import ExecutorRequest
+from k8s_incident_agent.actions.service import ActionService
+from k8s_incident_agent.agent.benchmark.runner import run_problem
+from k8s_incident_agent.apps.action_runner import create_action_runner_app
 
-import aiops_its.actions.models  # noqa: F401
+import k8s_incident_agent.actions.models  # noqa: F401
 
 
 class FakeScenarioRuntime:
@@ -24,20 +24,25 @@ class FakeScenarioRuntime:
 
     async def start_experiment(
         self,
-        lab_run_id: str,
-        problem_id: str,
+        lab_run_id: str | dict[str, Any],
+        problem_id: str | None = None,
         application_id: str = "default",
         target_generation: int = 1,
         metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        payload = {
-            "lab_run_id": lab_run_id,
-            "problem_id": problem_id,
-            "application_id": application_id,
-            "target_generation": target_generation,
-            "metadata": metadata or {},
-            "phase": "STARTING_WORKLOAD",
-        }
+        if isinstance(lab_run_id, dict):
+            payload = dict(lab_run_id)
+            payload.setdefault("metadata", {})
+            payload.setdefault("phase", "STARTING_WORKLOAD")
+        else:
+            payload = {
+                "lab_run_id": lab_run_id,
+                "problem_id": problem_id,
+                "application_id": application_id,
+                "target_generation": target_generation,
+                "metadata": metadata or {},
+                "phase": "STARTING_WORKLOAD",
+            }
         self.started.append(payload)
         return payload
 

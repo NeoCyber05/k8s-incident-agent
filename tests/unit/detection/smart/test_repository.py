@@ -12,13 +12,13 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from aiops_its.detection.smart.lifecycle import advance_alarm, new_alarm
-from aiops_its.detection.smart.models import AlarmPhase
-from aiops_its.detection.smart.repository import MonitorIdentity, SmartMonitorRepository
-from aiops_its.platform_kernel.database import Base
+from k8s_incident_agent.detection.smart.lifecycle import advance_alarm, new_alarm
+from k8s_incident_agent.detection.smart.models import AlarmPhase
+from k8s_incident_agent.detection.smart.repository import MonitorIdentity, SmartMonitorRepository
+from k8s_incident_agent.platform_kernel.database import Base
 from tests.unit.detection.smart.helpers import ready_result
 
-import aiops_its.detection.smart.persistence  # noqa: F401  — register tables on Base.metadata
+import k8s_incident_agent.detection.smart.persistence  # noqa: F401  — register tables on Base.metadata
 
 NOW = datetime(2026, 10, 7, 12, 0, tzinfo=timezone.utc)
 
@@ -305,10 +305,10 @@ async def test_prune_deletes_old_non_latest_diagnostic_snapshot(session):
 
 @pytest.mark.asyncio
 async def test_prune_deletes_non_latest_transition_snapshot_once_alarm_disposed_past_window(session, monkeypatch):
-    from aiops_its.detection.smart.lifecycle import dispose_retired, retire_disabled
+    from k8s_incident_agent.detection.smart.lifecycle import dispose_retired, retire_disabled
 
     fixed_insert_time = NOW
-    monkeypatch.setattr("aiops_its.detection.smart.persistence._utcnow", lambda: fixed_insert_time)
+    monkeypatch.setattr("k8s_incident_agent.detection.smart.persistence._utcnow", lambda: fixed_insert_time)
 
     repo = SmartMonitorRepository(session)
     key = identity()

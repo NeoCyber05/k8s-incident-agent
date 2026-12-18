@@ -1,9 +1,9 @@
 from datetime import datetime, timezone
 
-from aiops_its.actions.domain import ActionProposalSource, ActionRequest, ActionRisk, ActionState, TargetRef
-from aiops_its.actions.repository import ActionRepository
-from aiops_its.platform_kernel.config import settings
-from aiops_its.telegram_chat.action_integration import TelegramActionTransitionRecorder, reconcile_pending_action_cards
+from k8s_incident_agent.actions.domain import ActionProposalSource, ActionRequest, ActionRisk, ActionState, TargetRef
+from k8s_incident_agent.actions.repository import ActionRepository
+from k8s_incident_agent.platform_kernel.config import settings
+from k8s_incident_agent.telegram_chat.action_integration import TelegramActionTransitionRecorder, reconcile_pending_action_cards
 
 
 async def test_transition_updates_web_once_and_late_bindings_get_cards(mongo_db, monkeypatch):

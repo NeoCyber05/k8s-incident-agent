@@ -8,8 +8,8 @@ from typing import Any
 
 import pytest
 
-from aiops_its.agent.gala.config import GalaConfig
-from aiops_its.agent.gala.models import (
+from k8s_incident_agent.agent.gala.config import GalaConfig
+from k8s_incident_agent.agent.gala.models import (
     IncidentScope,
     IncidentSnapshot,
     MetricPoint,
@@ -17,11 +17,11 @@ from aiops_its.agent.gala.models import (
     ServiceKey,
     TraceSpan,
 )
-from aiops_its.agent.gala.providers import TraceBatch
-from aiops_its.agent.gala.snapshot import build_incident_snapshot
-from aiops_its.alerts.domain import AlertRecord, AlertStatus
-from aiops_its.rca.evidence import EvidenceBundle, EvidenceItem
-from aiops_its.rca.service_registry import (
+from k8s_incident_agent.agent.gala.providers import TraceBatch
+from k8s_incident_agent.agent.gala.snapshot import build_incident_snapshot
+from k8s_incident_agent.alerts.domain import AlertRecord, AlertStatus
+from k8s_incident_agent.rca.evidence import EvidenceBundle, EvidenceItem
+from k8s_incident_agent.rca.service_registry import (
     ApplicationDescriptor,
     ServiceDescriptor,
     ServiceRegistry,

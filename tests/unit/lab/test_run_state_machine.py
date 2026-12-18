@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from aiops_its.lab.models import (
+from k8s_incident_agent.lab.models import (
     InvalidLabRunTransition,
     LabRun,
     LabRunState,
@@ -115,32 +115,32 @@ def test_ambiguous_fault_attempt_forces_recovery() -> None:
 
 
 def test_lab_run_model_roundtrip_includes_session_fields() -> None:
-    from aiops_its.lab.models import LabRunModel
+    from k8s_incident_agent.lab.models import LabRunModel
 
     run = make_run()
     run.mutation_attempted = True
     run.target_generation = "gen-123"
     run.runtime_session_id = "session-456"
-    run.lease_name = "aiops-its-experiment-lock"
-    run.mutation_receipt_name = "aiops-its-session-xyz"
+    run.lease_name = "k8s-incident-agent-experiment-lock"
+    run.mutation_receipt_name = "k8s-incident-agent-session-xyz"
 
     model = LabRunModel.from_domain(run)
     assert model.mutation_attempted is True
     assert model.target_generation == "gen-123"
     assert model.runtime_session_id == "session-456"
-    assert model.lease_name == "aiops-its-experiment-lock"
-    assert model.mutation_receipt_name == "aiops-its-session-xyz"
+    assert model.lease_name == "k8s-incident-agent-experiment-lock"
+    assert model.mutation_receipt_name == "k8s-incident-agent-session-xyz"
 
     restored = model.to_domain()
     assert restored.mutation_attempted is True
     assert restored.target_generation == "gen-123"
     assert restored.runtime_session_id == "session-456"
-    assert restored.lease_name == "aiops-its-experiment-lock"
-    assert restored.mutation_receipt_name == "aiops-its-session-xyz"
+    assert restored.lease_name == "k8s-incident-agent-experiment-lock"
+    assert restored.mutation_receipt_name == "k8s-incident-agent-session-xyz"
 
     public_dict = restored.to_public_dict()
     assert public_dict["mutation_attempted"] is True
     assert public_dict["target_generation"] == "gen-123"
     assert public_dict["runtime_session_id"] == "session-456"
-    assert public_dict["lease_name"] == "aiops-its-experiment-lock"
-    assert public_dict["mutation_receipt_name"] == "aiops-its-session-xyz"
+    assert public_dict["lease_name"] == "k8s-incident-agent-experiment-lock"
+    assert public_dict["mutation_receipt_name"] == "k8s-incident-agent-session-xyz"

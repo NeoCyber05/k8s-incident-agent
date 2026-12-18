@@ -6,24 +6,24 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock
 
-import aiops_its.actions.models
-import aiops_its.chat_sessions.persistence
-import aiops_its.telegram_chat.action_models  # noqa: F401
+import k8s_incident_agent.actions.models
+import k8s_incident_agent.chat_sessions.persistence
+import k8s_incident_agent.telegram_chat.action_models  # noqa: F401
 import pytest
 from tests.mongo_seed import seed, flush
-from aiops_its.platform_kernel.mongo import commit_unit
-from aiops_its.actions.domain import (
+from k8s_incident_agent.platform_kernel.mongo import commit_unit
+from k8s_incident_agent.actions.domain import (
     ActionProposalSource,
     ActionRequest,
     ActionRisk,
     ActionState,
     TargetRef,
 )
-from aiops_its.actions.repository import ActionRepository
-from aiops_its.notifications.telegram import TelegramClient, TelegramDeliveryReceipt
-from aiops_its.telegram_chat.action_models import TelegramActionCardModel
-from aiops_its.telegram_chat.action_repository import TelegramActionCardRepository
-from aiops_its.telegram_chat.action_worker import TelegramActionCardWorker
+from k8s_incident_agent.actions.repository import ActionRepository
+from k8s_incident_agent.notifications.telegram import TelegramClient, TelegramDeliveryReceipt
+from k8s_incident_agent.telegram_chat.action_models import TelegramActionCardModel
+from k8s_incident_agent.telegram_chat.action_repository import TelegramActionCardRepository
+from k8s_incident_agent.telegram_chat.action_worker import TelegramActionCardWorker
 
 FIXED_NOW = datetime(2026, 9, 22, 10, 0, 0, tzinfo=timezone.utc)
 CHAT_ID = 2001

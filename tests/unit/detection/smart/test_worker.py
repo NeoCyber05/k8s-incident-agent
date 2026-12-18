@@ -15,11 +15,11 @@ from typing import Optional
 
 import pytest
 
-from aiops_its.detection.smart.exporter import SmartAlarmView
-from aiops_its.detection.smart.lifecycle import new_alarm
-from aiops_its.detection.smart.models import AlarmPhase
-from aiops_its.detection.smart.repository import Claim, CommittedDecision, MonitorIdentity
-from aiops_its.detection.smart.worker import (
+from k8s_incident_agent.detection.smart.exporter import SmartAlarmView
+from k8s_incident_agent.detection.smart.lifecycle import new_alarm
+from k8s_incident_agent.detection.smart.models import AlarmPhase
+from k8s_incident_agent.detection.smart.repository import Claim, CommittedDecision, MonitorIdentity
+from k8s_incident_agent.detection.smart.worker import (
     LostClaimError,
     MonitorLoadFailure,
     SmartAlertWorker,

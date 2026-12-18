@@ -1,11 +1,11 @@
-"""Branding and nomenclature purity tests for AIOps-ITS."""
+"""Branding and nomenclature purity tests for K8s Incident Agent."""
 
 from pathlib import Path
 import re
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-BACKEND_SRC = REPO_ROOT / "src" / "backend" / "aiops_its"
+BACKEND_SRC = REPO_ROOT / "src" / "backend" / "k8s_incident_agent"
 FRONTEND_SRC = REPO_ROOT / "src" / "web" / "src"
 
 EXCLUDED_PARTS = {
@@ -24,7 +24,7 @@ def is_excluded(path: Path) -> bool:
 
 
 def test_no_vietops_in_active_backend_code():
-    """Active backend code (outside protected benchmark dirty files) must use AIOps-ITS."""
+    """Active backend code (outside protected benchmark dirty files) must use K8s Incident Agent."""
     violations = []
     for py_file in BACKEND_SRC.rglob("*.py"):
         if is_excluded(py_file):

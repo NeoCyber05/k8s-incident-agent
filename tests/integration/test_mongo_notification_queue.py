@@ -7,24 +7,24 @@ from typing import Optional
 import uuid
 import pytest
 
-from aiops_its.alerts.domain import AlertRecord, AlertStatus
-from aiops_its.alerts.repository import AlertRepository
-from aiops_its.alerts.schema import collection_specs as alert_specs
-from aiops_its.notifications.domain import (
+from k8s_incident_agent.alerts.domain import AlertRecord, AlertStatus
+from k8s_incident_agent.alerts.repository import AlertRepository
+from k8s_incident_agent.alerts.schema import collection_specs as alert_specs
+from k8s_incident_agent.notifications.domain import (
     NotificationAttempt,
     NotificationChannel,
     NotificationPhase,
     NotificationState,
     NotificationThread,
 )
-from aiops_its.notifications.repository import NotificationRepository
-from aiops_its.notifications.schema import collection_specs as notif_specs
-from aiops_its.notifications.service import NotificationService
-from aiops_its.notifications.telegram import TelegramDeliveryReceipt
-from aiops_its.platform_kernel.mongo_schema import ensure_schema
-from aiops_its.rca.domain import RcaReport, RcaRun, RcaState
-from aiops_its.rca.repository import RcaRepository
-from aiops_its.rca.schema import collection_specs as rca_specs
+from k8s_incident_agent.notifications.repository import NotificationRepository
+from k8s_incident_agent.notifications.schema import collection_specs as notif_specs
+from k8s_incident_agent.notifications.service import NotificationService
+from k8s_incident_agent.notifications.telegram import TelegramDeliveryReceipt
+from k8s_incident_agent.platform_kernel.mongo_schema import ensure_schema
+from k8s_incident_agent.rca.domain import RcaReport, RcaRun, RcaState
+from k8s_incident_agent.rca.repository import RcaRepository
+from k8s_incident_agent.rca.schema import collection_specs as rca_specs
 
 
 class FakeTelegramClient:

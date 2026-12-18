@@ -7,7 +7,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, ValidationError
 import pytest
 
-from aiops_its.actions.domain import (
+from k8s_incident_agent.actions.domain import (
     APPROVAL_LIFETIME_SECONDS,
     ActionApproval,
     ActionDefinition,

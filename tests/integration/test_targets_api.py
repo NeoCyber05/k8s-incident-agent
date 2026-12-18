@@ -6,9 +6,9 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi.testclient import TestClient
 
-from aiops_its.apps.api import create_app
-from aiops_its.targets.client import TargetRuntimeClient
-from aiops_its.targets.resolver import OperationalTargetResolver
+from k8s_incident_agent.apps.api import create_app
+from k8s_incident_agent.targets.client import TargetRuntimeClient
+from k8s_incident_agent.targets.resolver import OperationalTargetResolver
 
 
 @pytest.fixture

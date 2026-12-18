@@ -1,16 +1,17 @@
 from datetime import datetime, timezone
 import pytest
+pytest.importorskip("sqlalchemy")
 from tests.mongo_seed import flush
-from aiops_its.platform_kernel.mongo import commit_unit
+from k8s_incident_agent.platform_kernel.mongo import commit_unit
 from sqlalchemy import func, select
 
-from aiops_its.alerts.domain import AlertRecord
-from aiops_its.alerts.events import AlertRaisedV1
-from aiops_its.alerts.repository import AlertRepository
-from aiops_its.platform_kernel.database import InboxEventModel
-from aiops_its.platform_kernel.events import EventEnvelope
-from aiops_its.rca.consumer import RcaConsumer
-from aiops_its.rca.persistence import RcaRunModel
+from k8s_incident_agent.alerts.domain import AlertRecord
+from k8s_incident_agent.alerts.events import AlertRaisedV1
+from k8s_incident_agent.alerts.repository import AlertRepository
+from k8s_incident_agent.platform_kernel.database import InboxEventModel
+from k8s_incident_agent.platform_kernel.events import EventEnvelope
+from k8s_incident_agent.rca.consumer import RcaConsumer
+from k8s_incident_agent.rca.persistence import RcaRunModel
 
 
 @pytest.fixture

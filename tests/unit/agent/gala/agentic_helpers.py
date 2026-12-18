@@ -8,8 +8,8 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from aiops_its.agent.gala.bundles import build_diagnostic_bundle
-from aiops_its.agent.gala.models import (
+from k8s_incident_agent.agent.gala.bundles import build_diagnostic_bundle
+from k8s_incident_agent.agent.gala.models import (
     DependencyGraph,
     DiagnosticBundle,
     EdgeObservation,
@@ -17,9 +17,9 @@ from aiops_its.agent.gala.models import (
     IncidentSnapshot,
     ServiceKey,
 )
-from aiops_its.agent.tools.base import AgentTool, ToolRegistry, ToolResult
-from aiops_its.rca.evidence import EvidenceItem
-from aiops_its.rca.providers import StructuredCompletion
+from k8s_incident_agent.agent.tools.base import AgentTool, ToolRegistry, ToolResult
+from k8s_incident_agent.rca.evidence import EvidenceItem
+from k8s_incident_agent.rca.providers import StructuredCompletion
 
 
 def key(name: str) -> ServiceKey:

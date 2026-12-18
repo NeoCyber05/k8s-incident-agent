@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta, timezone
 import pytest
 
-from aiops_its.chat_sessions.domain import (
+from k8s_incident_agent.chat_sessions.domain import (
     ActorSource,
     BindingKind,
     ChatActor,
@@ -25,7 +25,7 @@ from aiops_its.chat_sessions.domain import (
     TitleSource,
     TitleState,
 )
-from aiops_its.chat_sessions.persistence import ChatSessionModel
+from k8s_incident_agent.chat_sessions.persistence import ChatSessionModel
 
 NOW = datetime(2026, 9, 14, 10, 0, tzinfo=timezone.utc)
 

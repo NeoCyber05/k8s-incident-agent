@@ -3,8 +3,8 @@ from datetime import datetime, timezone
 
 import pytest
 
-from aiops_its.agent.gala.identity import CanonicalIdentityResolver
-from aiops_its.agent.gala.models import (
+from k8s_incident_agent.agent.gala.identity import CanonicalIdentityResolver
+from k8s_incident_agent.agent.gala.models import (
     IncidentSnapshot,
     MetricSeries,
     ModalityScore,

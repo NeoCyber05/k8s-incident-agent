@@ -4,11 +4,11 @@ import json
 
 import pytest
 
-from aiops_its.agent.chat.graph import select_evidence_tools
-from aiops_its.agent.tools import build_default_tool_registry
-from aiops_its.agent.tools.alerts import InspectActiveAlertsTool
-from aiops_its.agent.tools.kubernetes import InspectKubernetesEventsTool
-from aiops_its.agent.tools.traces import QueryTracesTool
+from k8s_incident_agent.agent.chat.graph import select_evidence_tools
+from k8s_incident_agent.agent.tools import build_default_tool_registry
+from k8s_incident_agent.agent.tools.alerts import InspectActiveAlertsTool
+from k8s_incident_agent.agent.tools.kubernetes import InspectKubernetesEventsTool
+from k8s_incident_agent.agent.tools.traces import QueryTracesTool
 
 
 class FakeRunner:

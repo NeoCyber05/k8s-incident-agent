@@ -5,11 +5,11 @@ from datetime import datetime, timezone
 import pytest
 from pymongo.errors import DuplicateKeyError
 
-from aiops_its.platform_kernel.mongo_messaging import (
+from k8s_incident_agent.platform_kernel.mongo_messaging import (
     MongoInboxRepository,
     MongoOutboxRepository,
 )
-from aiops_its.platform_kernel.mongo_transactions import run_transaction
+from k8s_incident_agent.platform_kernel.mongo_transactions import run_transaction
 
 
 @pytest.mark.mongo

@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import pytest
 
-from aiops_its.rca.documents import (
+from k8s_incident_agent.rca.documents import (
     document_to_evidence,
     document_to_rca_run,
     document_to_report,
@@ -13,7 +13,7 @@ from aiops_its.rca.documents import (
     rca_run_to_document,
     report_to_document,
 )
-from aiops_its.rca.domain import EvidenceReference, RcaReport, RcaRun, RcaState
+from k8s_incident_agent.rca.domain import EvidenceReference, RcaReport, RcaRun, RcaState
 
 
 def test_rca_run_document_roundtrip():

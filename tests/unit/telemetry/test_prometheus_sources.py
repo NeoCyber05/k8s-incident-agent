@@ -5,10 +5,10 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from aiops_its.lab.application_catalog import TelemetrySourceCatalog
-from aiops_its.telemetry.prometheus import PrometheusClientFactory
-from aiops_its.bff.telemetry import fetch_prometheus_targets, query_prometheus_range
-from aiops_its.rca.evidence import PrometheusEvidenceClient
+from k8s_incident_agent.lab.application_catalog import TelemetrySourceCatalog
+from k8s_incident_agent.telemetry.prometheus import PrometheusClientFactory
+from k8s_incident_agent.bff.telemetry import fetch_prometheus_targets, query_prometheus_range
+from k8s_incident_agent.rca.evidence import PrometheusEvidenceClient
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -94,7 +94,7 @@ async def test_rca_query_uses_source_from_evidence_parameters(monkeypatch) -> No
             return EmptyResponse()
 
     monkeypatch.setattr(
-        "aiops_its.rca.evidence.httpx.AsyncClient",
+        "k8s_incident_agent.rca.evidence.httpx.AsyncClient",
         lambda **kwargs: CapturingHttpClient(),
     )
     source_catalog = TelemetrySourceCatalog.from_file(SOURCES_PATH)
@@ -147,6 +147,8 @@ async def test_dashboard_targets_are_loaded_from_the_requested_source() -> None:
     assert targets == [{
         "instance": "geo:9090",
         "job": "hotel-reservation",
+        "namespace": None,
+        "pod": None,
         "health": "up",
         "scrape_url": "http://geo:9090/metrics",
         "last_scrape": "2026-09-04T00:00:00Z",

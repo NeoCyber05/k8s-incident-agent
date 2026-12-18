@@ -5,8 +5,8 @@ import pytest
 @pytest.mark.asyncio
 @pytest.mark.parametrize('payload,state', [({},'unavailable'), ({'namespace':'wrong','checked_at':'2026-10-08T00:00:00Z'},'unavailable'), ({'namespace':'test-hotel-reservation','checked_at':'2020-01-01T00:00:00Z','workloads':[]},'stale')])
 async def test_runtime_requires_matching_namespace_and_fresh_observation(payload,state):
-    from aiops_its.cloud_topology.runtime import RuntimeCloudProvider
-    from aiops_its.cloud_topology.catalog import load_cloud_catalog
+    from k8s_incident_agent.cloud_topology.runtime import RuntimeCloudProvider
+    from k8s_incident_agent.cloud_topology.catalog import load_cloud_catalog
     c=load_cloud_catalog()
     s=c.resolve_scope('hotel-reservation','benchmark','test-hotel-reservation')
     class Client:

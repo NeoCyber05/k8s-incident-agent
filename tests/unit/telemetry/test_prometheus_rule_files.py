@@ -4,7 +4,7 @@ from pathlib import Path
 
 import yaml
 
-from aiops_its.lab.application_catalog import ApplicationCatalog
+from k8s_incident_agent.lab.application_catalog import ApplicationCatalog
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]

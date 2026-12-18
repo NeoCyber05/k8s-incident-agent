@@ -2,7 +2,7 @@ import base64
 
 import pytest
 
-from aiops_its.providers.security import (
+from k8s_incident_agent.providers.security import (
     Aes256GcmCipher,
     SecretDecryptionError,
     UnknownKeyVersionError,

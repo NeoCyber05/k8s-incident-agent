@@ -2,15 +2,15 @@ import pytest
 from datetime import datetime, timezone
 from pathlib import Path
 
-from aiops_its.lab.application_catalog import ApplicationCatalog
-from aiops_its.aiopslab_runtime.fleet_models import (
+from k8s_incident_agent.lab.application_catalog import ApplicationCatalog
+from k8s_incident_agent.aiopslab_runtime.fleet_models import (
     ObservedTargetState,
     WorkloadStatus,
     EndpointStatus,
     TargetStatus,
     TargetObservation,
 )
-from aiops_its.aiopslab_runtime.fleet_controller import ApplicationFleetController
+from k8s_incident_agent.aiopslab_runtime.fleet_controller import ApplicationFleetController
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]

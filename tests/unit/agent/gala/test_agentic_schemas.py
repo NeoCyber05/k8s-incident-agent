@@ -7,7 +7,7 @@ import json
 import pytest
 from pydantic import ValidationError
 
-from aiops_its.agent.gala.agentic.schemas import InvestigatorDecision
+from k8s_incident_agent.agent.gala.agentic.schemas import InvestigatorDecision
 from tests.unit.agent.gala.agentic_helpers import conclude, tool_call
 
 

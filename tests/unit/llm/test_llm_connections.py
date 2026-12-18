@@ -7,10 +7,10 @@ from fastapi.testclient import TestClient
 import pytest
 import httpx
 
-from aiops_its.llm.api import llm_router
-from aiops_its.llm.secrets import decrypt_api_key
-from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.errors import DomainError
+from k8s_incident_agent.llm.api import llm_router
+from k8s_incident_agent.llm.secrets import decrypt_api_key
+from k8s_incident_agent.platform_kernel.config import settings
+from k8s_incident_agent.platform_kernel.errors import DomainError
 
 TOKEN = "llm-connections-test-token"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
@@ -102,7 +102,7 @@ def test_openrouter_can_discover_models_before_choosing_one(client, monkeypatch)
             {"id": "openai/gpt-4o-mini", "name": "OpenAI: GPT-4o mini", "architecture": {"output_modalities": ["text"]}},
         ]})
 
-    monkeypatch.setattr("aiops_its.llm.service.httpx.AsyncClient", lambda **kwargs: async_client(
+    monkeypatch.setattr("k8s_incident_agent.llm.service.httpx.AsyncClient", lambda **kwargs: async_client(
         **kwargs, transport=httpx.MockTransport(handler)))
     response = client.post("/api/v1/llm/connections/models-draft", json={"draft": {
         "provider": "openrouter", "model": "", "api_key": "router-test-key",

@@ -1,7 +1,7 @@
 """Live AIOpsLab Platform test harness client.
 
 Connects strictly to live infrastructure (Kind cluster, NodePorts 32000, 32001, 32002, 32010, 32011,
-AIOpsLab Runtime 1818, and AIOps-ITS API 8000).
+AIOpsLab Runtime 1818, and K8s Incident Agent API 8000).
 
 Fail-closed contract:
 - If AIOPSLAB_E2E != '1': safely skip test with clear explanation.

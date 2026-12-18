@@ -1,7 +1,7 @@
 import httpx
 import pytest
 
-from aiops_its.lab.runtime_client import AIOpsLabRuntimeClient, AIOpsLabRuntimeError
+from k8s_incident_agent.lab.runtime_client import AIOpsLabRuntimeClient, AIOpsLabRuntimeError
 
 
 @pytest.mark.asyncio

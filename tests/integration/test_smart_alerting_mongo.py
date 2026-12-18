@@ -9,11 +9,11 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from aiops_its.detection.smart.schema import collection_specs as smart_collection_specs
-from aiops_its.platform_kernel.mongo_schema import ensure_schema
+from k8s_incident_agent.detection.smart.schema import collection_specs as smart_collection_specs
+from k8s_incident_agent.platform_kernel.mongo_schema import ensure_schema
 
-from aiops_its.detection.smart.lifecycle import advance_alarm, new_alarm
-from aiops_its.detection.smart.repository import MonitorIdentity, SmartMonitorRepository
+from k8s_incident_agent.detection.smart.lifecycle import advance_alarm, new_alarm
+from k8s_incident_agent.detection.smart.repository import MonitorIdentity, SmartMonitorRepository
 from tests.unit.detection.smart.helpers import ready_result
 from tests.unit.detection.smart.test_lifecycle import obs
 

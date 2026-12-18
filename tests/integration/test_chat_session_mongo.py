@@ -8,8 +8,8 @@ from uuid import uuid4
 
 import pytest
 
-from aiops_its.actions.domain import ActionRequest, ActionRisk, ActionState, TargetRef
-from aiops_its.chat_sessions.domain import (
+from k8s_incident_agent.actions.domain import ActionRequest, ActionRisk, ActionState, TargetRef
+from k8s_incident_agent.chat_sessions.domain import (
     ActorSource,
     ChatActor,
     ChatMessage,
@@ -19,13 +19,13 @@ from aiops_its.chat_sessions.domain import (
     SessionStatus,
     TitleSource,
 )
-from aiops_its.chat_sessions.repository import (
+from k8s_incident_agent.chat_sessions.repository import (
     SessionBusyError,
     SessionClosedError,
     SessionRepository,
 )
-from aiops_its.telegram_chat.action_models import CallbackIntent
-from aiops_its.telegram_chat.action_repository import (
+from k8s_incident_agent.telegram_chat.action_models import CallbackIntent
+from k8s_incident_agent.telegram_chat.action_repository import (
     CallbackConsumed,
     TelegramActionCardRepository,
 )
@@ -116,7 +116,7 @@ async def test_mongo_one_running_chat_per_session_and_fencing(mongo_db):
         await repo.claim_run(session.id, "worker-2", now, lease_seconds=300)
 
     # Worker 1 finishes run with correct claim token
-    from aiops_its.chat_sessions.domain import ChatRunState
+    from k8s_incident_agent.chat_sessions.domain import ChatRunState
     finished = await repo.finish_run(claim1.run.id, claim1.run.claim_token, ChatRunState.COMPLETED, now)
     assert finished is True
 

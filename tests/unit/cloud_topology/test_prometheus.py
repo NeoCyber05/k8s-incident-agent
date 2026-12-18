@@ -5,13 +5,13 @@ import pytest
 
 @pytest.mark.parametrize('errors,requests,expected', [(2,10,.2),(0,10,0.),(None,10,None),(0,0,None),(float('nan'),10,None)])
 def test_ratio_never_invents_normal(errors, requests, expected):
-    from aiops_its.cloud_topology.prometheus import http_error_ratio
+    from k8s_incident_agent.cloud_topology.prometheus import http_error_ratio
     assert http_error_ratio(errors, requests) == expected
 
 
 @pytest.mark.asyncio
 async def test_transport_malformed_and_stale_samples():
-    from aiops_its.cloud_topology.prometheus import CloudPrometheusClient, read_scalar
+    from k8s_incident_agent.cloud_topology.prometheus import CloudPrometheusClient, read_scalar
     now = datetime.now(timezone.utc)
     client = CloudPrometheusClient('local', 'http://example', transport=httpx.MockTransport(lambda r: httpx.Response(200, text='broken')))
     with pytest.raises(ValueError):
@@ -25,9 +25,9 @@ async def test_transport_malformed_and_stale_samples():
 
 @pytest.mark.asyncio
 async def test_optional_down_is_unknown_and_partial_metrics_preserved():
-    from aiops_its.cloud_topology.prometheus import PrometheusCloudProvider
-    from aiops_its.cloud_topology.models import CloudScope, CloudNode, CloudKey
-    from aiops_its.cloud_topology.catalog import CloudCatalog
+    from k8s_incident_agent.cloud_topology.prometheus import PrometheusCloudProvider
+    from k8s_incident_agent.cloud_topology.models import CloudScope, CloudNode, CloudKey
+    from k8s_incident_agent.cloud_topology.catalog import CloudCatalog
     s = CloudScope('app','dev','ns','local')
     c = CloudCatalog({'applications':{'app':{'environments':{'dev':{'namespaces':['ns']}},'services':{'worker':{'kind':'worker','cloud':{'optional':True,'job':'w','instance':'w:9101'}}}}}}, {'scopes':{'app':{'environments':{'dev':{'ns':{'source_id':'local','runtime':'local'}}}}}})
     at = datetime.now(timezone.utc)

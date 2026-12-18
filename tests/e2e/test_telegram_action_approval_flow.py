@@ -21,49 +21,49 @@ import uuid
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-import aiops_its.actions.models  # noqa: F401
-import aiops_its.chat_sessions.persistence  # noqa: F401
-import aiops_its.telegram_chat.action_models  # noqa: F401
-import aiops_its.telegram_chat.persistence  # noqa: F401
+import k8s_incident_agent.actions.models  # noqa: F401
+import k8s_incident_agent.chat_sessions.persistence  # noqa: F401
+import k8s_incident_agent.telegram_chat.action_models  # noqa: F401
+import k8s_incident_agent.telegram_chat.persistence  # noqa: F401
 
-from aiops_its.actions.domain import (
+from k8s_incident_agent.actions.domain import (
     ActionFailureCode,
     ActionProposalSource,
     ActionRequest,
     ActionState,
     TargetRef,
 )
-from aiops_its.actions.executors.base import ExecutorResult
-from aiops_its.actions.repository import ActionRepository
-from aiops_its.actions.service import PreconditionGateway
-from aiops_its.actions.worker import ActionWorker, VerificationResult
-from aiops_its.chat_sessions.domain import (
+from k8s_incident_agent.actions.executors.base import ExecutorResult
+from k8s_incident_agent.actions.repository import ActionRepository
+from k8s_incident_agent.actions.service import PreconditionGateway
+from k8s_incident_agent.actions.worker import ActionWorker, VerificationResult
+from k8s_incident_agent.chat_sessions.domain import (
     BindingKind,
     ScopeType,
     SessionKind,
     SessionStatus,
 )
-from aiops_its.chat_sessions.persistence import (
+from k8s_incident_agent.chat_sessions.persistence import (
     ChatChannelBindingModel,
     ChatSessionModel,
 )
-from aiops_its.notifications.telegram import TelegramDeliveryReceipt
-from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.database import Base
-from aiops_its.telegram_chat.action_integration import (
+from k8s_incident_agent.notifications.telegram import TelegramDeliveryReceipt
+from k8s_incident_agent.platform_kernel.config import settings
+from k8s_incident_agent.platform_kernel.database import Base
+from k8s_incident_agent.telegram_chat.action_integration import (
     TelegramActionTransitionRecorder,
     build_runtime_action_service,
 )
-from aiops_its.telegram_chat.action_models import CallbackIntent
-from aiops_its.telegram_chat.action_repository import TelegramActionCardRepository
-from aiops_its.telegram_chat.action_worker import TelegramActionCardWorker
-from aiops_its.telegram_chat.persistence import (
+from k8s_incident_agent.telegram_chat.action_models import CallbackIntent
+from k8s_incident_agent.telegram_chat.action_repository import TelegramActionCardRepository
+from k8s_incident_agent.telegram_chat.action_worker import TelegramActionCardWorker
+from k8s_incident_agent.telegram_chat.persistence import (
     TelegramChatTargetModel,
     TelegramChatUpdateModel,
 )
-from aiops_its.telegram_chat.repository import TelegramChatRepository
-from aiops_its.telegram_chat.schemas import TelegramInboundMessage, TelegramUpdateState
-from aiops_its.telegram_chat.worker import TelegramChatWorker
+from k8s_incident_agent.telegram_chat.repository import TelegramChatRepository
+from k8s_incident_agent.telegram_chat.schemas import TelegramInboundMessage, TelegramUpdateState
+from k8s_incident_agent.telegram_chat.worker import TelegramChatWorker
 
 FIXED_NOW = datetime(2026, 9, 22, 10, 0, 0, tzinfo=timezone.utc)
 CHAT_ID = 2001

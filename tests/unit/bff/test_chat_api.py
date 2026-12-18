@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
-from aiops_its.agent.chat.provider import FakeChatModelProvider
-from aiops_its.agent.chat.schemas import ChatDecision
-from aiops_its.agent.chat.service import ChatRunService
-from aiops_its.apps.api import create_app
+from k8s_incident_agent.agent.chat.provider import FakeChatModelProvider
+from k8s_incident_agent.agent.chat.schemas import ChatDecision
+from k8s_incident_agent.agent.chat.service import ChatRunService
+from k8s_incident_agent.apps.api import create_app
 
 
 class EmptyRegistry:

@@ -6,18 +6,18 @@ import base64
 from datetime import datetime, timedelta, timezone
 import pytest
 from tests.mongo_seed import seed, fetch, flush
-from aiops_its.platform_kernel.mongo import commit_unit
+from k8s_incident_agent.platform_kernel.mongo import commit_unit
 import httpx
 
-from aiops_its.alerts.persistence import AlertRecordModel
-from aiops_its.apps.api import create_app
-from aiops_its.chat_sessions.domain import IncidentStatus
-from aiops_its.chat_sessions.persistence import (
+from k8s_incident_agent.alerts.persistence import AlertRecordModel
+from k8s_incident_agent.apps.api import create_app
+from k8s_incident_agent.chat_sessions.domain import IncidentStatus
+from k8s_incident_agent.chat_sessions.persistence import (
     ChatSessionModel,
     IncidentAlertModel,
     IncidentCaseModel,
 )
-from aiops_its.rca.persistence import RcaRunModel
+from k8s_incident_agent.rca.persistence import RcaRunModel
 
 NOW = datetime(2026, 9, 23, 10, 0, 0, tzinfo=timezone.utc)
 

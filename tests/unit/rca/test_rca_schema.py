@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from aiops_its.rca.schemas import RcaAnalysisResult, RcaReportSchema, RootCause
+from k8s_incident_agent.rca.schemas import RcaAnalysisResult, RcaReportSchema, RootCause
 
 
 @pytest.fixture

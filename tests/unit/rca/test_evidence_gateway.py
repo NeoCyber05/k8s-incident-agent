@@ -2,11 +2,11 @@ from datetime import datetime, timezone
 
 import pytest
 
-from aiops_its.alerts.domain import AlertRecord
-from aiops_its.platform_kernel.config import settings
-from aiops_its.rca.evidence import EvidenceBundle, EvidenceCollector, EvidenceItem
-from aiops_its.rca.service_registry import LogBinding, SignalPlan
-from aiops_its.rca.trace import TraceEventKind, TraceEventStatus, TraceRecorder
+from k8s_incident_agent.alerts.domain import AlertRecord
+from k8s_incident_agent.platform_kernel.config import settings
+from k8s_incident_agent.rca.evidence import EvidenceBundle, EvidenceCollector, EvidenceItem
+from k8s_incident_agent.rca.service_registry import LogBinding, SignalPlan
+from k8s_incident_agent.rca.trace import TraceEventKind, TraceEventStatus, TraceRecorder
 
 
 class FakeEvidenceGateway:

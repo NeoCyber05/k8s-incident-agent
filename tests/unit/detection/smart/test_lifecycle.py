@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from aiops_its.detection.smart.lifecycle import (
+from k8s_incident_agent.detection.smart.lifecycle import (
     DEFAULT_PERSISTENCE_EVALUATIONS,
     DEFAULT_RECOVERY_EVALUATIONS,
     advance_alarm,
@@ -10,7 +10,7 @@ from aiops_its.detection.smart.lifecycle import (
     new_alarm,
     retire_disabled,
 )
-from aiops_its.detection.smart.models import AlarmPhase, DataStatus
+from k8s_incident_agent.detection.smart.models import AlarmPhase, DataStatus
 from tests.unit.detection.smart.helpers import ready_result
 
 

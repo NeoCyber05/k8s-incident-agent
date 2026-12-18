@@ -2,16 +2,16 @@ from datetime import datetime, timezone
 
 import pytest
 from tests.mongo_seed import flush
-from aiops_its.platform_kernel.mongo import commit_unit
+from k8s_incident_agent.platform_kernel.mongo import commit_unit
 
-from aiops_its.alerts.domain import AlertRecord
-from aiops_its.alerts.repository import AlertRepository
-from aiops_its.lab.models import LabRun, LabRunState, RecoveryStatus
-from aiops_its.lab.repository import LabRunRepository
-from aiops_its.lab.worker import LabRunWorker
-from aiops_its.lab.runtime_client import AIOpsLabRuntimeError
-from aiops_its.rca.domain import RcaRun, RcaState
-from aiops_its.rca.repository import RcaRepository
+from k8s_incident_agent.alerts.domain import AlertRecord
+from k8s_incident_agent.alerts.repository import AlertRepository
+from k8s_incident_agent.lab.models import LabRun, LabRunState, RecoveryStatus
+from k8s_incident_agent.lab.repository import LabRunRepository
+from k8s_incident_agent.lab.worker import LabRunWorker
+from k8s_incident_agent.lab.runtime_client import AIOpsLabRuntimeError
+from k8s_incident_agent.rca.domain import RcaRun, RcaState
+from k8s_incident_agent.rca.repository import RcaRepository
 
 
 class FakeRuntime:

@@ -1,16 +1,16 @@
 from datetime import datetime, timezone
 import pytest
-from aiops_its.platform_kernel.mongo import commit_unit
+from k8s_incident_agent.platform_kernel.mongo import commit_unit
 import httpx
 
-from aiops_its.alerts.domain import AlertRecord
-from aiops_its.alerts.repository import AlertRepository
-from aiops_its.apps.api import create_app
-from aiops_its.notifications.domain import NotificationAttempt, NotificationChannel
-from aiops_its.notifications.repository import NotificationRepository
-from aiops_its.rca.domain import RcaReport, RcaRun, RcaState
-from aiops_its.rca.repository import RcaRepository
-from aiops_its.rca.trace import (
+from k8s_incident_agent.alerts.domain import AlertRecord
+from k8s_incident_agent.alerts.repository import AlertRepository
+from k8s_incident_agent.apps.api import create_app
+from k8s_incident_agent.notifications.domain import NotificationAttempt, NotificationChannel
+from k8s_incident_agent.notifications.repository import NotificationRepository
+from k8s_incident_agent.rca.domain import RcaReport, RcaRun, RcaState
+from k8s_incident_agent.rca.repository import RcaRepository
+from k8s_incident_agent.rca.trace import (
     TraceEventDraft,
     TraceEventKind,
     TraceEventStatus,

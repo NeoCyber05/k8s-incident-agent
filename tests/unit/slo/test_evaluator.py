@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import pytest
 
-from aiops_its.lab.application_catalog import load_configured_application_catalog
-from aiops_its.slo.evaluator import evaluate_application, overall_state
-from aiops_its.telemetry.prometheus import PrometheusQueryError
+from k8s_incident_agent.lab.application_catalog import load_configured_application_catalog
+from k8s_incident_agent.slo.evaluator import evaluate_application, overall_state
+from k8s_incident_agent.telemetry.prometheus import PrometheusQueryError
 
 APP = load_configured_application_catalog().get("hotel-reservation")
 NOW = 1_000_000

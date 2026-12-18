@@ -7,15 +7,15 @@ from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 import pytest
 from tests.mongo_seed import seed, flush
-from aiops_its.platform_kernel.mongo import commit_unit
+from k8s_incident_agent.platform_kernel.mongo import commit_unit
 
-from aiops_its.chat_sessions.api import chat_sessions_router
-from aiops_its.llm.api import chat_model_router, llm_router
-from aiops_its.llm.models import LlmConnectionModel
-from aiops_its.llm.secrets import encrypt_api_key
-from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.database import get_db_session
-from aiops_its.platform_kernel.errors import DomainError
+from k8s_incident_agent.chat_sessions.api import chat_sessions_router
+from k8s_incident_agent.llm.api import chat_model_router, llm_router
+from k8s_incident_agent.llm.models import LlmConnectionModel
+from k8s_incident_agent.llm.secrets import encrypt_api_key
+from k8s_incident_agent.platform_kernel.config import settings
+from k8s_incident_agent.platform_kernel.database import get_db_session
+from k8s_incident_agent.platform_kernel.errors import DomainError
 
 TOKEN = "model-options-admin"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}

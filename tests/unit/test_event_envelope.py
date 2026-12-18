@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from pydantic import BaseModel
-from aiops_its.platform_kernel.events import EventEnvelope
+from k8s_incident_agent.platform_kernel.events import EventEnvelope
 
 
 class SampleData(BaseModel):

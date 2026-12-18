@@ -5,14 +5,14 @@ from uuid import uuid4
 
 import pytest
 from tests.mongo_seed import fetch, flush
-from aiops_its.platform_kernel.mongo import commit_unit
+from k8s_incident_agent.platform_kernel.mongo import commit_unit
 
-from aiops_its.agent.chat.schemas import ChatEventEnvelope
-from aiops_its.notifications.telegram import TelegramDeliveryReceipt
-from aiops_its.telegram_chat.persistence import TelegramChatUpdateModel
-from aiops_its.telegram_chat.repository import TelegramChatRepository
-from aiops_its.telegram_chat.schemas import TelegramInboundMessage, TelegramUpdateState
-from aiops_its.telegram_chat.worker import TelegramChatWorker
+from k8s_incident_agent.agent.chat.schemas import ChatEventEnvelope
+from k8s_incident_agent.notifications.telegram import TelegramDeliveryReceipt
+from k8s_incident_agent.telegram_chat.persistence import TelegramChatUpdateModel
+from k8s_incident_agent.telegram_chat.repository import TelegramChatRepository
+from k8s_incident_agent.telegram_chat.schemas import TelegramInboundMessage, TelegramUpdateState
+from k8s_incident_agent.telegram_chat.worker import TelegramChatWorker
 
 
 class FakeChatService:
@@ -177,8 +177,8 @@ async def test_start_command_does_not_say_read_only_and_mentions_approval(sessio
 
 @pytest.mark.asyncio
 async def test_worker_handles_navigation_callbacks(session_factory):
-    from aiops_its.telegram_chat.commands import target_callback_token
-    from aiops_its.telegram_chat.schemas import TelegramInboundUpdate
+    from k8s_incident_agent.telegram_chat.commands import target_callback_token
+    from k8s_incident_agent.telegram_chat.schemas import TelegramInboundUpdate
 
     async with session_factory() as session:
         await TelegramChatRepository(session).enqueue(

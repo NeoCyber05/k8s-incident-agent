@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from aiops_its.agent.gala.agentic.blackboard import InvestigationBlackboard
-from aiops_its.agent.gala.config import GalaConfig
-from aiops_its.agent.gala.models import InvestigationFinding
+from k8s_incident_agent.agent.gala.agentic.blackboard import InvestigationBlackboard
+from k8s_incident_agent.agent.gala.config import GalaConfig
+from k8s_incident_agent.agent.gala.models import InvestigationFinding
 from tests.unit.agent.gala.agentic_helpers import evidence, key
 
 

@@ -12,4 +12,4 @@ def test_single_generator_with_bounded_identity_dimensions():
     assert config['overrides']['defaults']['metrics_generator']['processors']==['service-graphs','span-metrics']
     compose=yaml.safe_load((ROOT/'infra/local/compose.yaml').read_text())
     assert '--web.enable-remote-write-receiver' in compose['services']['prometheus']['command']
-    assert 'OTEL_EXPORTER_OTLP_ENDPOINT=http://alloy:4318' in compose['services']['aiops-its-api']['environment']
+    assert 'OTEL_EXPORTER_OTLP_ENDPOINT=http://alloy:4318' in compose['services']['k8s-incident-agent-api']['environment']

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from aiops_its.rca.action_mapper import ActionMapper
+from k8s_incident_agent.rca.action_mapper import ActionMapper
 
 CONTEXT = {
     "cluster": "primary",

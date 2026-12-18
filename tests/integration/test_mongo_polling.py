@@ -11,18 +11,18 @@ import json
 from pathlib import Path
 import pytest
 
-from aiops_its.alerts.service import AlertService
-from aiops_its.alerts.domain import AlertRecord
-from aiops_its.alerts.repository import AlertRepository
-from aiops_its.notifications.domain import NotificationState
-from aiops_its.notifications.repository import NotificationRepository
-from aiops_its.notifications.telegram import TelegramDeliveryReceipt
-from aiops_its.apps.notification_worker import NotificationWorker
-from aiops_its.apps.rca_worker import RcaWorker
-from aiops_its.rca.domain import RcaRun, RcaState
-from aiops_its.rca.evidence import EvidenceBundle, EvidenceItem
-from aiops_its.rca.providers import FakeLlmProvider
-from aiops_its.rca.repository import RcaRepository
+from k8s_incident_agent.alerts.service import AlertService
+from k8s_incident_agent.alerts.domain import AlertRecord
+from k8s_incident_agent.alerts.repository import AlertRepository
+from k8s_incident_agent.notifications.domain import NotificationState
+from k8s_incident_agent.notifications.repository import NotificationRepository
+from k8s_incident_agent.notifications.telegram import TelegramDeliveryReceipt
+from k8s_incident_agent.apps.notification_worker import NotificationWorker
+from k8s_incident_agent.apps.rca_worker import RcaWorker
+from k8s_incident_agent.rca.domain import RcaRun, RcaState
+from k8s_incident_agent.rca.evidence import EvidenceBundle, EvidenceItem
+from k8s_incident_agent.rca.providers import FakeLlmProvider
+from k8s_incident_agent.rca.repository import RcaRepository
 
 
 @pytest.fixture

@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from pydantic import ValidationError
 
-from aiops_its.providers import (
+from k8s_incident_agent.providers import (
     InvocationContext,
     ProviderCapability,
     ProviderConnection,
@@ -12,7 +12,7 @@ from aiops_its.providers import (
     ProviderManifest,
     ProviderResult,
 )
-from aiops_its.providers.security import EncryptedPayload
+from k8s_incident_agent.providers.security import EncryptedPayload
 
 
 def test_provider_contracts_are_typed_strict_and_immutable() -> None:

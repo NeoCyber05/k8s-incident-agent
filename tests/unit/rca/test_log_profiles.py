@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from aiops_its.alerts.domain import AlertRecord
-from aiops_its.platform_kernel.config import settings
-from aiops_its.rca.evidence import (
+from k8s_incident_agent.alerts.domain import AlertRecord
+from k8s_incident_agent.platform_kernel.config import settings
+from k8s_incident_agent.rca.evidence import (
     EvidenceItem,
     LokiEvidenceClient,
     MAX_LOG_EXCERPT_BYTES,
@@ -15,14 +15,14 @@ from aiops_its.rca.evidence import (
     redact_sensitive_text,
     sanitize_evidence_item,
 )
-from aiops_its.rca.log_profiles import (
+from k8s_incident_agent.rca.log_profiles import (
     LogProfile,
     LogProfileConfigurationError,
     LogProfileQueryError,
     default_log_profiles_path,
     load_log_profiles,
 )
-from aiops_its.apps.rca_worker import RcaWorker
+from k8s_incident_agent.apps.rca_worker import RcaWorker
 
 
 def test_initial_profiles_parse_canonical_shapes():
@@ -228,7 +228,7 @@ class LokiClient:
 
 @pytest.mark.asyncio
 async def test_loki_client_renders_and_parses_profile(monkeypatch):
-    monkeypatch.setattr("aiops_its.rca.evidence.httpx.AsyncClient", lambda **kwargs: LokiClient())
+    monkeypatch.setattr("k8s_incident_agent.rca.evidence.httpx.AsyncClient", lambda **kwargs: LokiClient())
     registry = load_log_profiles(default_log_profiles_path())
     client = LokiEvidenceClient(registry=registry)
     start = datetime(2026, 8, 26, 10, tzinfo=timezone.utc)
@@ -244,7 +244,7 @@ async def test_loki_client_renders_and_parses_profile(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_loki_client_persists_sanitized_label_parameters(monkeypatch):
-    monkeypatch.setattr("aiops_its.rca.evidence.httpx.AsyncClient", lambda **kwargs: LokiClient())
+    monkeypatch.setattr("k8s_incident_agent.rca.evidence.httpx.AsyncClient", lambda **kwargs: LokiClient())
     client = LokiEvidenceClient(registry=load_log_profiles(default_log_profiles_path()))
     start = datetime(2026, 8, 26, 10, tzinfo=timezone.utc)
 
@@ -296,7 +296,7 @@ class NginxLokiClient(LokiClient):
 
 @pytest.mark.asyncio
 async def test_loki_client_uses_nginx_profile(monkeypatch):
-    monkeypatch.setattr("aiops_its.rca.evidence.httpx.AsyncClient", lambda **kwargs: NginxLokiClient())
+    monkeypatch.setattr("k8s_incident_agent.rca.evidence.httpx.AsyncClient", lambda **kwargs: NginxLokiClient())
     client = LokiEvidenceClient(registry=load_log_profiles(default_log_profiles_path()))
     start = datetime(2026, 8, 26, 10, tzinfo=timezone.utc)
     item = (await client.query("error_logs", {"service": "web", "environment": "production"}, start, start, log_type="nginx_access"))[0]
@@ -308,7 +308,7 @@ async def test_loki_client_uses_nginx_profile(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_loki_client_unknown_type_uses_raw_fallback(monkeypatch):
-    monkeypatch.setattr("aiops_its.rca.evidence.httpx.AsyncClient", lambda **kwargs: LokiClient())
+    monkeypatch.setattr("k8s_incident_agent.rca.evidence.httpx.AsyncClient", lambda **kwargs: LokiClient())
     client = LokiEvidenceClient(registry=load_log_profiles(default_log_profiles_path()))
     start = datetime(2026, 8, 26, 10, tzinfo=timezone.utc)
     item = (await client.query("error_logs", {"service": "web", "environment": "production"}, start, start, log_type="vendor_json"))[0]
@@ -407,7 +407,7 @@ def test_alloy_and_compose_define_bounded_log_sources():
     assert "loki.source.file" in alloy
     assert "log_type" in alloy
     assert "/var/run/docker.sock:/var/run/docker.sock:ro" in compose
-    assert "aiops_its_log_type: application_json" in compose
+    assert "k8s_incident_agent_log_type: application_json" in compose
 
 
 def test_evidence_limits_are_byte_based():

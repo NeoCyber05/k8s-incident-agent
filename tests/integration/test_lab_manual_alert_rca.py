@@ -3,10 +3,10 @@ from datetime import datetime, timezone
 import pytest
 import httpx
 
-from aiops_its.apps.api import create_app
-from aiops_its.lab.models import LabRun, LabRunState
-from aiops_its.lab.repository import LabRunRepository
-from aiops_its.platform_kernel.config import settings
+from k8s_incident_agent.apps.api import create_app
+from k8s_incident_agent.lab.models import LabRun, LabRunState
+from k8s_incident_agent.lab.repository import LabRunRepository
+from k8s_incident_agent.platform_kernel.config import settings
 
 
 HEADERS = {"Authorization": f"Bearer {settings.WEBHOOK_SECRET}", "Content-Type": "application/json"}

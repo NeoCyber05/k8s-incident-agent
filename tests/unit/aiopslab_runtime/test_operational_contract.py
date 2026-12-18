@@ -42,7 +42,7 @@ def test_observation_installer_skips_istio_manifest_without_crd() -> None:
 
 
 def test_startup_kubeconfig_preserves_kind_tls_server_identity() -> None:
-    startup_script = (REPO_ROOT / "scripts" / "start-aiops-its.ps1").read_text()
+    startup_script = (REPO_ROOT / "scripts" / "start-k8s-incident-agent.ps1").read_text()
 
     assert "tls-server-name: 127.0.0.1" in startup_script
 

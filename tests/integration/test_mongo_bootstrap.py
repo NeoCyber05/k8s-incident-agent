@@ -4,26 +4,11 @@ from __future__ import annotations
 
 import pytest
 
-from aiops_its.its.inventory.schema import INVENTORY_COLLECTION, INVENTORY_DOC_ID
-from aiops_its.llm.models import LLM_SETTINGS_ROW_ID
-from aiops_its.mongo_bootstrap import (
+from k8s_incident_agent.llm.models import LLM_SETTINGS_ROW_ID
+from k8s_incident_agent.mongo_bootstrap import (
     bootstrap_operational_data,
     check_mongo_readiness,
 )
-
-
-@pytest.mark.mongo
-@pytest.mark.asyncio
-async def test_bootstrap_preserves_inventory_and_llm_configuration(mongo_db):
-    """Confirm bootstrap is strictly idempotent and does not overwrite inventory."""
-    await bootstrap_operational_data(mongo_db, seed_demo=True)
-    before = await mongo_db.its_inventory.find_one({})
-    assert before is not None
-
-    # Run bootstrap a second time
-    await bootstrap_operational_data(mongo_db, seed_demo=True)
-    after = await mongo_db.its_inventory.find_one({})
-    assert before == after
 
 
 @pytest.mark.mongo

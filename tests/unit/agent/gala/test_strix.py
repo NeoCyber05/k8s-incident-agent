@@ -5,15 +5,15 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import pytest
 
-from aiops_its.agent.gala.config import GalaConfig
-from aiops_its.agent.gala.models import (
+from k8s_incident_agent.agent.gala.config import GalaConfig
+from k8s_incident_agent.agent.gala.models import (
     DependencyGraph,
     EdgeObservation,
     IncidentSnapshot,
     ServiceKey,
     TraceSpan,
 )
-from aiops_its.agent.gala.strix import StrixRanker
+from k8s_incident_agent.agent.gala.strix import StrixRanker
 
 
 def _key(name: str) -> ServiceKey:
@@ -304,7 +304,7 @@ def test_strix_quality_gate() -> None:
 
 
 def test_competition_ranks_share_rank_on_ties() -> None:
-    from aiops_its.agent.gala.strix import _competition_ranks
+    from k8s_incident_agent.agent.gala.strix import _competition_ranks
 
     ranks = _competition_ranks({_key("a"): 1.0, _key("b"): 3.0, _key("c"): 3.0, _key("d"): 0.5})
     assert ranks == {_key("b"): 1, _key("c"): 1, _key("a"): 3, _key("d"): 4}

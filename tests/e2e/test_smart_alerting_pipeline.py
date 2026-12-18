@@ -22,8 +22,8 @@ import os
 
 import pytest
 
-from aiops_its.benchmarks.its.smart_alerting.replay import default_cases, replay_case, replay_worker_restart
-from aiops_its.benchmarks.its.smart_alerting.report import build_report
+from k8s_incident_agent.benchmarks.its.smart_alerting.replay import default_cases, replay_case, replay_worker_restart
+from k8s_incident_agent.benchmarks.its.smart_alerting.report import build_report
 
 
 def test_fixture_pipeline_builds_a_full_replay_report():

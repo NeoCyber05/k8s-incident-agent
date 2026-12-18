@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import pytest
 
-from aiops_its.agent.tools import (
+from k8s_incident_agent.agent.tools import (
     AgentTool,
     ToolRegistry,
     QueryPrometheusTool,
@@ -10,8 +10,8 @@ from aiops_its.agent.tools import (
     SearchRunbooksTool,
     build_default_tool_registry,
 )
-from aiops_its.agent.tools.runbooks import RunbookDocument, RunbookRegistry, get_runbook_registry
-from aiops_its.rca.evidence import EvidenceItem
+from k8s_incident_agent.agent.tools.runbooks import RunbookDocument, RunbookRegistry, get_runbook_registry
+from k8s_incident_agent.rca.evidence import EvidenceItem
 
 
 class MockPromClient:

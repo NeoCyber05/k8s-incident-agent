@@ -5,16 +5,16 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import pytest
 
-from aiops_its.platform_kernel.mongo import commit_unit
+from k8s_incident_agent.platform_kernel.mongo import commit_unit
 
-from aiops_its.alerts.domain import AlertRecord
-from aiops_its.alerts.repository import AlertRepository
-from aiops_its.rca.domain import RcaRun, RcaState
-from aiops_its.rca.evidence import EvidenceBundle, EvidenceCollector, EvidenceItem
-from aiops_its.rca.providers import FakeLlmProvider, FakeStructuredProvider
-from aiops_its.rca.repository import RcaRepository
-from aiops_its.rca.schemas import RcaAnalysisResult
-from aiops_its.rca.service import RcaService
+from k8s_incident_agent.alerts.domain import AlertRecord
+from k8s_incident_agent.alerts.repository import AlertRepository
+from k8s_incident_agent.rca.domain import RcaRun, RcaState
+from k8s_incident_agent.rca.evidence import EvidenceBundle, EvidenceCollector, EvidenceItem
+from k8s_incident_agent.rca.providers import FakeLlmProvider, FakeStructuredProvider
+from k8s_incident_agent.rca.repository import RcaRepository
+from k8s_incident_agent.rca.schemas import RcaAnalysisResult
+from k8s_incident_agent.rca.service import RcaService
 
 
 @pytest.fixture
@@ -264,7 +264,7 @@ async def test_shadow_mode_execution(test_session_factory, monkeypatch) -> None:
         await RcaRepository(session).save_run(run)
         await commit_unit(session)
 
-    from aiops_its.platform_kernel.config import settings
+    from k8s_incident_agent.platform_kernel.config import settings
     monkeypatch.setattr(settings, "GALA_SHADOW_ENABLED", True)
     monkeypatch.setattr(settings, "GALA_SHADOW_TARGET_IDS", "sample-service")
 

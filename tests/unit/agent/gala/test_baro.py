@@ -7,9 +7,9 @@ from typing import Any, Callable
 
 import pytest
 
-from aiops_its.agent.gala.baro import BaroAdapter
-from aiops_its.agent.gala.config import GalaConfig
-from aiops_its.agent.gala.models import (
+from k8s_incident_agent.agent.gala.baro import BaroAdapter
+from k8s_incident_agent.agent.gala.config import GalaConfig
+from k8s_incident_agent.agent.gala.models import (
     IncidentSnapshot,
     MetricPoint,
     MetricSeries,
@@ -85,7 +85,7 @@ def test_baro_uses_fcadl_tau_for_robust_scores(monkeypatch: pytest.MonkeyPatch) 
             "scores": [("geo:latency", 9.0), ("frontend:latency", 3.0)],
         }
 
-    monkeypatch.setattr("aiops_its.agent.gala.baro.robust_scorer", fake_score)
+    monkeypatch.setattr("k8s_incident_agent.agent.gala.baro.robust_scorer", fake_score)
     ranking = BaroAdapter().rank(_snapshot(), fcadl_tau=1_700_000_000)
 
     assert seen["tau"] == 1_700_000_000
@@ -99,14 +99,14 @@ def test_baro_uses_fcadl_tau_for_robust_scores(monkeypatch: pytest.MonkeyPatch) 
 
 def test_baro_uses_window_midpoint_when_changepoint_is_absent(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: dict[str, Any] = {}
-    monkeypatch.setattr("aiops_its.agent.gala.baro.bocpd", lambda data: [])
+    monkeypatch.setattr("k8s_incident_agent.agent.gala.baro.bocpd", lambda data: [])
 
     def fake_score(metrics: Any, inject_time: Any = None, **kwargs: Any) -> dict[str, Any]:
         seen["tau"] = inject_time
         assert "time" in metrics.columns
         return {"ranks": ["geo:latency"]}
 
-    monkeypatch.setattr("aiops_its.agent.gala.baro.robust_scorer", fake_score)
+    monkeypatch.setattr("k8s_incident_agent.agent.gala.baro.robust_scorer", fake_score)
     ranking = BaroAdapter().rank(_snapshot())
     assert ranking.status == "ok"
     assert seen["tau"] is not None
@@ -114,20 +114,20 @@ def test_baro_uses_window_midpoint_when_changepoint_is_absent(monkeypatch: pytes
 
 def test_baro_replaces_endpoint_changepoint_with_midpoint(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: dict[str, Any] = {}
-    monkeypatch.setattr("aiops_its.agent.gala.baro.bocpd", lambda data: [1_700_000_000])
+    monkeypatch.setattr("k8s_incident_agent.agent.gala.baro.bocpd", lambda data: [1_700_000_000])
 
     def fake_score(metrics: Any, inject_time: Any = None, **kwargs: Any) -> dict[str, Any]:
         seen["tau"] = inject_time
         return {"ranks": ["geo:latency"]}
 
-    monkeypatch.setattr("aiops_its.agent.gala.baro.robust_scorer", fake_score)
+    monkeypatch.setattr("k8s_incident_agent.agent.gala.baro.robust_scorer", fake_score)
     ranking = BaroAdapter().rank(_snapshot())
     assert ranking.status == "ok"
     assert seen["tau"] > 1_700_000_000
 
 
 def test_baro_failure_is_data_not_an_exception(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("aiops_its.agent.gala.baro.robust_scorer", _raise(RuntimeError("boom")))
+    monkeypatch.setattr("k8s_incident_agent.agent.gala.baro.robust_scorer", _raise(RuntimeError("boom")))
     ranking = BaroAdapter().rank(_snapshot(), fcadl_tau=10)
 
     assert ranking.status == "failed"
@@ -150,8 +150,8 @@ def test_baro_uses_bocpd_when_fcadl_tau_is_none(monkeypatch: pytest.MonkeyPatch)
             "scores": [("geo:latency", 5.0)],
         }
 
-    monkeypatch.setattr("aiops_its.agent.gala.baro.bocpd", fake_bocpd)
-    monkeypatch.setattr("aiops_its.agent.gala.baro.robust_scorer", fake_score)
+    monkeypatch.setattr("k8s_incident_agent.agent.gala.baro.bocpd", fake_bocpd)
+    monkeypatch.setattr("k8s_incident_agent.agent.gala.baro.robust_scorer", fake_score)
 
     ranking = BaroAdapter().rank(_snapshot(), fcadl_tau=None)
 

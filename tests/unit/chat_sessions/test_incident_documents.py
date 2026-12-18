@@ -1,7 +1,7 @@
 """Unit tests for MongoDB document mapping for IncidentCase and IncidentAlert."""
 
 from datetime import datetime, timezone
-from aiops_its.chat_sessions.domain import (
+from k8s_incident_agent.chat_sessions.domain import (
     IncidentCase,
     IncidentAlert,
     IncidentStatus,
@@ -13,7 +13,7 @@ from aiops_its.chat_sessions.domain import (
     TitleSource,
     TitleState,
 )
-from aiops_its.chat_sessions.documents import (
+from k8s_incident_agent.chat_sessions.documents import (
     incident_to_document,
     incident_from_document,
     incident_alert_to_document,

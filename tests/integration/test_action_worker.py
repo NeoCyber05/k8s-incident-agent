@@ -3,16 +3,16 @@ from __future__ import annotations
 from unittest.mock import AsyncMock
 
 import pytest
-from aiops_its.actions.domain import (
+from k8s_incident_agent.actions.domain import (
     ActionFailureCode,
     ActionProposalSource,
     ActionState,
     TargetRef,
 )
-from aiops_its.actions.executors.base import ExecutorResult
-from aiops_its.actions.repository import ActionRepository
-from aiops_its.actions.service import ActionService, PreconditionGateway
-from aiops_its.actions.worker import (
+from k8s_incident_agent.actions.executors.base import ExecutorResult
+from k8s_incident_agent.actions.repository import ActionRepository
+from k8s_incident_agent.actions.service import ActionService, PreconditionGateway
+from k8s_incident_agent.actions.worker import (
     ActionWorker,
     ObservedChangeVerifier,
     RoutingVerifier,
@@ -143,7 +143,7 @@ async def test_worker_persists_verifying_state_to_database(session_factory, runn
 
 @pytest.mark.asyncio
 async def test_worker_uses_transition_recorder(session_factory, runner):
-    from aiops_its.actions.transitions import ActionTransitionRecorder
+    from k8s_incident_agent.actions.transitions import ActionTransitionRecorder
     recorder = AsyncMock(spec=ActionTransitionRecorder)
 
     await approved_request(session_factory)

@@ -6,18 +6,17 @@ import asyncio
 from datetime import datetime, timezone
 import pytest
 
-from aiops_its.lab.schema import collection_specs as lab_collection_specs
-from aiops_its.platform_kernel.mongo_schema import ensure_schema
+from k8s_incident_agent.lab.schema import collection_specs as lab_collection_specs
+from k8s_incident_agent.platform_kernel.mongo_schema import ensure_schema
 
-from aiops_its.lab.domain import ObservationSnapshot, ObservedSample, ProgressEvent
-from aiops_its.lab.models import (
+from k8s_incident_agent.lab.domain import ObservationSnapshot, ObservedSample, ProgressEvent
+from k8s_incident_agent.lab.models import (
     DEFAULT_DEMO_HOLD_SECONDS,
-    IOT_GLOBAL_SCOPE_KEY,
     LabRun,
     LabRunState,
     RecoveryStatus,
 )
-from aiops_its.lab.repository import (
+from k8s_incident_agent.lab.repository import (
     ActiveLabRunConflictError,
     IdempotencyConflictError,
     LabRunRepository,
@@ -198,77 +197,6 @@ async def test_cloud_different_scopes_allowed(mongo_lab_repo):
     assert res1.id != res2.id
     active = await mongo_lab_repo.list_active("cloud")
     assert len(active) >= 2
-
-
-@pytest.mark.mongo
-@pytest.mark.asyncio
-async def test_iot_global_scope_only_one_active_run(mongo_lab_repo):
-    now = datetime.now(timezone.utc)
-    run1 = LabRun.create(
-        suite_id="iot-demo",
-        scenario_id="collector_gap",
-        problem_id="iot-prob-1",
-        telemetry_source="its-devices",
-        environment="demo",
-        execution_mode="telemetry",
-        domain="iot",
-        runtime_kind="its_simulator",
-        now=now,
-    )
-    assert run1.scope_key == IOT_GLOBAL_SCOPE_KEY
-    await mongo_lab_repo.create_or_get(run1)
-
-    run2 = LabRun.create(
-        suite_id="iot-demo",
-        scenario_id="camera_stream_hang",
-        problem_id="iot-prob-2",
-        telemetry_source="its-devices",
-        environment="demo",
-        execution_mode="telemetry",
-        domain="iot",
-        runtime_kind="its_simulator",
-        now=now,
-    )
-    assert run2.scope_key == IOT_GLOBAL_SCOPE_KEY
-    with pytest.raises(ActiveLabRunConflictError):
-        await mongo_lab_repo.create_or_get(run2)
-
-
-@pytest.mark.mongo
-@pytest.mark.asyncio
-async def test_terminal_run_releases_scope(mongo_lab_repo):
-    now = datetime.now(timezone.utc)
-    run1 = LabRun.create(
-        suite_id="iot-demo",
-        scenario_id="collector_gap",
-        problem_id="iot-prob-terminal-test",
-        telemetry_source="its-devices",
-        environment="demo",
-        execution_mode="telemetry",
-        domain="iot",
-        runtime_kind="its_simulator",
-        now=now,
-    )
-    await mongo_lab_repo.create_or_get(run1)
-
-    # Transition run1 to terminal
-    run1.state = LabRunState.COMPLETED
-    await mongo_lab_repo.save(run1)
-
-    # Now run2 with same scope should succeed
-    run2 = LabRun.create(
-        suite_id="iot-demo",
-        scenario_id="collector_gap",
-        problem_id="iot-prob-terminal-test",
-        telemetry_source="its-devices",
-        environment="demo",
-        execution_mode="telemetry",
-        domain="iot",
-        runtime_kind="its_simulator",
-        now=now,
-    )
-    created2 = await mongo_lab_repo.create_or_get(run2)
-    assert created2.id == run2.id
 
 
 @pytest.mark.mongo

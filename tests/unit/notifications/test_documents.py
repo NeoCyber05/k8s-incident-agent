@@ -3,13 +3,13 @@
 from datetime import datetime, timezone
 import pytest
 
-from aiops_its.notifications.documents import (
+from k8s_incident_agent.notifications.documents import (
     document_to_notification_attempt,
     document_to_notification_thread,
     notification_attempt_to_document,
     notification_thread_to_document,
 )
-from aiops_its.notifications.domain import (
+from k8s_incident_agent.notifications.domain import (
     NotificationAttempt,
     NotificationChannel,
     NotificationPhase,

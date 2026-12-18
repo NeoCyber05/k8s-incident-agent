@@ -2,18 +2,18 @@ from datetime import datetime, timezone
 
 import pytest
 from tests.mongo_seed import flush
-from aiops_its.platform_kernel.mongo import commit_unit
+from k8s_incident_agent.platform_kernel.mongo import commit_unit
 
-from aiops_its.alerts.domain import AlertRecord
-from aiops_its.alerts.repository import AlertRepository
-from aiops_its.notifications.domain import NotificationAttempt, NotificationChannel, NotificationState
-from aiops_its.notifications.oncall import OnCallDeliveryReceipt, format_oncall_payload
-from aiops_its.notifications.repository import NotificationRepository
-from aiops_its.notifications.service import NotificationService
-from aiops_its.rca.domain import RcaReport, RcaRun, RcaState
-from aiops_its.rca.repository import RcaRepository
-from aiops_its.platform_kernel.config import settings
-from aiops_its.providers.contracts import ProviderError, ProviderErrorCode
+from k8s_incident_agent.alerts.domain import AlertRecord
+from k8s_incident_agent.alerts.repository import AlertRepository
+from k8s_incident_agent.notifications.domain import NotificationAttempt, NotificationChannel, NotificationState
+from k8s_incident_agent.notifications.oncall import OnCallDeliveryReceipt, format_oncall_payload
+from k8s_incident_agent.notifications.repository import NotificationRepository
+from k8s_incident_agent.notifications.service import NotificationService
+from k8s_incident_agent.rca.domain import RcaReport, RcaRun, RcaState
+from k8s_incident_agent.rca.repository import RcaRepository
+from k8s_incident_agent.platform_kernel.config import settings
+from k8s_incident_agent.providers.contracts import ProviderError, ProviderErrorCode
 
 
 class FakeOnCallClient:
@@ -115,7 +115,7 @@ async def test_oncall_payload_is_structured_and_vendor_neutral(session_factory):
         run = await RcaRepository(session).get_run_by_id(run_id)
 
     payload = format_oncall_payload(alert, run.report)
-    assert payload["event_type"] == "aiops-its.rca.completed.v1"
+    assert payload["event_type"] == "k8s-incident-agent.rca.completed.v1"
     assert payload["alert"]["service"] == "checkout-api"
     assert payload["rca"]["root_causes"][0]["title"] == "DB pool exhaustion"
     assert payload["links"]["details"].endswith(f"/alerts/{alert_id}")

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from aiops_its.detection.smart.models import DataStatus
-from aiops_its.detection.smart.outlier import evaluate_outliers
+from k8s_incident_agent.detection.smart.models import DataStatus
+from k8s_incident_agent.detection.smart.outlier import evaluate_outliers
 from tests.unit.detection.smart.helpers import context, monitor, series
 
 

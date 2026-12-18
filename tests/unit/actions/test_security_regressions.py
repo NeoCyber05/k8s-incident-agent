@@ -5,23 +5,23 @@ from unittest.mock import AsyncMock
 
 import pytest
 from tests.mongo_seed import fetch, flush
-from aiops_its.platform_kernel.mongo import commit_unit
+from k8s_incident_agent.platform_kernel.mongo import commit_unit
 from pydantic import ValidationError
 
-from aiops_its.actions.domain import (
+from k8s_incident_agent.actions.domain import (
     ActionFailureCode,
     ActionProposalSource,
     ActionState,
     TargetRef,
 )
-from aiops_its.actions.executors.base import redact_executor_output
-from aiops_its.actions.policy import ActionPolicy
-from aiops_its.actions.registry import ActionNotRegistered, ScaleWorkloadArgs, build_default_action_registry
-from aiops_its.actions.repository import ActionConflictError, ActionRepository
-from aiops_its.actions.service import ActionService, PreconditionGateway
-from aiops_its.actions.worker import ActionWorker
+from k8s_incident_agent.actions.executors.base import redact_executor_output
+from k8s_incident_agent.actions.policy import ActionPolicy
+from k8s_incident_agent.actions.registry import ActionNotRegistered, ScaleWorkloadArgs, build_default_action_registry
+from k8s_incident_agent.actions.repository import ActionConflictError, ActionRepository
+from k8s_incident_agent.actions.service import ActionService, PreconditionGateway
+from k8s_incident_agent.actions.worker import ActionWorker
 
-import aiops_its.actions.models  # noqa: F401
+import k8s_incident_agent.actions.models  # noqa: F401
 
 TARGET = TargetRef(
     cluster="primary",
@@ -160,7 +160,7 @@ async def test_payload_change_and_duplicate_delivery_never_mutate(session_factor
             reason="Mitigate confirmed outage",
         )
         model = await fetch(session, 
-            __import__("aiops_its.actions.models", fromlist=["ActionRequestModel"]).ActionRequestModel,
+            __import__("k8s_incident_agent.actions.models", fromlist=["ActionRequestModel"]).ActionRequestModel,
             request.id,
         )
         assert model is not None

@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 import pytest
 
-from aiops_its.notifications.domain import (
+from k8s_incident_agent.notifications.domain import (
     NotificationAttempt,
     NotificationChannel,
     NotificationPhase,
@@ -10,8 +10,8 @@ from aiops_its.notifications.domain import (
     compute_scheduled_retry,
     telegram_retry_after,
 )
-from aiops_its.notifications.service import sanitize_error
-from aiops_its.platform_kernel.config import settings
+from k8s_incident_agent.notifications.service import sanitize_error
+from k8s_incident_agent.platform_kernel.config import settings
 
 
 @pytest.fixture

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from aiops_its.agent.gala.agentic.schemas import InvestigatorDecision
-from aiops_its.rca.providers import FakeStructuredProvider
+from k8s_incident_agent.agent.gala.agentic.schemas import InvestigatorDecision
+from k8s_incident_agent.rca.providers import FakeStructuredProvider
 
 
 async def test_fake_provider_concludes_on_focus_service() -> None:

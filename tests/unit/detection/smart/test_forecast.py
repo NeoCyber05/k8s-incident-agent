@@ -6,14 +6,14 @@ import math
 
 import pytest
 
-from aiops_its.detection.smart.forecast import (
+from k8s_incident_agent.detection.smart.forecast import (
     MAX_HINDCAST_ERROR_FLOOR_MULTIPLE,
     MIN_HINDCAST_ORIGINS,
     crossing_eta,
     evaluate_forecast,
     fit_forecast,
 )
-from aiops_its.detection.smart.models import DataStatus, EvaluationContext, Sample, Series, SeriesKey
+from k8s_incident_agent.detection.smart.models import DataStatus, EvaluationContext, Sample, Series, SeriesKey
 
 from .helpers import context, monitor
 

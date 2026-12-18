@@ -1,13 +1,14 @@
 from datetime import datetime, timezone
 
+from pymongo.errors import DuplicateKeyError
 import pytest
-from tests.mongo_seed import seed, flush
-from aiops_its.platform_kernel.mongo import commit_unit
-from sqlalchemy.exc import IntegrityError
+from tests.mongo_seed import flush
 
-from aiops_its.integrations.models import ProviderOperationModel
-from aiops_its.integrations.repository import CatalogRepository
-from aiops_its.providers import ProviderCapability, ProviderManifest
+from k8s_incident_agent import mongo_collections
+from k8s_incident_agent.integrations.documents import operation_to_document
+from k8s_incident_agent.integrations.repository import CatalogRepository
+from k8s_incident_agent.integrations.schema import PROVIDER_OPERATIONS_COLLECTION
+from k8s_incident_agent.providers import ProviderCapability, ProviderManifest
 
 
 @pytest.fixture
@@ -45,6 +46,7 @@ async def test_catalog_repository_stores_an_already_verified_manifest(integratio
 
 @pytest.mark.asyncio
 async def test_operation_idempotency_has_a_database_unique_constraint(integration_session) -> None:
+    await mongo_collections.bootstrap(integration_session)
     now = datetime.now(timezone.utc)
     common = {
         "operation_type": "INSTALL",
@@ -59,13 +61,7 @@ async def test_operation_idempotency_has_a_database_unique_constraint(integratio
         "created_at": now,
         "updated_at": now,
     }
-    await seed(integration_session, 
-        [
-            ProviderOperationModel(id="operation-1", **common),
-            ProviderOperationModel(id="operation-2", **common),
-        ]
-    )
-
-    with pytest.raises(IntegrityError):
-        await flush(integration_session)
+    await integration_session[PROVIDER_OPERATIONS_COLLECTION].insert_one(operation_to_document(id="operation-1", **common))
+    with pytest.raises(DuplicateKeyError):
+        await integration_session[PROVIDER_OPERATIONS_COLLECTION].insert_one(operation_to_document(id="operation-2", **common))
 

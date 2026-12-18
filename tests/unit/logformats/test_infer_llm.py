@@ -3,11 +3,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from aiops_its.llm.runtime import LlmConnection
-from aiops_its.logformats import infer_llm
-from aiops_its.logformats.infer_llm import LlmInferenceError, LlmOutputError, infer_with_llm
-from aiops_its.logformats.preview import shutdown_preview_pool
-from aiops_its.logformats.safety import MAX_LLM_RECORDS
+from k8s_incident_agent.llm.runtime import LlmConnection
+from k8s_incident_agent.logformats import infer_llm
+from k8s_incident_agent.logformats.infer_llm import LlmInferenceError, LlmOutputError, infer_with_llm
+from k8s_incident_agent.logformats.preview import shutdown_preview_pool
+from k8s_incident_agent.logformats.safety import MAX_LLM_RECORDS
 
 RECORDS = [f"2026-10-11 10:00:0{i} [worker-{i}] boom password=hunter2" for i in range(5)] * 3
 GOOD = {

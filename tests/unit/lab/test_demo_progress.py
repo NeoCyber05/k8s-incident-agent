@@ -2,8 +2,8 @@
 
 from datetime import datetime, timezone
 
-from aiops_its.lab.models import LabRun, LabRunState, RecoveryStatus
-from aiops_its.lab.progress import build_progress_events
+from k8s_incident_agent.lab.models import LabRun, LabRunState, RecoveryStatus
+from k8s_incident_agent.lab.progress import build_progress_events
 
 
 NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)

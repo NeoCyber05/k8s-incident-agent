@@ -73,7 +73,7 @@ def create_app(
         with tracer.start_as_current_span(
             f"{request.method} {request.url.path}", kind=SpanKind.SERVER,
             context=extract(dict(request.headers)),
-            attributes={"cloud.application": "aiops-its-local", "deployment.environment": environment,
+            attributes={"cloud.application": "k8s-incident-agent-local", "deployment.environment": environment,
                         "service.namespace": "development"},
         ) as span:
             span.set_attribute("http.method", request.method)

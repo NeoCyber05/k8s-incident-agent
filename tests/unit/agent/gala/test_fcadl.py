@@ -6,8 +6,8 @@ from datetime import datetime, timezone
 import numpy as np
 import pytest
 
-from aiops_its.agent.gala.config import GalaConfig
-from aiops_its.agent.gala.fcadl import (
+from k8s_incident_agent.agent.gala.config import GalaConfig
+from k8s_incident_agent.agent.gala.fcadl import (
     DeltaGraph,
     FcAdlLocalizer,
     ProbabilityMassError,
@@ -16,7 +16,7 @@ from aiops_its.agent.gala.fcadl import (
     random_walk_with_restart,
     series_column_key,
 )
-from aiops_its.agent.gala.models import (
+from k8s_incident_agent.agent.gala.models import (
     DependencyGraph,
     EdgeObservation,
     IncidentSnapshot,

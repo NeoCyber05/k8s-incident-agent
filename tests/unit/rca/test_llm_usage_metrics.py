@@ -2,10 +2,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from aiops_its.platform_kernel.metrics import AIOPS_REGISTRY
-from aiops_its.rca import providers
-from aiops_its.rca.providers import LiteLlmProvider
-from aiops_its.rca.schemas import RcaAnalysisResult
+from k8s_incident_agent.platform_kernel.metrics import AIOPS_REGISTRY
+from k8s_incident_agent.rca import providers
+from k8s_incident_agent.rca.providers import LiteLlmProvider
+from k8s_incident_agent.rca.schemas import RcaAnalysisResult
 
 PAYLOAD = (
     '{"summary": "s", "overall_confidence": 0.9, "root_causes": '
@@ -52,8 +52,8 @@ async def test_complete_structured_records_usage(fake_litellm):
 async def test_analyze_records_usage(fake_litellm):
     from datetime import datetime, timezone
 
-    from aiops_its.alerts.domain import AlertRecord
-    from aiops_its.rca.evidence import EvidenceBundle
+    from k8s_incident_agent.alerts.domain import AlertRecord
+    from k8s_incident_agent.rca.evidence import EvidenceBundle
 
     alert = AlertRecord.raise_alert("fp", "ITSCameraOffline", "CAM-01", "dev", "critical", datetime.now(timezone.utc))
     bundle = EvidenceBundle(alert_id=alert.id, window={"start": "2026-01-01T00:00:00+00:00", "end": "2026-01-01T00:10:00+00:00"})

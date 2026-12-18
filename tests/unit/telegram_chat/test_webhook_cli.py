@@ -4,8 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from aiops_its.apps.telegram_webhook import execute
-from aiops_its.telegram_chat.commands import TELEGRAM_COMMANDS
+from k8s_incident_agent.apps.telegram_webhook import execute
+from k8s_incident_agent.telegram_chat.commands import TELEGRAM_COMMANDS
 
 
 class FakeTelegramClient:

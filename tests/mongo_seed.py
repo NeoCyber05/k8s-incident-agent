@@ -11,12 +11,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable
 
-from aiops_its.actions import documents as action_docs
-from aiops_its.actions.models import ActionApprovalModel, ActionExecutionModel, ActionRequestModel
-from aiops_its.alerts.documents import alert_from_document, alert_to_document
-from aiops_its.alerts.persistence import AlertRecordModel
-from aiops_its.chat_sessions import documents as chat_docs
-from aiops_its.chat_sessions.persistence import (
+from k8s_incident_agent.actions import documents as action_docs
+from k8s_incident_agent.actions.models import ActionApprovalModel, ActionExecutionModel, ActionRequestModel
+from k8s_incident_agent.alerts.documents import alert_from_document, alert_to_document
+from k8s_incident_agent.alerts.persistence import AlertRecordModel
+from k8s_incident_agent.chat_sessions import documents as chat_docs
+from k8s_incident_agent.chat_sessions.persistence import (
     ChatChannelBindingModel,
     ChatMessageModel,
     ChatRunModel,
@@ -25,12 +25,12 @@ from aiops_its.chat_sessions.persistence import (
     IncidentAlertModel,
     IncidentCaseModel,
 )
-from aiops_its.lab.documents import lab_run_from_document, lab_run_to_document
-from aiops_its.lab.models import LabRunModel
-from aiops_its.notifications import documents as notification_docs
-from aiops_its.notifications.persistence import NotificationAttemptModel, NotificationThreadModel
-from aiops_its.rca.documents import document_to_rca_run, rca_run_to_document
-from aiops_its.rca.persistence import RcaRunModel
+from k8s_incident_agent.lab.documents import lab_run_from_document, lab_run_to_document
+from k8s_incident_agent.lab.models import LabRunModel
+from k8s_incident_agent.notifications import documents as notification_docs
+from k8s_incident_agent.notifications.persistence import NotificationAttemptModel, NotificationThreadModel
+from k8s_incident_agent.rca.documents import document_to_rca_run, rca_run_to_document
+from k8s_incident_agent.rca.persistence import RcaRunModel
 
 
 @dataclass(frozen=True)

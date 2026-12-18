@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from aiops_its.agent.skills.parser import parse_skill_md
+from k8s_incident_agent.agent.skills.parser import parse_skill_md
 
 
 def _write_skill(root: Path, name: str, frontmatter: str, body: str = "Follow the checklist.\n") -> Path:

@@ -3,8 +3,8 @@ import json
 from pathlib import Path
 import pytest
 
-from aiops_its.alerts.domain import AlertRecord
-from aiops_its.rca.evidence import (
+from k8s_incident_agent.alerts.domain import AlertRecord
+from k8s_incident_agent.rca.evidence import (
     EvidenceCollector,
     EvidenceItem,
     LokiEvidenceClient,
@@ -131,7 +131,7 @@ class EmptyObservabilityClient:
 @pytest.mark.asyncio
 async def test_empty_observability_results_do_not_create_evidence(monkeypatch):
     monkeypatch.setattr(
-        "aiops_its.rca.evidence.httpx.AsyncClient",
+        "k8s_incident_agent.rca.evidence.httpx.AsyncClient",
         lambda **kwargs: EmptyObservabilityClient(),
     )
     start = datetime(2026, 8, 26, 10, 0, tzinfo=timezone.utc)

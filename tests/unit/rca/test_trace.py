@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from aiops_its.rca.trace import (
+from k8s_incident_agent.rca.trace import (
     TraceEvent,
     TraceEventDraft,
     TraceEventKind,

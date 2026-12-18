@@ -1,6 +1,6 @@
 """Unit tests for deterministic alert-to-incident correlation policy."""
 
-from aiops_its.chat_sessions.correlation import CorrelationInput, IncidentCorrelationPolicy
+from k8s_incident_agent.chat_sessions.correlation import CorrelationInput, IncidentCorrelationPolicy
 import pytest
 
 

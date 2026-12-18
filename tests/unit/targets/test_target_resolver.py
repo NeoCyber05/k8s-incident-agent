@@ -6,14 +6,14 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock
 import pytest
 
-from aiops_its.targets.client import TargetRuntimeClient
-from aiops_its.targets.models import (
+from k8s_incident_agent.targets.client import TargetRuntimeClient
+from k8s_incident_agent.targets.models import (
     OperationalTargetContext,
     OperationalTargetNotFound,
     OperationalTargetSummary,
     TargetNotFoundError,
 )
-from aiops_its.targets.resolver import OperationalTargetResolver
+from k8s_incident_agent.targets.resolver import OperationalTargetResolver
 
 
 @pytest.mark.asyncio

@@ -4,15 +4,15 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from aiops_its.actions.domain import ActionState
-from aiops_its.actions.service import ActionService
-from aiops_its.agent.benchmark import (
+from k8s_incident_agent.actions.domain import ActionState
+from k8s_incident_agent.actions.service import ActionService
+from k8s_incident_agent.agent.benchmark import (
     BenchmarkAction,
     AiopsItsBenchmarkAgent,
 )
-from aiops_its.agent.benchmark.approval import WAIT_FOR_APPROVAL
+from k8s_incident_agent.agent.benchmark.approval import WAIT_FOR_APPROVAL
 
-import aiops_its.actions.models  # noqa: F401
+import k8s_incident_agent.actions.models  # noqa: F401
 
 
 @pytest.fixture

@@ -5,14 +5,14 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from aiops_its.agent.chat.schemas import ChatEventEnvelope
-from aiops_its.notifications.telegram import TelegramClient, TelegramDeliveryReceipt
-from aiops_its.telegram_chat.commands import (
+from k8s_incident_agent.agent.chat.schemas import ChatEventEnvelope
+from k8s_incident_agent.notifications.telegram import TelegramClient, TelegramDeliveryReceipt
+from k8s_incident_agent.telegram_chat.commands import (
     TELEGRAM_COMMANDS,
     matches_target_callback,
     target_callback_token,
 )
-from aiops_its.telegram_chat.delivery import TelegramTimelineDelivery, split_telegram_text
+from k8s_incident_agent.telegram_chat.delivery import TelegramTimelineDelivery, split_telegram_text
 
 
 class FakeTelegramClient:

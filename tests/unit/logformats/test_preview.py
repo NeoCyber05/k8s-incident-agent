@@ -1,15 +1,15 @@
 import pytest
 
-from aiops_its.logformats.detect import detect
-from aiops_its.logformats.preview import (
+from k8s_incident_agent.logformats.detect import detect
+from k8s_incident_agent.logformats.preview import (
     PreviewTimeoutError,
     ProfileDraft,
     build_profile,
     run_preview,
     shutdown_preview_pool,
 )
-from aiops_its.logformats.safety import UnsafeExpressionError
-from aiops_its.rca.log_profiles import LogProfileConfigurationError
+from k8s_incident_agent.logformats.safety import UnsafeExpressionError
+from k8s_incident_agent.rca.log_profiles import LogProfileConfigurationError
 
 SPRING_RECORD = "2026-10-11 10:00:01.123 ERROR 1 --- [main] Pay : failed\n\tat com.example.Pay.run(Pay.java:42)"
 

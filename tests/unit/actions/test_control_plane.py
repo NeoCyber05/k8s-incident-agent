@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 from pydantic import AnyHttpUrl
 import pytest
 
-from aiops_its.actions.control_plane import (
+from k8s_incident_agent.actions.control_plane import (
     ActionControlPlane,
     InvalidTokenError,
     ProposalExpiredError,
@@ -15,7 +15,7 @@ from aiops_its.actions.control_plane import (
     TargetGenerationMismatchError,
     TokenAlreadyUsedError,
 )
-from aiops_its.targets.models import OperationalTargetContext
+from k8s_incident_agent.targets.models import OperationalTargetContext
 
 
 @pytest.fixture

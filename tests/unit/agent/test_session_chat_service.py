@@ -7,18 +7,13 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 import pytest
 from tests.mongo_seed import flush
-from aiops_its.platform_kernel.mongo import commit_unit
-from sqlalchemy import func, select
-from sqlalchemy.pool import StaticPool
-
-from aiops_its.actions.models import ActionRequestModel
-from aiops_its.agent.chat.provider import FakeChatModelProvider
-from aiops_its.agent.chat.schemas import ChatDecision
-from aiops_its.agent.tools import ToolRegistry, ToolResult
-from aiops_its.agent.tools.actions import ProposeScaleWorkloadTool
-from aiops_its.chat_sessions import persistence as chat_session_persistence
-from aiops_its.chat_sessions.context import ResolvedSessionContext, SessionContextBuilder
-from aiops_its.chat_sessions.domain import (
+from k8s_incident_agent.agent.chat.provider import FakeChatModelProvider
+from k8s_incident_agent.agent.chat.schemas import ChatDecision
+from k8s_incident_agent.agent.tools import ToolRegistry, ToolResult
+from k8s_incident_agent.agent.tools.actions import ProposeScaleWorkloadTool
+from k8s_incident_agent.chat_sessions import persistence as chat_session_persistence
+from k8s_incident_agent.chat_sessions.context import ResolvedSessionContext, SessionContextBuilder
+from k8s_incident_agent.chat_sessions.domain import (
     ActorSource,
     ChatActor,
     ChatMessage,
@@ -27,10 +22,10 @@ from aiops_its.chat_sessions.domain import (
     ScopeType,
     SessionScope,
 )
-from aiops_its.chat_sessions.persistence import ChatSessionEventModel
-from aiops_its.chat_sessions.repository import SessionRepository
-from aiops_its.chat_sessions.service import SessionChatService
-from aiops_its.targets.models import OperationalTargetContext
+from k8s_incident_agent.chat_sessions.persistence import ChatSessionModel
+from k8s_incident_agent.chat_sessions.repository import SessionRepository
+from k8s_incident_agent.chat_sessions.service import SessionChatService
+from k8s_incident_agent.targets.models import OperationalTargetContext
 
 NOW = datetime(2026, 9, 14, 10, 0, tzinfo=timezone.utc)
 WEB_ACTOR = ChatActor(source=ActorSource.WEB, actor_id="web-operator")
@@ -75,11 +70,7 @@ class RepositoriesFixture:
 
         async def count(self, session_id: str) -> int:
             async with self.session_factory() as db:
-                return await db.scalar(
-                    select(func.count())
-                    .select_from(ChatSessionEventModel)
-                    .where(ChatSessionEventModel.session_id == session_id)
-                )
+                return await db.chat_session_events.count_documents({"session_id": session_id})
 
 
 class ActionRepositoryFixture:
@@ -88,15 +79,13 @@ class ActionRepositoryFixture:
 
     async def count(self) -> int:
         async with self.session_factory() as db:
-            return await db.scalar(select(func.count()).select_from(ActionRequestModel))
+            return await db.action_requests.count_documents({})
 
 
 @pytest.fixture
-async def session_factory(mongo_session_factory, tmp_path):
+async def session_factory(mongo_session_factory):
     assert chat_session_persistence.ChatSessionModel.__tablename__ == "chat_session"
-    db_file = tmp_path / "test_chat.db"
-    factory = mongo_session_factory
-    yield factory
+    yield mongo_session_factory
 
 
 @pytest.fixture

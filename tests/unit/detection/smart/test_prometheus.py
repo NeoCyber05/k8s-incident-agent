@@ -14,14 +14,14 @@ from urllib.parse import parse_qs, urlparse
 import httpx
 import pytest
 
-from aiops_its.detection.smart.prometheus import POLL_TIMESTAMP_METRIC, SmartSeriesReader
-from aiops_its.detection.smart.series import (
+from k8s_incident_agent.detection.smart.prometheus import POLL_TIMESTAMP_METRIC, SmartSeriesReader
+from k8s_incident_agent.detection.smart.series import (
     MAX_BATCH_SIZE,
     EntityBindingError,
     SeriesBudgetExceeded,
 )
-from aiops_its.lab.application_catalog import TelemetrySourceCatalog
-from aiops_its.telemetry.prometheus import PrometheusClientFactory
+from k8s_incident_agent.lab.application_catalog import TelemetrySourceCatalog
+from k8s_incident_agent.telemetry.prometheus import PrometheusClientFactory
 
 from .helpers import context, monitor
 
@@ -38,7 +38,7 @@ class FakeNode:
 
 
 class FakeTopology:
-    """Minimal duck-typed stand-in for aiops_its.its.topology.Topology."""
+    """Minimal duck-typed stand-in for k8s_incident_agent.its.topology.Topology."""
 
     def __init__(self, nodes_by_kind: dict[str, list[FakeNode]], source_by_node: dict[str, str]):
         self._nodes_by_kind = nodes_by_kind
@@ -362,7 +362,7 @@ async def test_invalidate_clears_cache_forcing_full_lookback_refetch():
     spec = monitor("anomaly")
 
     await reader.read(spec, context(600.0))
-    from aiops_its.detection.smart.prometheus import _series_key
+    from k8s_incident_agent.detection.smart.prometheus import _series_key
 
     reader.invalidate(_series_key(spec, "CAM-01"))
     await reader.read(spec, context(660.0))

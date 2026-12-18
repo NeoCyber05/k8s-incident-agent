@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from aiops_its.platform_kernel.config import Settings
+from k8s_incident_agent.platform_kernel.config import Settings
 
 
 def test_telegram_allowlists_accept_numeric_ids_and_reject_invalid_entries():

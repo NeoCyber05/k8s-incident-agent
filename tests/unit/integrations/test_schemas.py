@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from aiops_its.integrations.schemas import (
+from k8s_incident_agent.integrations.schemas import (
     ConnectionCreateRequest,
     ConnectionUpdateRequest,
     InstallOperationRequest,

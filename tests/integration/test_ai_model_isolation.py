@@ -5,11 +5,11 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from uuid import uuid4
 
-from aiops_its.agent.chat.provider import LiteLlmChatProvider
-from aiops_its.llm.contracts import LlmExecutionSnapshot, ResolvedLlm
-from aiops_its.llm.runtime import LlmConnection
-from aiops_its.rca.providers import LiteLlmProvider
-import aiops_its.agent.chat.provider as chat_provider_module
+from k8s_incident_agent.agent.chat.provider import LiteLlmChatProvider
+from k8s_incident_agent.llm.contracts import LlmExecutionSnapshot, ResolvedLlm
+from k8s_incident_agent.llm.runtime import LlmConnection
+from k8s_incident_agent.rca.providers import LiteLlmProvider
+import k8s_incident_agent.agent.chat.provider as chat_provider_module
 
 
 def resolved(provider: str, name: str, model: str, key: str, purpose: str) -> ResolvedLlm:

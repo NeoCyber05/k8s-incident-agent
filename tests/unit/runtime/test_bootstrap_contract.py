@@ -3,7 +3,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 BOOTSTRAP_SCRIPT = REPO_ROOT / "scripts" / "bootstrap-aiopslab-kind.ps1"
-START_SCRIPT = REPO_ROOT / "scripts" / "start-aiops-its.ps1"
+START_SCRIPT = REPO_ROOT / "scripts" / "start-k8s-incident-agent.ps1"
 VERIFY_FLEET_SCRIPT = REPO_ROOT / "scripts" / "verify-aiopslab-fleet.ps1"
 INSTALL_OBS_SCRIPT = REPO_ROOT / "scripts" / "install-aiopslab-observation.ps1"
 

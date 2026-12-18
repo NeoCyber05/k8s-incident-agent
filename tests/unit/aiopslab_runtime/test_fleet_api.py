@@ -1,7 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from aiops_its.aiopslab_runtime.app import create_app
+from k8s_incident_agent.aiopslab_runtime.app import create_app
 
 
 @pytest.fixture

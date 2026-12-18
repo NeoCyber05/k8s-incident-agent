@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 import pytest
 
-from aiops_its.mongo_collections import all_collection_specs, bootstrap
+from k8s_incident_agent.mongo_collections import all_collection_specs, bootstrap
 
 
 def _extract_field_names(keys: tuple) -> list[str]:

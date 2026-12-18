@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from aiops_its.agent.skills.activation import build_chat_skill_runtime
+from k8s_incident_agent.agent.skills.activation import build_chat_skill_runtime
 
 
 class EmptyRegistry:

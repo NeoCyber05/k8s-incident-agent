@@ -5,10 +5,10 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import pytest
 from tests.mongo_seed import seed, fetch, flush
-from aiops_its.platform_kernel.mongo import commit_unit
+from k8s_incident_agent.platform_kernel.mongo import commit_unit
 
-from aiops_its.chat_sessions import persistence as chat_session_persistence
-from aiops_its.chat_sessions.domain import (
+from k8s_incident_agent.chat_sessions import persistence as chat_session_persistence
+from k8s_incident_agent.chat_sessions.domain import (
     ActorSource,
     BindingKind,
     ChatActor,
@@ -18,7 +18,7 @@ from aiops_its.chat_sessions.domain import (
     SessionScope,
     SessionStatus,
 )
-from aiops_its.chat_sessions.repository import (
+from k8s_incident_agent.chat_sessions.repository import (
     SessionBusyError,
     SessionClosedError,
     SessionNotFoundError,
@@ -228,10 +228,10 @@ async def test_incident_operational_activity_lifecycle(session_factory):
 
     # 1. Open incident at t0
     async with session_factory() as db:
-        from aiops_its.alerts.domain import AlertRecord
-        from aiops_its.alerts.persistence import AlertRecordModel
-        from aiops_its.chat_sessions.domain import IncidentStatus
-        from aiops_its.chat_sessions.repository import IncidentRepository
+        from k8s_incident_agent.alerts.domain import AlertRecord
+        from k8s_incident_agent.alerts.persistence import AlertRecordModel
+        from k8s_incident_agent.chat_sessions.domain import IncidentStatus
+        from k8s_incident_agent.chat_sessions.repository import IncidentRepository
 
         alert1 = AlertRecord.raise_alert(
             fingerprint="fp-test-1",

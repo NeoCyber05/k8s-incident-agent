@@ -4,12 +4,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from aiops_its.agent.chat.graph import run_chat_graph
-from aiops_its.agent.chat.provider import FakeChatModelProvider, LiteLlmChatProvider
-from aiops_its.agent.chat.schemas import ChatDecision, ChatToolCall
-from aiops_its.agent.chat.service import SequencedEventSink
-from aiops_its.agent.tools import ToolResult
-import aiops_its.agent.chat.graph as chat_graph
+from k8s_incident_agent.agent.chat.graph import run_chat_graph
+from k8s_incident_agent.agent.chat.provider import FakeChatModelProvider, LiteLlmChatProvider
+from k8s_incident_agent.agent.chat.schemas import ChatDecision, ChatToolCall
+from k8s_incident_agent.agent.chat.service import SequencedEventSink
+from k8s_incident_agent.agent.tools import ToolResult
+import k8s_incident_agent.agent.chat.graph as chat_graph
 
 
 class RecordingSink:
@@ -334,7 +334,7 @@ async def test_litellm_provider_requires_a_native_tool_for_grounded_turn(monkeyp
             ]
         )
 
-    monkeypatch.setattr("aiops_its.agent.chat.provider.litellm.acompletion", fake_completion)
+    monkeypatch.setattr("k8s_incident_agent.agent.chat.provider.litellm.acompletion", fake_completion)
     provider = LiteLlmChatProvider(model="test/model", api_key="test-key")
 
     decision = await provider.decide(
@@ -357,7 +357,7 @@ async def test_litellm_provider_uses_injected_system_prompt(monkeypatch):
             choices=[SimpleNamespace(message=SimpleNamespace(content='{"kind":"respond","message":"ok","tool_calls":[]}', tool_calls=None))]
         )
 
-    monkeypatch.setattr("aiops_its.agent.chat.provider.litellm.acompletion", fake_completion)
+    monkeypatch.setattr("k8s_incident_agent.agent.chat.provider.litellm.acompletion", fake_completion)
     provider = LiteLlmChatProvider(model="test/model", api_key="test-key")
     await provider.decide(
         [{"role": "user", "content": "Xin chào"}],

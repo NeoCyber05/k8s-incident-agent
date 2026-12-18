@@ -5,27 +5,27 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock
 
-import aiops_its.actions.models
-import aiops_its.chat_sessions.persistence
-import aiops_its.telegram_chat.action_models  # noqa: F401
+import k8s_incident_agent.actions.models
+import k8s_incident_agent.chat_sessions.persistence
+import k8s_incident_agent.telegram_chat.action_models  # noqa: F401
 import pytest
 from tests.mongo_seed import flush
-from aiops_its.platform_kernel.mongo import commit_unit
-from aiops_its.actions.domain import (
+from k8s_incident_agent.platform_kernel.mongo import commit_unit
+from k8s_incident_agent.actions.domain import (
     ActionProposalSource,
     ActionRequest,
     ActionRisk,
     ActionState,
     TargetRef,
 )
-from aiops_its.actions.executors.base import ExecutorResult
-from aiops_its.actions.repository import ActionRepository
-from aiops_its.actions.service import ActionService, PreconditionGateway
-from aiops_its.actions.worker import ActionWorker
-from aiops_its.notifications.telegram import TelegramClient, TelegramDeliveryReceipt
-from aiops_its.telegram_chat.action_integration import TelegramActionTransitionRecorder
-from aiops_its.telegram_chat.action_repository import TelegramActionCardRepository
-from aiops_its.telegram_chat.action_worker import TelegramActionCardWorker
+from k8s_incident_agent.actions.executors.base import ExecutorResult
+from k8s_incident_agent.actions.repository import ActionRepository
+from k8s_incident_agent.actions.service import ActionService, PreconditionGateway
+from k8s_incident_agent.actions.worker import ActionWorker
+from k8s_incident_agent.notifications.telegram import TelegramClient, TelegramDeliveryReceipt
+from k8s_incident_agent.telegram_chat.action_integration import TelegramActionTransitionRecorder
+from k8s_incident_agent.telegram_chat.action_repository import TelegramActionCardRepository
+from k8s_incident_agent.telegram_chat.action_worker import TelegramActionCardWorker
 
 FIXED_NOW = datetime.now(timezone.utc)
 CHAT_ID = 2001

@@ -2,7 +2,7 @@ import sys
 
 import pytest
 
-from aiops_its.agent.benchmark.runner import run_problem
+from k8s_incident_agent.agent.benchmark.runner import run_problem
 
 
 class RecordingRuntime:

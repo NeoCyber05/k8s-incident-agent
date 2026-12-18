@@ -22,16 +22,17 @@ from typing import Any
 from unittest.mock import AsyncMock
 import uuid
 import pytest
+pytest.importorskip("sqlalchemy")
 from tests.mongo_seed import seed, fetch, flush
-from aiops_its.platform_kernel.mongo import commit_unit
+from k8s_incident_agent.platform_kernel.mongo import commit_unit
 from sqlalchemy import func, select
 
-import aiops_its.actions.models  # noqa: F401
-import aiops_its.chat_sessions.persistence  # noqa: F401
-import aiops_its.telegram_chat.action_models  # noqa: F401
-import aiops_its.telegram_chat.persistence  # noqa: F401
+import k8s_incident_agent.actions.models  # noqa: F401
+import k8s_incident_agent.chat_sessions.persistence  # noqa: F401
+import k8s_incident_agent.telegram_chat.action_models  # noqa: F401
+import k8s_incident_agent.telegram_chat.persistence  # noqa: F401
 
-from aiops_its.actions.domain import (
+from k8s_incident_agent.actions.domain import (
     ActionFailureCode,
     ActionProposalSource,
     ActionRequest,
@@ -39,47 +40,47 @@ from aiops_its.actions.domain import (
     TargetRef,
     canonical_fingerprint,
 )
-from aiops_its.actions.models import ActionRequestModel
-from aiops_its.actions.repository import ActionConflictError, ActionRepository
-from aiops_its.actions.service import ActionService, PreconditionGateway
-from aiops_its.actions.worker import ActionWorker
-from aiops_its.chat_sessions.domain import (
+from k8s_incident_agent.actions.models import ActionRequestModel
+from k8s_incident_agent.actions.repository import ActionConflictError, ActionRepository
+from k8s_incident_agent.actions.service import ActionService, PreconditionGateway
+from k8s_incident_agent.actions.worker import ActionWorker
+from k8s_incident_agent.chat_sessions.domain import (
     BindingKind,
     IncidentStatus,
     ScopeType,
     SessionKind,
     SessionStatus,
 )
-from aiops_its.chat_sessions.persistence import (
+from k8s_incident_agent.chat_sessions.persistence import (
     ChatChannelBindingModel,
     ChatSessionModel,
     IncidentCaseModel,
 )
-from aiops_its.notifications.telegram import TelegramDeliveryReceipt
-from aiops_its.platform_kernel.config import settings
-from aiops_its.telegram_chat.action_integration import (
+from k8s_incident_agent.notifications.telegram import TelegramDeliveryReceipt
+from k8s_incident_agent.platform_kernel.config import settings
+from k8s_incident_agent.telegram_chat.action_integration import (
     TelegramActionTransitionRecorder,
     build_runtime_action_service,
 )
-from aiops_its.telegram_chat.action_models import (
+from k8s_incident_agent.telegram_chat.action_models import (
     CallbackIntent,
     TelegramActionCallbackModel,
     TelegramActionCardModel,
 )
-from aiops_its.telegram_chat.action_repository import (
+from k8s_incident_agent.telegram_chat.action_repository import (
     CallbackConsumed,
     CallbackExpired,
     TelegramActionCardRepository,
 )
-from aiops_its.telegram_chat.action_service import TelegramActionDecisionService
-from aiops_its.telegram_chat.authorization import TelegramOperatorAuthorizer
-from aiops_its.telegram_chat.persistence import (
+from k8s_incident_agent.telegram_chat.action_service import TelegramActionDecisionService
+from k8s_incident_agent.telegram_chat.authorization import TelegramOperatorAuthorizer
+from k8s_incident_agent.telegram_chat.persistence import (
     TelegramChatTargetModel,
     TelegramChatUpdateModel,
 )
-from aiops_its.telegram_chat.repository import TelegramChatRepository
-from aiops_its.telegram_chat.schemas import TelegramInboundMessage, TelegramUpdateState
-from aiops_its.telegram_chat.worker import TelegramChatWorker
+from k8s_incident_agent.telegram_chat.repository import TelegramChatRepository
+from k8s_incident_agent.telegram_chat.schemas import TelegramInboundMessage, TelegramUpdateState
+from k8s_incident_agent.telegram_chat.worker import TelegramChatWorker
 
 UTC_NOW = datetime(2026, 9, 22, 10, 0, 0, tzinfo=timezone.utc)
 CHAT_ID = 2001

@@ -5,17 +5,17 @@ import pytest
 
 @pytest.mark.asyncio
 async def test_singleflight_cache_and_focus_does_not_change_provider_query():
-    from aiops_its.cloud_topology.catalog import load_cloud_catalog
-    from aiops_its.cloud_topology.models import ProviderBatch,SourceStatus
-    from aiops_its.cloud_topology.service import CloudTopologyService
-    c=load_cloud_catalog(); s=c.resolve_scope('aiops-its-local','development','development'); now=datetime.now(timezone.utc)
+    from k8s_incident_agent.cloud_topology.catalog import load_cloud_catalog
+    from k8s_incident_agent.cloud_topology.models import ProviderBatch,SourceStatus
+    from k8s_incident_agent.cloud_topology.service import CloudTopologyService
+    c=load_cloud_catalog(); s=c.resolve_scope('k8s-incident-agent-local','development','development'); now=datetime.now(timezone.utc)
     class P:
         name='test'; calls=0
         async def collect(self,*args):
             self.calls+=1; await asyncio.sleep(.01)
             return ProviderBatch((),(),SourceStatus('test','available',observed_at=now))
     p=P(); service=CloudTopologyService(c,[p],None,lambda:now)
-    one,two=await asyncio.gather(service.snapshot(s,300,'sample-service'),service.snapshot(s,300,'aiops-its-api'))
+    one,two=await asyncio.gather(service.snapshot(s,300,'sample-service'),service.snapshot(s,300,'k8s-incident-agent-api'))
     assert p.calls==1
     assert one.impact.focus != two.impact.focus
     assert one.topology_revision==two.topology_revision
@@ -24,11 +24,11 @@ async def test_singleflight_cache_and_focus_does_not_change_provider_query():
 
 @pytest.mark.asyncio
 async def test_failed_refresh_marks_old_evidence_stale():
-    from aiops_its.cloud_topology.catalog import load_cloud_catalog
-    from aiops_its.cloud_topology.models import ProviderBatch,SourceStatus,MetricValue
-    from aiops_its.cloud_topology.service import CloudTopologyService
+    from k8s_incident_agent.cloud_topology.catalog import load_cloud_catalog
+    from k8s_incident_agent.cloud_topology.models import ProviderBatch,SourceStatus,MetricValue
+    from k8s_incident_agent.cloud_topology.service import CloudTopologyService
     from dataclasses import replace
-    c=load_cloud_catalog(); s=c.resolve_scope('aiops-its-local','development','development'); clock=[datetime.now(timezone.utc)]
+    c=load_cloud_catalog(); s=c.resolve_scope('k8s-incident-agent-local','development','development'); clock=[datetime.now(timezone.utc)]
     class P:
         name='test'; fail=False
         async def collect(self,*args):

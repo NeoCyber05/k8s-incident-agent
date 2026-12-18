@@ -1,15 +1,15 @@
 import pytest
 
-from aiops_its import mongo_collections
-from aiops_its.logformats.store import (
+from k8s_incident_agent import mongo_collections
+from k8s_incident_agent.logformats.store import (
     LOG_PROFILES_COLLECTION,
     LogProfileConflictError,
     LogProfileNotFoundError,
     LogProfileStore,
     log_profiles_collection_spec,
 )
-from aiops_its.platform_kernel.mongo_schema import ensure_schema
-from aiops_its.rca.log_profiles import profile_from_mapping
+from k8s_incident_agent.platform_kernel.mongo_schema import ensure_schema
+from k8s_incident_agent.rca.log_profiles import profile_from_mapping
 
 TEMPLATES = {"error_logs": '{service="{service}", log_type="{log_type}"} | regexp `^(?P<level>[A-Z]+) (?P<message>.*)$`'}
 

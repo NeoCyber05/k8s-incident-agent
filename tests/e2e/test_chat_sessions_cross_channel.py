@@ -17,9 +17,9 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from aiops_its.agent.chat.schemas import ChatEventEnvelope
-from aiops_its.alerts.domain import AlertRecord, AlertStatus
-from aiops_its.chat_sessions.domain import (
+from k8s_incident_agent.agent.chat.schemas import ChatEventEnvelope
+from k8s_incident_agent.alerts.domain import AlertRecord, AlertStatus
+from k8s_incident_agent.chat_sessions.domain import (
     ActorSource,
     BindingKind,
     ChatActor,
@@ -34,28 +34,28 @@ from aiops_its.chat_sessions.domain import (
     TitleSource,
     TitleState,
 )
-from aiops_its.chat_sessions.persistence import (
+from k8s_incident_agent.chat_sessions.persistence import (
     ChatChannelBindingModel,
     ChatMessageModel,
     ChatSessionEventModel,
     ChatSessionModel,
     IncidentCaseModel,
 )
-from aiops_its.chat_sessions.repository import (
+from k8s_incident_agent.chat_sessions.repository import (
     IncidentRepository,
     SessionClosedError,
     SessionRepository,
 )
-from aiops_its.chat_sessions.service import PreparedChatRun, SessionChatService
-from aiops_its.chat_sessions.worker import ChatSessionMaintenanceWorker, fallback_title
-from aiops_its.notifications.telegram import TelegramDeliveryReceipt
-from aiops_its.platform_kernel.database import Base
-from aiops_its.telegram_chat.repository import TelegramChatRepository
-from aiops_its.telegram_chat.schemas import TelegramInboundUpdate, TelegramUpdateState
-from aiops_its.telegram_chat.worker import TelegramChatWorker
+from k8s_incident_agent.chat_sessions.service import PreparedChatRun, SessionChatService
+from k8s_incident_agent.chat_sessions.worker import ChatSessionMaintenanceWorker, fallback_title
+from k8s_incident_agent.notifications.telegram import TelegramDeliveryReceipt
+from k8s_incident_agent.platform_kernel.database import Base
+from k8s_incident_agent.telegram_chat.repository import TelegramChatRepository
+from k8s_incident_agent.telegram_chat.schemas import TelegramInboundUpdate, TelegramUpdateState
+from k8s_incident_agent.telegram_chat.worker import TelegramChatWorker
 
-import aiops_its.actions.models  # noqa: F401
-import aiops_its.telegram_chat.action_models  # noqa: F401
+import k8s_incident_agent.actions.models  # noqa: F401
+import k8s_incident_agent.telegram_chat.action_models  # noqa: F401
 
 
 class FakeTelegramClient:

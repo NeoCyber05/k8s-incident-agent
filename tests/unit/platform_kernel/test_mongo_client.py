@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from aiops_its.platform_kernel import mongo
-from aiops_its.platform_kernel.config import settings
+from k8s_incident_agent.platform_kernel import mongo
+from k8s_incident_agent.platform_kernel.config import settings
 
 
 async def test_database_uses_configured_name_and_shared_client(monkeypatch):

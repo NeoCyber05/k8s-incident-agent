@@ -4,9 +4,9 @@ import asyncio
 from datetime import datetime, timezone
 import pytest
 
-from aiops_its.bff.sse import MongoLiveEventRelay, SSEBroadcaster
-from aiops_its.platform_kernel.live_events import publish_live_event
-from aiops_its.platform_kernel.mongo_transactions import run_transaction
+from k8s_incident_agent.bff.sse import MongoLiveEventRelay, SSEBroadcaster
+from k8s_incident_agent.platform_kernel.live_events import publish_live_event
+from k8s_incident_agent.platform_kernel.mongo_transactions import run_transaction
 
 
 @pytest.mark.mongo

@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from aiops_its.alerts.domain import (
+from k8s_incident_agent.alerts.domain import (
     AlertRecord,
     AlertStatus,
     compute_alert_content_hash,

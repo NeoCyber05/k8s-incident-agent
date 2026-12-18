@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 
-from aiops_its.agent.incident.input_policy import InvestigationInputPolicy
-from aiops_its.alerts.domain import AlertRecord, AlertStatus
+from k8s_incident_agent.agent.incident.input_policy import InvestigationInputPolicy
+from k8s_incident_agent.alerts.domain import AlertRecord, AlertStatus
 
 
 def _alert() -> AlertRecord:

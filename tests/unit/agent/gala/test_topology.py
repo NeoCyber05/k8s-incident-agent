@@ -6,15 +6,15 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from aiops_its.agent.gala.config import GalaConfig
-from aiops_its.agent.gala.models import (
+from k8s_incident_agent.agent.gala.config import GalaConfig
+from k8s_incident_agent.agent.gala.models import (
     DependencyGraph,
     EdgeObservation,
     IncidentSnapshot,
     ServiceKey,
     TraceSpan,
 )
-from aiops_its.agent.gala.topology import (
+from k8s_incident_agent.agent.gala.topology import (
     TopologyBuilder,
     blast_radius,
     cause_neighbors,

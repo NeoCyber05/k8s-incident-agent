@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 import uuid
 import pytest
 
-from aiops_its.actions.documents import (
+from k8s_incident_agent.actions.documents import (
     action_approval_to_document,
     action_audit_to_document,
     action_execution_to_document,
@@ -13,7 +13,7 @@ from aiops_its.actions.documents import (
     document_to_action_execution,
     document_to_action_request,
 )
-from aiops_its.actions.domain import (
+from k8s_incident_agent.actions.domain import (
     ActionApproval,
     ActionExecution,
     ActionFailureCode,

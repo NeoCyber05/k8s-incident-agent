@@ -2,8 +2,8 @@ from datetime import datetime, timezone
 import pytest
 import httpx
 
-from aiops_its.alerts.domain import AlertRecord
-from aiops_its.rca.evidence import EvidenceCollector, LokiEvidenceClient, PrometheusEvidenceClient
+from k8s_incident_agent.alerts.domain import AlertRecord
+from k8s_incident_agent.rca.evidence import EvidenceCollector, LokiEvidenceClient, PrometheusEvidenceClient
 
 
 @pytest.mark.asyncio

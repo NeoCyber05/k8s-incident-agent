@@ -4,8 +4,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from aiops_its.apps.api import create_app
-from aiops_its.platform_kernel.config import settings
+from k8s_incident_agent.apps.api import create_app
+from k8s_incident_agent.platform_kernel.config import settings
 
 
 @pytest.fixture

@@ -6,10 +6,10 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from aiops_its.llm.connections import LlmConnectionCreate
-from aiops_its.llm.contracts import LlmExecutionSnapshot
-from aiops_its.llm.runtime import LlmConnection
-from aiops_its.llm.service import list_remote_models, probe_connection
+from k8s_incident_agent.llm.connections import LlmConnectionCreate
+from k8s_incident_agent.llm.contracts import LlmExecutionSnapshot
+from k8s_incident_agent.llm.runtime import LlmConnection
+from k8s_incident_agent.llm.service import list_remote_models, probe_connection
 
 BASE_URL = "https://openrouter.ai/api/v1"
 
@@ -58,7 +58,7 @@ async def test_openrouter_discovery_uses_catalog_names_and_excludes_non_text_mod
             {"id": "vendor/embedding", "architecture": {"output_modalities": ["embeddings"]}},
         ]})
 
-    monkeypatch.setattr("aiops_its.llm.service.httpx.AsyncClient", lambda **kwargs: async_client(
+    monkeypatch.setattr("k8s_incident_agent.llm.service.httpx.AsyncClient", lambda **kwargs: async_client(
         **kwargs, transport=httpx.MockTransport(handler)))
     models = await list_remote_models(connection())
     assert [(m.id, m.name, m.vendor) for m in models] == [
@@ -73,17 +73,17 @@ async def test_openrouter_probe_sends_to_router_and_retains_requested_model(monk
         assert kwargs["base_url"] == BASE_URL
         return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="pong"))])
 
-    monkeypatch.setattr("aiops_its.llm.service.litellm.acompletion", complete)
+    monkeypatch.setattr("k8s_incident_agent.llm.service.litellm.acompletion", complete)
     result = await probe_connection(connection("openai/gpt-4o-mini"))
     assert result.ok and result.reply == "pong" and result.model == "openai/gpt-4o-mini"
 
 
 async def test_mongo_schema_reconciles_existing_provider_validator(mongo_db, monkeypatch):
     from pymongo.errors import WriteError
-    from aiops_its.llm.connections import LlmConnectionsService
-    from aiops_its.llm.schema import collection_specs
-    from aiops_its.platform_kernel.config import settings
-    from aiops_its.platform_kernel.mongo_schema import ensure_schema
+    from k8s_incident_agent.llm.connections import LlmConnectionsService
+    from k8s_incident_agent.llm.schema import collection_specs
+    from k8s_incident_agent.platform_kernel.config import settings
+    from k8s_incident_agent.platform_kernel.mongo_schema import ensure_schema
 
     monkeypatch.setattr(settings, "LLM_SECRET_KEY", "")
     spec = next(item for item in collection_specs() if item.name == "llm_connections")

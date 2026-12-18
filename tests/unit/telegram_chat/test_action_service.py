@@ -6,40 +6,40 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 import pytest
 from tests.mongo_seed import flush
-from aiops_its.platform_kernel.mongo import commit_unit
+from k8s_incident_agent.platform_kernel.mongo import commit_unit
 
-from aiops_its.actions.domain import (
+from k8s_incident_agent.actions.domain import (
     ActionProposalSource,
     ActionRequest,
     ActionRisk,
     ActionState,
     TargetRef,
 )
-from aiops_its.actions.repository import ActionRepository
-from aiops_its.notifications.telegram import TelegramDeliveryReceipt
-from aiops_its.telegram_chat.action_models import (
+from k8s_incident_agent.actions.repository import ActionRepository
+from k8s_incident_agent.notifications.telegram import TelegramDeliveryReceipt
+from k8s_incident_agent.telegram_chat.action_models import (
     CallbackIntent,
     TelegramActionCardModel,
     TelegramActionCallbackModel,
 )
-from aiops_its.telegram_chat.action_repository import (
+from k8s_incident_agent.telegram_chat.action_repository import (
     CallbackConsumed,
     TelegramActionCardRepository,
 )
-from aiops_its.telegram_chat.authorization import TelegramOperatorAuthorizer
-from aiops_its.telegram_chat.persistence import TelegramChatUpdateModel
-from aiops_its.telegram_chat.schemas import TelegramUpdateState
+from k8s_incident_agent.telegram_chat.authorization import TelegramOperatorAuthorizer
+from k8s_incident_agent.telegram_chat.persistence import TelegramChatUpdateModel
+from k8s_incident_agent.telegram_chat.schemas import TelegramUpdateState
 
 # Import TelegramActionDecisionService (will fail in Step 2 before implementation)
 try:
-    from aiops_its.telegram_chat.action_service import TelegramActionDecisionService
+    from k8s_incident_agent.telegram_chat.action_service import TelegramActionDecisionService
 except ImportError:
     TelegramActionDecisionService = None  # type: ignore
 
-import aiops_its.actions.models  # noqa: F401
-import aiops_its.chat_sessions.persistence  # noqa: F401
-import aiops_its.telegram_chat.action_models  # noqa: F401
-import aiops_its.telegram_chat.persistence  # noqa: F401
+import k8s_incident_agent.actions.models  # noqa: F401
+import k8s_incident_agent.chat_sessions.persistence  # noqa: F401
+import k8s_incident_agent.telegram_chat.action_models  # noqa: F401
+import k8s_incident_agent.telegram_chat.persistence  # noqa: F401
 
 UTC_NOW = datetime.now(timezone.utc)
 TARGET = TargetRef(

@@ -1,6 +1,6 @@
 import json
 from pathlib import Path
-from aiops_its.alerts.service import normalize_alertmanager_item
+from k8s_incident_agent.alerts.service import normalize_alertmanager_item
 
 
 def test_normalize_valid_alertmanager_item():

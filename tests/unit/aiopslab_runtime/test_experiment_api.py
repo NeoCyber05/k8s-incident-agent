@@ -5,9 +5,9 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from aiops_its.aiopslab_runtime.app import create_app
-from aiops_its.aiopslab_runtime.experiment_manager import ExperimentManager
-from aiops_its.aiopslab_runtime.session_store import SessionReceiptStore
+from k8s_incident_agent.aiopslab_runtime.app import create_app
+from k8s_incident_agent.aiopslab_runtime.experiment_manager import ExperimentManager
+from k8s_incident_agent.aiopslab_runtime.session_store import SessionReceiptStore
 
 
 class DummyFleet:

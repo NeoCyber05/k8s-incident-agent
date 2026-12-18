@@ -1,9 +1,9 @@
 import httpx
 import pytest
 
-from aiops_its.apps.api import create_app
-from aiops_its.platform_kernel.config import settings
-from aiops_its.lab.runtime_client import AIOpsLabRuntimeClient, AIOpsLabRuntimeError
+from k8s_incident_agent.apps.api import create_app
+from k8s_incident_agent.platform_kernel.config import settings
+from k8s_incident_agent.lab.runtime_client import AIOpsLabRuntimeClient, AIOpsLabRuntimeError
 
 
 @pytest.fixture

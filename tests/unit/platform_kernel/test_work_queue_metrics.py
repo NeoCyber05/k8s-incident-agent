@@ -4,8 +4,8 @@ import pytest
 from pydantic import ValidationError
 from prometheus_client import generate_latest
 
-from aiops_its.platform_kernel.config import Settings
-from aiops_its.platform_kernel.metrics import (
+from k8s_incident_agent.platform_kernel.config import Settings
+from k8s_incident_agent.platform_kernel.metrics import (
     AIOPS_REGISTRY,
     ALLOWED_WORK_QUEUE_LABEL_NAMES,
     FORBIDDEN_WORK_QUEUE_LABEL_NAMES,
@@ -17,7 +17,7 @@ from aiops_its.platform_kernel.metrics import (
     aiops_work_recovered_total,
     aiops_work_wake_total,
 )
-from aiops_its.platform_kernel.observability import JSONLogFormatter, redact_diagnostics
+from k8s_incident_agent.platform_kernel.observability import JSONLogFormatter, redact_diagnostics
 
 
 WORK_QUEUE_METRICS = [
@@ -110,10 +110,10 @@ def test_record_metrics_and_verify_prometheus_exposition():
 
 def test_redact_diagnostics_sanitizes_credentials_and_tokens():
     """Verify diagnostic string redactor removes sensitive credentials."""
-    raw_dsn = "postgresql+asyncpg://aiops_its:super_secret_pw@db.prod.internal:5432/aiops_its"
+    raw_dsn = "postgresql+asyncpg://k8s_incident_agent:super_secret_pw@db.prod.internal:5432/k8s_incident_agent"
     redacted_dsn = redact_diagnostics(raw_dsn)
     assert "super_secret_pw" not in redacted_dsn
-    assert "://aiops_its:[REDACTED]@db.prod.internal:5432/aiops_its" in redacted_dsn
+    assert "://k8s_incident_agent:[REDACTED]@db.prod.internal:5432/k8s_incident_agent" in redacted_dsn
 
     raw_telegram = "https://api.telegram.org/bot123456789:ABCdefGHIjklMNOpqrsTUVwxyz/sendMessage"
     redacted_telegram = redact_diagnostics(raw_telegram)
@@ -130,7 +130,7 @@ def test_json_log_formatter_structured_fields_and_redaction():
     """Verify JSONLogFormatter serializes queue metadata attributes and redacts exceptions."""
     formatter = JSONLogFormatter(service_name="test-worker")
     record = logging.LogRecord(
-        name="aiops_its.test",
+        name="k8s_incident_agent.test",
         level=logging.INFO,
         pathname=__file__,
         lineno=10,
@@ -164,7 +164,7 @@ def test_json_log_formatter_structured_fields_and_redaction():
     except Exception:
         import sys
         record_with_exc = logging.LogRecord(
-            name="aiops_its.test",
+            name="k8s_incident_agent.test",
             level=logging.ERROR,
             pathname=__file__,
             lineno=20,
@@ -195,9 +195,9 @@ def test_config_metrics_ports_validation():
 @pytest.mark.asyncio
 async def test_worker_wake_metrics_recording():
     """Verify that _wait_for_wake records woken, timeout, and reconnect metrics."""
-    from aiops_its.apps.rca_worker import RcaWorker, start_metrics_server as rca_start_metrics
-    from aiops_its.apps.notification_worker import NotificationWorker, start_metrics_server as notif_start_metrics
-    from aiops_its.platform_kernel.work_wake import WorkKind
+    from k8s_incident_agent.apps.rca_worker import RcaWorker, start_metrics_server as rca_start_metrics
+    from k8s_incident_agent.apps.notification_worker import NotificationWorker, start_metrics_server as notif_start_metrics
+    from k8s_incident_agent.platform_kernel.work_wake import WorkKind
 
     class MockListener:
         def __init__(self, return_values):

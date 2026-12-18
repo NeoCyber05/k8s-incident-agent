@@ -8,16 +8,16 @@ from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 import pytest
 
-from aiops_its import mongo_collections
-from aiops_its.platform_kernel.errors import AuthenticationError
-from aiops_its.logformats import api as log_api
-from aiops_its.logformats import registry as registry_module
-from aiops_its.logformats.infer_llm import LlmInferenceError
-from aiops_its.logformats.preview import shutdown_preview_pool
-from aiops_its.logformats.registry import RegistryHolder
-from aiops_its.logformats.safety import RateLimiter
-from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.mongo import create_client, get_mongo_database
+from k8s_incident_agent import mongo_collections
+from k8s_incident_agent.platform_kernel.errors import AuthenticationError
+from k8s_incident_agent.logformats import api as log_api
+from k8s_incident_agent.logformats import registry as registry_module
+from k8s_incident_agent.logformats.infer_llm import LlmInferenceError
+from k8s_incident_agent.logformats.preview import shutdown_preview_pool
+from k8s_incident_agent.logformats.registry import RegistryHolder
+from k8s_incident_agent.logformats.safety import RateLimiter
+from k8s_incident_agent.platform_kernel.config import settings
+from k8s_incident_agent.platform_kernel.mongo import create_client, get_mongo_database
 from tests.conftest import DEFAULT_TEST_URI
 
 TOKEN = "log-formats-test-token"

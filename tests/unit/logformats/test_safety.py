@@ -1,6 +1,6 @@
 import pytest
 
-from aiops_its.logformats.safety import (
+from k8s_incident_agent.logformats.safety import (
     MAX_EXPRESSION_CHARS,
     MAX_RECORD_BYTES,
     MAX_RECORDS,

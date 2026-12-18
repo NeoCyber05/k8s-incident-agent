@@ -1,13 +1,14 @@
 from datetime import datetime, timezone
 import pytest
+pytest.importorskip("sqlalchemy")
 from tests.mongo_seed import seed, flush
-from aiops_its.platform_kernel.mongo import commit_unit
+from k8s_incident_agent.platform_kernel.mongo import commit_unit
 from sqlalchemy import select
 
-from aiops_its.apps.outbox_relay import OutboxRelayWorker
-from aiops_its.platform_kernel.database import OutboxEventModel
-from aiops_its.platform_kernel.events import EventEnvelope
-from aiops_its.platform_kernel.messaging import OutboxRepository
+from k8s_incident_agent.apps.outbox_relay import OutboxRelayWorker
+from k8s_incident_agent.platform_kernel.database import OutboxEventModel
+from k8s_incident_agent.platform_kernel.events import EventEnvelope
+from k8s_incident_agent.platform_kernel.messaging import OutboxRepository
 
 
 class FakePublisher:

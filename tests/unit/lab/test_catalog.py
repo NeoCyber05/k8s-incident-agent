@@ -7,12 +7,12 @@ import yaml
 from fastapi.encoders import jsonable_encoder
 from pydantic import ValidationError
 
-from aiops_its.lab.catalog import (
+from k8s_incident_agent.lab.catalog import (
     LabCatalog,
     LabCatalogConfigurationError,
     LabScenarioNotFoundError,
 )
-from aiops_its.lab.domain import LabScenario
+from k8s_incident_agent.lab.domain import LabScenario
 
 
 def _write_yaml(path: Path, document: object) -> Path:

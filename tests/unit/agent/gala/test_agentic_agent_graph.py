@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from aiops_its.agent.gala.agentic.agent_graph import build_investigator_agent
-from aiops_its.agent.gala.agentic.blackboard import InvestigationBlackboard
-from aiops_its.agent.gala.agentic.tool_gateway import ScopedToolGateway
-from aiops_its.agent.gala.config import GalaConfig
-from aiops_its.agent.gala.models import InvestigationFinding
-from aiops_its.rca.trace import TraceRecorder
+from k8s_incident_agent.agent.gala.agentic.agent_graph import build_investigator_agent
+from k8s_incident_agent.agent.gala.agentic.blackboard import InvestigationBlackboard
+from k8s_incident_agent.agent.gala.agentic.tool_gateway import ScopedToolGateway
+from k8s_incident_agent.agent.gala.config import GalaConfig
+from k8s_incident_agent.agent.gala.models import InvestigationFinding
+from k8s_incident_agent.rca.trace import TraceRecorder
 from tests.unit.agent.gala.agentic_helpers import (
     EchoLogsTool,
     RunbookTool,
@@ -270,7 +270,7 @@ async def test_agent_records_trace_events() -> None:
 
 
 async def test_long_tool_summary_is_clipped_in_observation() -> None:
-    from aiops_its.agent.tools.base import ToolResult
+    from k8s_incident_agent.agent.tools.base import ToolResult
 
     class VerboseLogsTool(EchoLogsTool):
         async def execute(self, **kwargs):

@@ -2,23 +2,23 @@ from datetime import datetime, timezone
 from typing import Optional
 import pytest
 from tests.mongo_seed import flush
-from aiops_its.platform_kernel.mongo import commit_unit
+from k8s_incident_agent.platform_kernel.mongo import commit_unit
 
-from aiops_its.alerts.domain import AlertRecord
-from aiops_its.alerts.repository import AlertRepository
-from aiops_its.alerts.service import AlertService
-from aiops_its.notifications.domain import (
+from k8s_incident_agent.alerts.domain import AlertRecord
+from k8s_incident_agent.alerts.repository import AlertRepository
+from k8s_incident_agent.alerts.service import AlertService
+from k8s_incident_agent.notifications.domain import (
     NotificationAttempt,
     NotificationChannel,
     NotificationPhase,
     NotificationState,
     NotificationThread,
 )
-from aiops_its.notifications.repository import NotificationRepository
-from aiops_its.notifications.service import NotificationService
-from aiops_its.notifications.telegram import TelegramDeliveryReceipt
-from aiops_its.rca.domain import RcaReport, RcaRun, RcaState
-from aiops_its.rca.repository import RcaRepository
+from k8s_incident_agent.notifications.repository import NotificationRepository
+from k8s_incident_agent.notifications.service import NotificationService
+from k8s_incident_agent.notifications.telegram import TelegramDeliveryReceipt
+from k8s_incident_agent.rca.domain import RcaReport, RcaRun, RcaState
+from k8s_incident_agent.rca.repository import RcaRepository
 
 
 class FakeTelegramClient:

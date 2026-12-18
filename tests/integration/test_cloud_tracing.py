@@ -25,7 +25,7 @@ def test_sample_extracts_upstream_context_and_simulation_is_internal():
 
 @pytest.mark.asyncio
 async def test_real_http_call_shares_trace_and_does_not_export_url_secrets():
-    from aiops_its.platform_kernel.tracing import CloudTracing,traced_get
+    from k8s_incident_agent.platform_kernel.tracing import CloudTracing,traced_get
     from sample_service.tracing import setup_tracing
     from sample_service.app import create_app
     exporter=InMemorySpanExporter()
@@ -39,5 +39,5 @@ async def test_real_http_call_shares_trace_and_does_not_export_url_secrets():
     assert server.context.trace_id==caller.context.trace_id
     assert server.parent.span_id==caller.context.span_id
     assert 'secret' not in str(caller.attributes)
-    assert caller.resource.attributes['cloud.application']=='aiops-its-local'
+    assert caller.resource.attributes['cloud.application']=='k8s-incident-agent-local'
     cloud.shutdown()

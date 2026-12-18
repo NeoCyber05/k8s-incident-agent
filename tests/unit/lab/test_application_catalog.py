@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from aiops_its.lab.application_catalog import (
+from k8s_incident_agent.lab.application_catalog import (
     ApplicationCatalog,
     ApplicationCatalogConfigurationError,
 )

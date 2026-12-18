@@ -1,10 +1,10 @@
 import pytest
 
-from aiops_its.logformats.detect import DetectResult, detect, suggest_llm
-from aiops_its.logformats.multiline import infer_first_line_pattern, merge_records
-from aiops_its.logformats.safety import check_expression
-from aiops_its.logformats.templates import default_query_templates
-from aiops_its.rca.log_profiles import profile_from_mapping
+from k8s_incident_agent.logformats.detect import DetectResult, detect, suggest_llm
+from k8s_incident_agent.logformats.multiline import infer_first_line_pattern, merge_records
+from k8s_incident_agent.logformats.safety import check_expression
+from k8s_incident_agent.logformats.templates import default_query_templates
+from k8s_incident_agent.rca.log_profiles import profile_from_mapping
 
 NGINX = '192.168.1.1 - - [11/Oct/2026:10:00:01 +0700] "GET /api/health HTTP/1.1" 503 512 "-" "curl/8.0"'
 CLF = '127.0.0.1 - frank [10/Oct/2000:13:55:36 -0700] "GET /apache_pb.gif HTTP/1.0" 200 2326'

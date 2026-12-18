@@ -6,15 +6,15 @@ from unittest.mock import AsyncMock
 import pytest
 from pydantic import ValidationError
 
-from aiops_its.agent.chat.provider import ChatModelProvider
-from aiops_its.agent.chat.schemas import ChatDecision, ChatRequest
-from aiops_its.agent.chat.service import ChatRunService
-from aiops_its.targets.models import (
+from k8s_incident_agent.agent.chat.provider import ChatModelProvider
+from k8s_incident_agent.agent.chat.schemas import ChatDecision, ChatRequest
+from k8s_incident_agent.agent.chat.service import ChatRunService
+from k8s_incident_agent.targets.models import (
     OperationalTargetContext,
     TargetEndpoint,
     TargetWorkloadSummary,
 )
-from aiops_its.targets.resolver import OperationalTargetResolver
+from k8s_incident_agent.targets.resolver import OperationalTargetResolver
 from pydantic import AnyHttpUrl
 
 

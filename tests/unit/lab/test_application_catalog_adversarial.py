@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 import yaml
 
-from aiops_its.lab.application_catalog import (
+from k8s_incident_agent.lab.application_catalog import (
     ApplicationCatalog,
     ApplicationCatalogConfigurationError,
 )

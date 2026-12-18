@@ -7,14 +7,14 @@ from pathlib import Path
 from typing import Any
 import pytest
 
-from aiops_its.agent.gala.config import GalaConfig
-from aiops_its.agent.gala.models import ServiceKey
-from aiops_its.agent.gala.runner import run_gala_graph
-from aiops_its.agent.tools.base import ToolRegistry
-from aiops_its.alerts.domain import AlertRecord
-from aiops_its.rca.evidence import EvidenceBundle, EvidenceCollector, EvidenceItem
-from aiops_its.rca.providers import FakeStructuredProvider
-from aiops_its.rca.trace import TraceRecorder
+from k8s_incident_agent.agent.gala.config import GalaConfig
+from k8s_incident_agent.agent.gala.models import ServiceKey
+from k8s_incident_agent.agent.gala.runner import run_gala_graph
+from k8s_incident_agent.agent.tools.base import ToolRegistry
+from k8s_incident_agent.alerts.domain import AlertRecord
+from k8s_incident_agent.rca.evidence import EvidenceBundle, EvidenceCollector, EvidenceItem
+from k8s_incident_agent.rca.providers import FakeStructuredProvider
+from k8s_incident_agent.rca.trace import TraceRecorder
 
 
 def load_fixture(fixture_name: str) -> tuple[AlertRecord, EvidenceBundle, dict[str, Any]]:
@@ -25,7 +25,7 @@ def load_fixture(fixture_name: str) -> tuple[AlertRecord, EvidenceBundle, dict[s
     obs = data["observations"]
     alert_raw = obs["alert"]
     from datetime import datetime, timezone
-    from aiops_its.alerts.domain import AlertStatus
+    from k8s_incident_agent.alerts.domain import AlertStatus
 
     labels = dict(alert_raw.get("labels", {}))
     labels["target_id"] = alert_raw.get("target_id", "hotel-reservation")
@@ -127,7 +127,7 @@ async def test_caller_local_fault_preserves_caller_root_cause() -> None:
 async def test_all_signals_missing_returns_insufficient_data_without_llm() -> None:
     """Ensure that with empty evidence, the pipeline halts without invoking the LLM."""
     from datetime import datetime, timezone
-    from aiops_its.alerts.domain import AlertStatus
+    from k8s_incident_agent.alerts.domain import AlertStatus
 
     alert = AlertRecord(
         id="alert-empty-01",
@@ -251,8 +251,8 @@ async def test_graph_investigator_runs_agent_team() -> None:
 
 
 async def test_graph_investigator_counts_agent_failure_flags() -> None:
-    from aiops_its.agent.gala.agentic.schemas import InvestigatorDecision
-    from aiops_its.platform_kernel.metrics import AIOPS_REGISTRY
+    from k8s_incident_agent.agent.gala.agentic.schemas import InvestigatorDecision
+    from k8s_incident_agent.platform_kernel.metrics import AIOPS_REGISTRY
 
     class DecisionsDownProvider(FakeStructuredProvider):
         async def complete_structured(self, *, messages, response_model, temperature, timeout_seconds):

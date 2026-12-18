@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from aiops_its.agent.gala.models import IncidentScope
-from aiops_its.agent.gala.providers import TargetTraceProvider
-from aiops_its.agent.gala.topology import extract_trace_edges
-from aiops_its.lab.application_catalog import ApplicationCatalog, TelemetrySource, TelemetrySourceCatalog
+from k8s_incident_agent.agent.gala.models import IncidentScope
+from k8s_incident_agent.agent.gala.providers import TargetTraceProvider
+from k8s_incident_agent.agent.gala.topology import extract_trace_edges
+from k8s_incident_agent.lab.application_catalog import ApplicationCatalog, TelemetrySource, TelemetrySourceCatalog
 
 
 @pytest.mark.skipif(not os.getenv("TEMPO_CUTOVER_URL"), reason="Requires live Tempo and recent AIOpsLab traffic")

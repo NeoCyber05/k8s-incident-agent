@@ -6,11 +6,11 @@ from pathlib import Path
 
 import httpx
 import pytest
-from aiops_its.rca.traces import SpanSummary, TempoEvidenceClient, parse_otlp_trace, summarize_trace
+from k8s_incident_agent.rca.traces import SpanSummary, TempoEvidenceClient, parse_otlp_trace, summarize_trace
 
-from aiops_its.alerts.domain import AlertRecord
-from aiops_its.platform_kernel.config import settings
-from aiops_its.rca.evidence import EvidenceCollector, EvidenceItem
+from k8s_incident_agent.alerts.domain import AlertRecord
+from k8s_incident_agent.platform_kernel.config import settings
+from k8s_incident_agent.rca.evidence import EvidenceCollector, EvidenceItem
 
 FIXTURE = json.loads((Path(__file__).parents[2] / "fixtures" / "tempo" / "trace_error.json").read_text())
 TRACE_ID = "00000000000000000000000000000001"

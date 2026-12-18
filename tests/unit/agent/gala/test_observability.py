@@ -7,9 +7,9 @@ from pathlib import Path
 import pytest
 from prometheus_client import CollectorRegistry
 
-from aiops_its.agent.gala.runner import run_gala_graph
-from aiops_its.alerts.domain import AlertRecord
-from aiops_its.platform_kernel.metrics import (
+from k8s_incident_agent.agent.gala.runner import run_gala_graph
+from k8s_incident_agent.alerts.domain import AlertRecord
+from k8s_incident_agent.platform_kernel.metrics import (
     AIOPS_REGISTRY,
     aiops_gala_citation_failures_total,
     aiops_gala_investigated_nodes,
@@ -24,8 +24,8 @@ from aiops_its.platform_kernel.metrics import (
     aiops_gala_stop_reason_total,
     aiops_gala_validation_failures_total,
 )
-from aiops_its.rca.evidence import EvidenceBundle, EvidenceCollector, EvidenceItem
-from aiops_its.rca.providers import FakeStructuredProvider
+from k8s_incident_agent.rca.evidence import EvidenceBundle, EvidenceCollector, EvidenceItem
+from k8s_incident_agent.rca.providers import FakeStructuredProvider
 
 
 FORBIDDEN_LABELS = frozenset({
@@ -74,7 +74,7 @@ async def test_runner_records_phase_and_budget_metrics() -> None:
     obs = fixture_data["observations"]
     alert_raw = obs["alert"]
     from datetime import datetime, timezone
-    from aiops_its.alerts.domain import AlertStatus
+    from k8s_incident_agent.alerts.domain import AlertStatus
 
     labels = dict(alert_raw.get("labels", {}))
     labels["target_id"] = alert_raw.get("target_id", "hotel-reservation")

@@ -4,14 +4,14 @@ from datetime import datetime, timezone
 import pytest
 from pymongo.errors import DuplicateKeyError, WriteError
 
-from aiops_its.platform_kernel.mongo_schema import ensure_schema
+from k8s_incident_agent.platform_kernel.mongo_schema import ensure_schema
 
 
 @pytest.mark.mongo
 async def test_adhoc_sessions_do_not_conflict_on_missing_incident(mongo_db):
-    from aiops_its.chat_sessions.schema import collection_specs
+    from k8s_incident_agent.chat_sessions.schema import collection_specs
     await ensure_schema(mongo_db, collection_specs())
-    from aiops_its.chat_sessions.documents import new_adhoc_session_document
+    from k8s_incident_agent.chat_sessions.documents import new_adhoc_session_document
 
     await mongo_db.chat_sessions.insert_one(new_adhoc_session_document("s1", "u1"))
     await mongo_db.chat_sessions.insert_one(new_adhoc_session_document("s2", "u1"))
@@ -20,9 +20,9 @@ async def test_adhoc_sessions_do_not_conflict_on_missing_incident(mongo_db):
 
 @pytest.mark.mongo
 async def test_chat_sessions_enforce_unique_incident_id(mongo_db):
-    from aiops_its.chat_sessions.schema import collection_specs
+    from k8s_incident_agent.chat_sessions.schema import collection_specs
     await ensure_schema(mongo_db, collection_specs())
-    from aiops_its.chat_sessions.documents import new_adhoc_session_document
+    from k8s_incident_agent.chat_sessions.documents import new_adhoc_session_document
 
     doc1 = new_adhoc_session_document("s1", "u1")
     doc1["incident_id"] = "inc-123"
@@ -35,7 +35,7 @@ async def test_chat_sessions_enforce_unique_incident_id(mongo_db):
 
 
 def test_every_operational_spec_has_validator_and_unique_indexes():
-    from aiops_its import mongo_collections
+    from k8s_incident_agent import mongo_collections
     specs = mongo_collections.all_collection_specs()
     names = [s.name for s in specs]
     assert len(names) == len(set(names))

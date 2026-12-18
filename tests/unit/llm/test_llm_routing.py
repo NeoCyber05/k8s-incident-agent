@@ -6,15 +6,15 @@ from uuid import uuid4
 
 import pytest
 from tests.mongo_seed import seed, flush
-from aiops_its.platform_kernel.mongo import commit_unit
+from k8s_incident_agent.platform_kernel.mongo import commit_unit
 
-from aiops_its.llm.contracts import LlmSelection
-from aiops_its.llm.models import LlmBindingModel, LlmConnectionModel, LlmSettingsModel
-from aiops_its.llm.routing import resolve_llm_for_purpose
-from aiops_its.llm.runtime import environment_connection
-from aiops_its.llm.secrets import encrypt_api_key
-from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.errors import DomainError
+from k8s_incident_agent.llm.contracts import LlmSelection
+from k8s_incident_agent.llm.models import LlmBindingModel, LlmConnectionModel, LlmSettingsModel
+from k8s_incident_agent.llm.routing import resolve_llm_for_purpose
+from k8s_incident_agent.llm.runtime import environment_connection
+from k8s_incident_agent.llm.secrets import encrypt_api_key
+from k8s_incident_agent.platform_kernel.config import settings
+from k8s_incident_agent.platform_kernel.errors import DomainError
 
 
 @pytest.fixture
@@ -112,9 +112,9 @@ def test_rca_litellm_provider_stays_pinned_and_records_response_model(monkeypatc
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
-    from aiops_its.llm.contracts import LlmExecutionSnapshot, ResolvedLlm
-    from aiops_its.rca import providers as rca_providers
-    from aiops_its.llm.runtime import LlmConnection
+    from k8s_incident_agent.llm.contracts import LlmExecutionSnapshot, ResolvedLlm
+    from k8s_incident_agent.rca import providers as rca_providers
+    from k8s_incident_agent.llm.runtime import LlmConnection
 
     now = datetime.now(timezone.utc)
     connection = LlmConnection("openai_compatible", "gateway-alias", "private-key",

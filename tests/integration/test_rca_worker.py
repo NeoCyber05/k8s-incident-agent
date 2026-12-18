@@ -3,18 +3,18 @@ import json
 from pathlib import Path
 import pytest
 from tests.mongo_seed import flush
-from aiops_its.platform_kernel.mongo import commit_unit
+from k8s_incident_agent.platform_kernel.mongo import commit_unit
 
-from aiops_its.alerts.domain import AlertRecord
-from aiops_its.alerts.events import AlertRaisedV1
-from aiops_its.alerts.repository import AlertRepository
-from aiops_its.apps.rca_worker import RcaWorker
-from aiops_its.platform_kernel.events import EventEnvelope
-from aiops_its.rca.domain import EvidenceReference, RcaRun, RcaState
-from aiops_its.rca.evidence import EvidenceBundle, EvidenceItem
-from aiops_its.rca.providers import FakeLlmProvider
-from aiops_its.rca.repository import RcaRepository
-from aiops_its.rca.service import RcaService
+from k8s_incident_agent.alerts.domain import AlertRecord
+from k8s_incident_agent.alerts.events import AlertRaisedV1
+from k8s_incident_agent.alerts.repository import AlertRepository
+from k8s_incident_agent.apps.rca_worker import RcaWorker
+from k8s_incident_agent.platform_kernel.events import EventEnvelope
+from k8s_incident_agent.rca.domain import EvidenceReference, RcaRun, RcaState
+from k8s_incident_agent.rca.evidence import EvidenceBundle, EvidenceItem
+from k8s_incident_agent.rca.providers import FakeLlmProvider
+from k8s_incident_agent.rca.repository import RcaRepository
+from k8s_incident_agent.rca.service import RcaService
 
 
 @pytest.fixture
@@ -116,7 +116,7 @@ async def test_rca_worker_processes_alert_event(test_session_factory, valid_llm_
 
 @pytest.mark.asyncio
 async def test_rca_trace_steps_are_visible_before_the_run_completes(test_session_factory, valid_llm_json):
-    from aiops_its.rca.live_trace import RcaTraceRepository
+    from k8s_incident_agent.rca.live_trace import RcaTraceRepository
 
     alert_id = "alert-live-trace-1"
     async with test_session_factory() as session:

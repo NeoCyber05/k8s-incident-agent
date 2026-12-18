@@ -2,12 +2,12 @@ import re
 
 import pytest
 
-from aiops_its.logformats.templates import (
+from k8s_incident_agent.logformats.templates import (
     TemplateEmbeddingError,
     default_query_templates,
     loki_safe_expression,
 )
-from aiops_its.rca.log_profiles import profile_from_mapping
+from k8s_incident_agent.rca.log_profiles import profile_from_mapping
 
 EQUIVALENCE_CASES = [
     (r"^(?P<ts>\d{4}-\d{2}-\d{2}) (?P<msg>.*)$", ["2026-10-11 hello", "26-10-11 x"]),

@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 from pymongo.errors import OperationFailure
 
-from aiops_its.platform_kernel.mongo_transactions import run_transaction
+from k8s_incident_agent.platform_kernel.mongo_transactions import run_transaction
 
 
 @pytest.mark.mongo

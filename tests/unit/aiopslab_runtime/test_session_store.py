@@ -6,8 +6,8 @@ from datetime import datetime, timedelta, timezone
 import json
 import pytest
 
-from aiops_its.aiopslab_runtime.session_models import SessionPhase, SessionReceipt
-from aiops_its.aiopslab_runtime.session_store import (
+from k8s_incident_agent.aiopslab_runtime.session_models import SessionPhase, SessionReceipt
+from k8s_incident_agent.aiopslab_runtime.session_store import (
     ReceiptConflictError,
     SessionLeaseConflict,
     SessionNotFoundError,

@@ -9,9 +9,9 @@ from datetime import datetime, timezone
 import httpx
 import pytest
 
-from aiops_its.agent.gala.models import IncidentSnapshot, ServiceKey
-from aiops_its.agent.gala.snapshot import derived_evidence_item
-from aiops_its.rca.evidence import PrometheusEvidenceClient, sanitize_evidence_item
+from k8s_incident_agent.agent.gala.models import IncidentSnapshot, ServiceKey
+from k8s_incident_agent.agent.gala.snapshot import derived_evidence_item
+from k8s_incident_agent.rca.evidence import PrometheusEvidenceClient, sanitize_evidence_item
 
 START = datetime(2026, 9, 23, 10, 0, 0, tzinfo=timezone.utc)
 END = datetime(2026, 9, 23, 10, 10, 0, tzinfo=timezone.utc)
@@ -79,7 +79,7 @@ def test_derived_evidence_digest_is_independent_of_volatile_keys() -> None:
 
 
 def test_diagnostic_bundle_evidence_contract() -> None:
-    from aiops_its.agent.gala.bundles import build_diagnostic_bundle, bundle_to_evidence
+    from k8s_incident_agent.agent.gala.bundles import build_diagnostic_bundle, bundle_to_evidence
     snap = _snapshot()
     key = ServiceKey("hotel-reservation", "benchmark", "test-hotel-reservation", "geo")
     bundle = build_diagnostic_bundle(snap, key)

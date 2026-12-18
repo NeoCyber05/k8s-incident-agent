@@ -7,11 +7,11 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-from aiops_its.agent.tools.target_telemetry import QueryTargetTracesTool
-from aiops_its.lab.application_catalog import TelemetrySource, TelemetrySourceCatalog
-from aiops_its.targets.models import OperationalTargetContext
-from aiops_its.targets.resolver import OperationalTargetResolver
-from aiops_its.targets.telemetry import TargetTelemetryClient, TelemetryAdapterFactory
+from k8s_incident_agent.agent.tools.target_telemetry import QueryTargetTracesTool
+from k8s_incident_agent.lab.application_catalog import TelemetrySource, TelemetrySourceCatalog
+from k8s_incident_agent.targets.models import OperationalTargetContext
+from k8s_incident_agent.targets.resolver import OperationalTargetResolver
+from k8s_incident_agent.targets.telemetry import TargetTelemetryClient, TelemetryAdapterFactory
 
 
 def _source(trace_endpoints: dict[str, object] | None = None) -> TelemetrySource:

@@ -5,8 +5,8 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from aiops_its.apps.api import create_app
-from aiops_its.platform_kernel.config import settings
+from k8s_incident_agent.apps.api import create_app
+from k8s_incident_agent.platform_kernel.config import settings
 
 
 @pytest.fixture
@@ -101,8 +101,8 @@ async def test_webhook_enqueues_reply_to_message_id(app_and_factory):
 
 async def test_webhook_enqueues_callback_query(app_and_factory):
     from datetime import datetime, timezone
-    from aiops_its.chat_sessions.domain import BindingKind
-    from aiops_its.chat_sessions.repository import SessionRepository
+    from k8s_incident_agent.chat_sessions.domain import BindingKind
+    from k8s_incident_agent.chat_sessions.repository import SessionRepository
 
     app, db = app_and_factory
     headers = {"X-Telegram-Bot-Api-Secret-Token": "telegram-secret_123"}

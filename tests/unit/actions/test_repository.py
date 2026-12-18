@@ -5,23 +5,22 @@ from types import MappingProxyType
 
 import pytest
 from tests.mongo_seed import fetch, flush
-from aiops_its.platform_kernel.mongo import commit_unit
-from sqlalchemy import select
+from k8s_incident_agent.platform_kernel.mongo import commit_unit
 
-from aiops_its.actions.models import ActionAuditModel, ActionRequestModel
-from aiops_its.actions.repository import ActionConflictError, ActionRepository
-from aiops_its.actions.domain import ActionState
-from aiops_its.platform_kernel.database import Base
+from k8s_incident_agent.actions.models import ActionAuditModel, ActionRequestModel
+from k8s_incident_agent.actions.repository import ActionConflictError, ActionRepository
+from k8s_incident_agent.actions.domain import ActionState
+from k8s_incident_agent.platform_kernel.database import Base
 from tests.unit.actions.test_domain import make_execution, make_request
 
-import aiops_its.actions.models  # noqa: F401  — register tables on Base.metadata
+import k8s_incident_agent.actions.models  # noqa: F401  — register tables on Base.metadata
 
 FROZEN_NOW = datetime(2026, 9, 10, 12, 0, tzinfo=timezone.utc)
 
 
 @pytest.fixture
 async def session(mongo_session_factory, monkeypatch):
-    monkeypatch.setattr("aiops_its.actions.repository._utcnow", lambda: FROZEN_NOW)
+    monkeypatch.setattr("k8s_incident_agent.actions.repository._utcnow", lambda: FROZEN_NOW)
     factory = mongo_session_factory
     async with factory() as session:
         yield session

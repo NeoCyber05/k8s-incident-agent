@@ -1,8 +1,8 @@
 """Unit tests for MongoDB document mapping for AlertRecord."""
 
 from datetime import datetime, timezone
-from aiops_its.alerts.domain import AlertRecord, AlertStatus
-from aiops_its.alerts.documents import alert_to_document, alert_from_document
+from k8s_incident_agent.alerts.domain import AlertRecord, AlertStatus
+from k8s_incident_agent.alerts.documents import alert_to_document, alert_from_document
 
 
 def test_alert_document_roundtrip():

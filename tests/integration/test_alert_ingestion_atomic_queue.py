@@ -14,11 +14,11 @@ from unittest.mock import patch
 import pytest
 from pymongo.errors import OperationFailure
 
-from aiops_its.alerts.service import AlertService
-from aiops_its.notifications.domain import NotificationPhase, NotificationState
-from aiops_its.platform_kernel.mongo_schema import ensure_schema
-from aiops_its.mongo_collections import all_collection_specs
-from aiops_its.rca.domain import RcaState
+from k8s_incident_agent.alerts.service import AlertService
+from k8s_incident_agent.notifications.domain import NotificationPhase, NotificationState
+from k8s_incident_agent.platform_kernel.mongo_schema import ensure_schema
+from k8s_incident_agent.mongo_collections import all_collection_specs
+from k8s_incident_agent.rca.domain import RcaState
 
 
 @pytest.fixture

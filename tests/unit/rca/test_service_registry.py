@@ -3,10 +3,10 @@ from pathlib import Path
 
 import pytest
 
-from aiops_its.alerts.domain import AlertRecord
-from aiops_its.rca.evidence import EvidenceCollector, EvidenceItem
-from aiops_its.rca.log_profiles import load_log_profiles, default_log_profiles_path
-from aiops_its.rca.service_registry import (
+from k8s_incident_agent.alerts.domain import AlertRecord
+from k8s_incident_agent.rca.evidence import EvidenceCollector, EvidenceItem
+from k8s_incident_agent.rca.log_profiles import load_log_profiles, default_log_profiles_path
+from k8s_incident_agent.rca.service_registry import (
     ApplicationDescriptor,
     LogBinding,
     ServiceDescriptor,
@@ -28,7 +28,7 @@ def test_service_registry_resolves_workload_specific_profiles():
         environment="development",
         labels={"container": "nginx"},
     )
-    assert nginx.application_id == "aiops-its-local"
+    assert nginx.application_id == "k8s-incident-agent-local"
     assert nginx.service_id == "api-gateway"
     assert [(binding.profile, binding.templates) for binding in nginx.selected_log_bindings({"container": "nginx"})] == [
         ("nginx_access", ("error_logs", "timeout_logs"))
@@ -48,12 +48,12 @@ def test_service_registry_resolves_workload_specific_profiles():
 def test_aiopslab_namespace_resolves_dynamic_service():
     registry = load_service_registry(ROOT / "config" / "service_catalog.yaml")
     context = registry.resolve(
-        "recommendationservice",
+        "reservation-worker",
         environment="benchmark",
-        labels={"namespace": "astronomy-shop"},
+        labels={"namespace": "test-hotel-reservation"},
     )
-    assert context.application_id == "astronomy-shop"
-    assert context.service_id == "recommendationservice"
+    assert context.application_id == "hotel-reservation"
+    assert context.service_id == "reservation-worker"
     assert context.resolution_rule == "namespace_discovery"
     assert context.log_bindings == ()
 

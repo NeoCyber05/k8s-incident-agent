@@ -7,12 +7,12 @@ from datetime import datetime, timedelta, timezone
 import uuid
 import pytest
 
-from aiops_its.platform_kernel.mongo_schema import ensure_schema
-from aiops_its.rca.domain import EvidenceReference, RcaReport, RcaRun, RcaState
-from aiops_its.rca.live_trace import LiveTraceWriter, RcaTraceRepository
-from aiops_its.rca.repository import RcaRepository
-from aiops_its.rca.schema import collection_specs
-from aiops_its.rca.trace import TraceEvent, TraceEventKind, TraceEventStatus
+from k8s_incident_agent.platform_kernel.mongo_schema import ensure_schema
+from k8s_incident_agent.rca.domain import EvidenceReference, RcaReport, RcaRun, RcaState
+from k8s_incident_agent.rca.live_trace import LiveTraceWriter, RcaTraceRepository
+from k8s_incident_agent.rca.repository import RcaRepository
+from k8s_incident_agent.rca.schema import collection_specs
+from k8s_incident_agent.rca.trace import TraceEvent, TraceEventKind, TraceEventStatus
 
 
 @pytest.fixture

@@ -1,15 +1,15 @@
 from datetime import datetime, timezone
 import pytest
 
-from aiops_its.alerts.domain import AlertRecord, is_predictive
-from aiops_its.notifications.telegram import (
+from k8s_incident_agent.alerts.domain import AlertRecord
+from k8s_incident_agent.notifications.telegram import (
     build_alert_keyboard,
     format_enrichment_message,
     format_initial_message,
     format_resolved_message,
     format_telegram_message,
 )
-from aiops_its.rca.domain import RcaReport
+from k8s_incident_agent.rca.domain import RcaReport
 
 
 @pytest.fixture
@@ -22,31 +22,6 @@ def sample_alert():
         severity="critical",
         starts_at=datetime(2026, 9, 12, 10, 0, 0, tzinfo=timezone.utc),
     )
-
-
-def _predictive_alert():
-    return AlertRecord.raise_alert(
-        fingerprint="fp-pred",
-        alert_name="ITSCabinetOverheatPredicted",
-        service="CB-01",
-        environment="development",
-        severity="warning",
-        starts_at=datetime(2026, 10, 4, 10, 0, tzinfo=timezone.utc),
-        labels={"domain": "its", "predictive": "true", "cabinet_id": "CB-01"},
-        annotations={"summary": "Tủ CB-01 dự báo quá nhiệt: đạt 66°C sau 10 phút nếu giữ xu hướng"},
-    )
-
-
-def test_is_predictive_reads_label(sample_alert):
-    assert is_predictive(_predictive_alert())
-    assert not is_predictive(sample_alert)
-
-
-def test_initial_message_marks_early_warning():
-    msg = format_initial_message(_predictive_alert(), ui_base_url="https://aiops.internal")
-    assert msg.startswith("🟠 <b>CẢNH BÁO SỚM")
-    assert "Chưa có sự cố" in msg
-    assert "dự báo quá nhiệt" in msg
 
 
 def test_initial_message_for_outage_unchanged(sample_alert):
@@ -155,13 +130,6 @@ def test_enrichment_escapes_html_from_llm_text(sample_alert, sample_report):
     assert "<size>" not in msg
 
 
-def test_its_enrichment_is_advisory(sample_report):
-    msg = format_enrichment_message(_predictive_alert(), sample_report)
-    assert "Khuyến nghị cho đội hiện trường" in msg
-    assert "ITS hiện trường" in msg
-    assert "cần phê duyệt" not in msg
-
-
 SESSION_ID = "12345678-1234-5678-1234-567812345678"
 
 
@@ -175,12 +143,6 @@ def test_cloud_alert_keyboard_offers_remediation(sample_alert):
     assert f"inc:rca:{SESSION_ID}" in data
     assert f"discuss:{SESSION_ID}" in data
     assert all(len(item.encode()) <= 64 for item in data)
-
-
-def test_its_alert_keyboard_is_advice_only():
-    data = _callbacks(build_alert_keyboard(_predictive_alert(), SESSION_ID))
-    assert f"inc:advise:{SESSION_ID}" in data
-    assert not any(item.startswith("inc:fix:") for item in data)
 
 
 def test_keyboard_requires_session_and_shrinks_when_resolved(sample_alert):

@@ -6,10 +6,10 @@ from uuid import uuid4
 
 import pytest
 from tests.mongo_seed import seed, flush
-from aiops_its.platform_kernel.mongo import commit_unit
+from k8s_incident_agent.platform_kernel.mongo import commit_unit
 
-from aiops_its.agent.chat.schemas import ChatEventEnvelope
-from aiops_its.chat_sessions.domain import (
+from k8s_incident_agent.agent.chat.schemas import ChatEventEnvelope
+from k8s_incident_agent.chat_sessions.domain import (
     ActorSource,
     BindingKind,
     ChatActor,
@@ -20,11 +20,11 @@ from aiops_its.chat_sessions.domain import (
     SessionScope,
     SessionStatus,
 )
-from aiops_its.chat_sessions.repository import IncidentRepository, SessionRepository
-from aiops_its.notifications.telegram import TelegramDeliveryReceipt
-from aiops_its.telegram_chat.repository import TelegramChatRepository
-from aiops_its.telegram_chat.schemas import TelegramInboundUpdate, TelegramUpdateState
-from aiops_its.telegram_chat.worker import TelegramChatWorker
+from k8s_incident_agent.chat_sessions.repository import IncidentRepository, SessionRepository
+from k8s_incident_agent.notifications.telegram import TelegramDeliveryReceipt
+from k8s_incident_agent.telegram_chat.repository import TelegramChatRepository
+from k8s_incident_agent.telegram_chat.schemas import TelegramInboundUpdate, TelegramUpdateState
+from k8s_incident_agent.telegram_chat.worker import TelegramChatWorker
 
 
 class FakeTelegramClient:
@@ -71,7 +71,7 @@ class FakeSessionChatService:
             )
             await flush(db)
 
-        from aiops_its.chat_sessions.service import PreparedChatRun
+        from k8s_incident_agent.chat_sessions.service import PreparedChatRun
         prepared = PreparedChatRun(
             session=session,
             run=claim.run,
@@ -103,7 +103,7 @@ class FakeSessionChatService:
 
         async with self.session_factory() as db:
             repo = SessionRepository(db)
-            from aiops_its.chat_sessions.domain import ChatRunState
+            from k8s_incident_agent.chat_sessions.domain import ChatRunState
             await repo.finish_run(
                 run_id=prepared.run.id,
                 claim_token=prepared.run.claim_token,
@@ -122,7 +122,7 @@ async def session_factory(mongo_session_factory):
 async def create_incident_with_session(factory, *, title: str, status: IncidentStatus = IncidentStatus.OPEN) -> tuple[IncidentCase, str]:
     now = datetime.now(timezone.utc)
     async with factory() as session:
-        from aiops_its.chat_sessions.persistence import ChatSessionModel, IncidentCaseModel
+        from k8s_incident_agent.chat_sessions.persistence import ChatSessionModel, IncidentCaseModel
         inc_id = str(uuid4())
         inc_model = IncidentCaseModel(
             id=inc_id,
@@ -546,9 +546,9 @@ async def test_nav_incident_callback_routes_to_discussion(session_factory):
 
 
 async def _bind_alert(factory, incident_id: str, session_id: str, chat_id: int, *, labels: dict[str, str]) -> None:
-    from aiops_its.alerts.domain import AlertRecord
-    from aiops_its.alerts.repository import AlertRepository
-    from aiops_its.chat_sessions.persistence import IncidentAlertModel
+    from k8s_incident_agent.alerts.domain import AlertRecord
+    from k8s_incident_agent.alerts.repository import AlertRepository
+    from k8s_incident_agent.chat_sessions.persistence import IncidentAlertModel
 
     now = datetime.now(timezone.utc)
     alert = AlertRecord.raise_alert(

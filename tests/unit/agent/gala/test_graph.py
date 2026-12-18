@@ -5,12 +5,12 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import pytest
 
-from aiops_its.agent.gala.bundles import build_diagnostic_bundle
-from aiops_its.agent.gala.config import GalaConfig
-from aiops_its.agent.gala.graph import (
+from k8s_incident_agent.agent.gala.bundles import build_diagnostic_bundle
+from k8s_incident_agent.agent.gala.config import GalaConfig
+from k8s_incident_agent.agent.gala.graph import (
     synthesize_result,
 )
-from aiops_its.agent.gala.models import (
+from k8s_incident_agent.agent.gala.models import (
     DependencyGraph,
     EdgeObservation,
     FusionCandidate,
@@ -19,11 +19,11 @@ from aiops_its.agent.gala.models import (
     InvestigationMemory,
     ServiceKey,
 )
-from aiops_its.rca.providers import (
+from k8s_incident_agent.rca.providers import (
     FakeStructuredProvider,
     StructuredLlmProvider,
 )
-from aiops_its.rca.schemas import RcaAnalysisResult
+from k8s_incident_agent.rca.schemas import RcaAnalysisResult
 
 
 def _key(name: str) -> ServiceKey:
@@ -138,7 +138,7 @@ async def test_unknown_citation_retries_then_uses_deterministic_fallback() -> No
 
 
 def test_citation_gate_rejects_fake_id() -> None:
-    from aiops_its.agent.gala.graph import validate_strict_citations, DirectSynthesisOutput, DirectRootCause
+    from k8s_incident_agent.agent.gala.graph import validate_strict_citations, DirectSynthesisOutput, DirectRootCause
 
     cands = (_cand("geo", 1),)
     allowed = {"ev-valid-metric-1"}
@@ -199,7 +199,7 @@ def test_citation_gate_rejects_fake_id() -> None:
 
 
 def test_fallback_deterministic() -> None:
-    from aiops_its.agent.gala.graph import create_deterministic_fallback
+    from k8s_incident_agent.agent.gala.graph import create_deterministic_fallback
 
     bundle = build_diagnostic_bundle(_snapshot(), _key("geo"))
     cand = FusionCandidate(
@@ -224,14 +224,14 @@ class _FixedSynthesisProvider:
         self.output = output
 
     async def complete_structured(self, *, messages, response_model, temperature, timeout_seconds):
-        from aiops_its.rca.providers import StructuredCompletion
+        from k8s_incident_agent.rca.providers import StructuredCompletion
 
         return StructuredCompletion(value=self.output, input_tokens=1, output_tokens=1)
 
 
 @pytest.mark.asyncio
 async def test_agent_found_neighbor_root_cause_outside_top_k_is_accepted() -> None:
-    from aiops_its.agent.gala.models import SynthesisOutput
+    from k8s_incident_agent.agent.gala.models import SynthesisOutput
 
     # geo was reached by an agent from candidate frontend; it is not itself a top-k candidate.
     bundle = build_diagnostic_bundle(_snapshot(), _key("frontend"))
@@ -253,7 +253,7 @@ async def test_agent_found_neighbor_root_cause_outside_top_k_is_accepted() -> No
 
 
 def test_citation_gate_accepts_extra_root_services() -> None:
-    from aiops_its.agent.gala.graph import validate_strict_citations, DirectSynthesisOutput, DirectRootCause
+    from k8s_incident_agent.agent.gala.graph import validate_strict_citations, DirectSynthesisOutput, DirectRootCause
 
     out = DirectSynthesisOutput(
         summary="Test",

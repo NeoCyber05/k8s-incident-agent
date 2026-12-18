@@ -2,16 +2,16 @@ from __future__ import annotations
 
 import pytest
 
-from aiops_its.actions.domain import (
+from k8s_incident_agent.actions.domain import (
     ActionProposalSource,
     ActionState,
     TargetRef,
     canonical_fingerprint,
 )
-from aiops_its.actions.registry import ActionNotRegistered
-from aiops_its.actions.service import ActionService, PreconditionGateway
+from k8s_incident_agent.actions.registry import ActionNotRegistered
+from k8s_incident_agent.actions.service import ActionService, PreconditionGateway
 
-import aiops_its.actions.models  # noqa: F401
+import k8s_incident_agent.actions.models  # noqa: F401
 
 TARGET = TargetRef(
     cluster="primary",

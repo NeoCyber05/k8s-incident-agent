@@ -7,8 +7,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from aiops_its.detection.smart.models import DataStatus, EvaluationContext, Sample, Series, SeriesKey
-from aiops_its.detection.smart.seasonal import evaluate_anomaly, seasonal_slot
+from k8s_incident_agent.detection.smart.models import DataStatus, EvaluationContext, Sample, Series, SeriesKey
+from k8s_incident_agent.detection.smart.seasonal import evaluate_anomaly, seasonal_slot
 
 from .helpers import context, monitor
 

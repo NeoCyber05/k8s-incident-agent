@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import asyncio
 
-from aiops_its.agent.gala.agentic import run_agentic_investigation
-from aiops_its.agent.gala.agentic.tool_gateway import ScopedToolGateway
-from aiops_its.agent.gala.config import GalaConfig
+from k8s_incident_agent.agent.gala.agentic import run_agentic_investigation
+from k8s_incident_agent.agent.gala.agentic.tool_gateway import ScopedToolGateway
+from k8s_incident_agent.agent.gala.config import GalaConfig
 from tests.unit.agent.gala.agentic_helpers import (
     EchoLogsTool,
     ScriptedDecisionProvider,

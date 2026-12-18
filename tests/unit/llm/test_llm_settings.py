@@ -9,13 +9,13 @@ from fastapi.testclient import TestClient
 import httpx
 import pytest
 
-from aiops_its.llm import api as llm_api
-from aiops_its.llm import runtime, service
-from aiops_its.llm.models import LLM_SETTINGS_ROW_ID
-from aiops_its.llm.runtime import LlmConnection, resolve_llm_for
-from aiops_its.llm.secrets import decrypt_api_key
-from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.errors import DomainError
+from k8s_incident_agent.llm import api as llm_api
+from k8s_incident_agent.llm import runtime, service
+from k8s_incident_agent.llm.models import LLM_SETTINGS_ROW_ID
+from k8s_incident_agent.llm.runtime import LlmConnection, resolve_llm_for
+from k8s_incident_agent.llm.secrets import decrypt_api_key
+from k8s_incident_agent.platform_kernel.config import settings
+from k8s_incident_agent.platform_kernel.errors import DomainError
 
 TOKEN = "llm-admin-token"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
@@ -246,7 +246,7 @@ def test_resolver_prefers_database_and_survives_db_errors(monkeypatch):
 
 
 def test_chat_provider_follows_saved_connection(monkeypatch):
-    from aiops_its.agent.chat import provider as chat_provider
+    from k8s_incident_agent.agent.chat import provider as chat_provider
 
     saved = LlmConnection("openai_compatible", "minimax-m3", KEY, GATEWAY, 30.0, "database")
 

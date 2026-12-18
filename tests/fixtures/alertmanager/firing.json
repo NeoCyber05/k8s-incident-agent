@@ -3,7 +3,7 @@
   "groupKey": "{}:{alertname=\"HighErrorRate\", service=\"sample-service\", environment=\"development\"}",
   "truncatedAlerts": 0,
   "status": "firing",
-  "receiver": "aiops-its-webhook",
+  "receiver": "k8s-incident-agent-webhook",
   "groupLabels": {
     "alertname": "HighErrorRate",
     "service": "sample-service",

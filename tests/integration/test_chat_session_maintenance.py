@@ -5,9 +5,9 @@ from uuid import uuid4
 
 import pytest
 from tests.mongo_seed import seed, fetch, flush
-from aiops_its.platform_kernel.mongo import commit_unit
+from k8s_incident_agent.platform_kernel.mongo import commit_unit
 
-from aiops_its.chat_sessions.domain import (
+from k8s_incident_agent.chat_sessions.domain import (
     ActorSource,
     IncidentStatus,
     MessageRole,
@@ -17,13 +17,13 @@ from aiops_its.chat_sessions.domain import (
     TitleSource,
     TitleState,
 )
-from aiops_its.chat_sessions.persistence import (
+from k8s_incident_agent.chat_sessions.persistence import (
     ChatMessageModel,
     ChatSessionModel,
     IncidentCaseModel,
 )
-from aiops_its.chat_sessions.repository import SessionRepository
-from aiops_its.chat_sessions.worker import ChatSessionMaintenanceWorker
+from k8s_incident_agent.chat_sessions.repository import SessionRepository
+from k8s_incident_agent.chat_sessions.worker import ChatSessionMaintenanceWorker
 
 
 class FakeTitleProvider:

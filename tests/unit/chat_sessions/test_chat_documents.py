@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 import uuid
 import pytest
 
-from aiops_its.chat_sessions.domain import (
+from k8s_incident_agent.chat_sessions.domain import (
     ActorSource,
     BindingKind,
     ChatChannelBinding,
@@ -14,7 +14,7 @@ from aiops_its.chat_sessions.domain import (
     ChatSessionEvent,
     MessageRole,
 )
-from aiops_its.chat_sessions.documents import (
+from k8s_incident_agent.chat_sessions.documents import (
     chat_channel_binding_from_document,
     chat_channel_binding_to_document,
     chat_message_from_document,

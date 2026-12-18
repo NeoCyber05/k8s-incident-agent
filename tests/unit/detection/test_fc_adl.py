@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from aiops_its.detection.fc_adl import (
+from k8s_incident_agent.detection.fc_adl import (
     compute_affinity_matrix,
     detect_fcadl,
     localize_root_causes,
@@ -14,8 +14,8 @@ from aiops_its.detection.fc_adl import (
     weightedcorrs,
     win_shape,
 )
-from aiops_its.detection.schemas import FCADLConfig
-from aiops_its.detection.service import FCADLDetector
+from k8s_incident_agent.detection.schemas import FCADLConfig
+from k8s_incident_agent.detection.service import FCADLDetector
 
 
 def test_win_shape():

@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 from pydantic import AnyHttpUrl
 import pytest
 
-from aiops_its.agent.tools.kubernetes import (
+from k8s_incident_agent.agent.tools.kubernetes import (
     InspectKubernetesEventsArgs,
     InspectKubernetesEventsTool,
     InspectKubernetesServiceArgs,
@@ -15,7 +15,7 @@ from aiops_its.agent.tools.kubernetes import (
     InspectKubernetesWorkloadsArgs,
     InspectKubernetesWorkloadsTool,
 )
-from aiops_its.agent.tools.target_telemetry import (
+from k8s_incident_agent.agent.tools.target_telemetry import (
     QueryTargetLogsArgs,
     QueryTargetLogsTool,
     QueryTargetMetricsArgs,
@@ -23,22 +23,22 @@ from aiops_its.agent.tools.target_telemetry import (
     QueryTargetTracesArgs,
     QueryTargetTracesTool,
 )
-from aiops_its.agent.tools.targets import (
+from k8s_incident_agent.agent.tools.targets import (
     InspectTargetHealthTool,
     ListOperationalTargetsTool,
 )
-from aiops_its.agent.tools.actions import (
+from k8s_incident_agent.agent.tools.actions import (
     ActionProposalTool,
     ScaleProposalArgs,
     build_action_proposal_tools,
 )
-from aiops_its.targets.models import (
+from k8s_incident_agent.targets.models import (
     OperationalTargetContext,
     TargetEndpoint,
     TargetWorkloadSummary,
     TelemetrySourceRef,
 )
-from aiops_its.targets.telemetry import TargetTelemetryClient
+from k8s_incident_agent.targets.telemetry import TargetTelemetryClient
 
 
 @pytest.fixture

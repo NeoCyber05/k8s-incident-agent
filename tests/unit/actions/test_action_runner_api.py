@@ -5,8 +5,8 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from aiops_its.actions.executors.base import ExecutorResult
-from aiops_its.apps.action_runner import create_action_runner_app
+from k8s_incident_agent.actions.executors.base import ExecutorResult
+from k8s_incident_agent.apps.action_runner import create_action_runner_app
 
 TOKEN = "action-runner-token-test"
 REQUEST = {

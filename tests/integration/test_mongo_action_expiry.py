@@ -8,7 +8,7 @@ from typing import Any
 import uuid
 import pytest
 
-from aiops_its.actions.domain import (
+from k8s_incident_agent.actions.domain import (
     APPROVAL_LIFETIME_SECONDS,
     ActionExecution,
     ActionRequest,
@@ -16,10 +16,10 @@ from aiops_its.actions.domain import (
     ActionState,
     TargetRef,
 )
-from aiops_its.actions.repository import ActionConflictError, ActionRepository
-from aiops_its.actions.schema import collection_specs
-from aiops_its.actions.service import ActionService
-from aiops_its.platform_kernel.mongo_schema import ensure_schema
+from k8s_incident_agent.actions.repository import ActionConflictError, ActionRepository
+from k8s_incident_agent.actions.schema import collection_specs
+from k8s_incident_agent.actions.service import ActionService
+from k8s_incident_agent.platform_kernel.mongo_schema import ensure_schema
 from tests.unit.actions.test_domain import make_execution, make_request
 
 

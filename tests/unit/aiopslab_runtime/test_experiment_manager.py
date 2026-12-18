@@ -6,14 +6,14 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 import pytest
 
-from aiops_its.aiopslab_runtime.experiment import BaselineResult, MutationReceipt, RecoveryResult, WorkloadReceipt
-from aiops_its.aiopslab_runtime.experiment_manager import (
+from k8s_incident_agent.aiopslab_runtime.experiment import BaselineResult, MutationReceipt, RecoveryResult, WorkloadReceipt
+from k8s_incident_agent.aiopslab_runtime.experiment_manager import (
     ExperimentManager,
     ExperimentStartRequest,
     TargetNotReadyError,
 )
-from aiops_its.aiopslab_runtime.session_models import SessionPhase, SessionReceipt
-from aiops_its.aiopslab_runtime.session_store import (
+from k8s_incident_agent.aiopslab_runtime.session_models import SessionPhase, SessionReceipt
+from k8s_incident_agent.aiopslab_runtime.session_store import (
     SessionLeaseConflict,
     SessionReceiptStore,
 )

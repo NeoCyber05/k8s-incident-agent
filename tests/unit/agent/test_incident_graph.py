@@ -2,12 +2,12 @@ from datetime import datetime, timezone
 
 import pytest
 
-from aiops_its.agent.incident.graph import run_incident_graph
-from aiops_its.agent.tools import ToolResult
-from aiops_its.rca.evidence import EvidenceBundle, EvidenceItem
-from aiops_its.rca.schemas import RcaAnalysisResult
-from aiops_its.rca.trace import TraceEventKind, TraceEventStatus, TraceRecorder
-from aiops_its.alerts.domain import AlertRecord
+from k8s_incident_agent.agent.incident.graph import run_incident_graph
+from k8s_incident_agent.agent.tools import ToolResult
+from k8s_incident_agent.rca.evidence import EvidenceBundle, EvidenceItem
+from k8s_incident_agent.rca.schemas import RcaAnalysisResult
+from k8s_incident_agent.rca.trace import TraceEventKind, TraceEventStatus, TraceRecorder
+from k8s_incident_agent.alerts.domain import AlertRecord
 
 
 class FakeCollector:

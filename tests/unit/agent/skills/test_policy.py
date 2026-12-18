@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from aiops_its.agent.skills.models import GraphCapabilities, Skill
-from aiops_its.agent.skills.policy import load_skill_policy, visible_skills
+from k8s_incident_agent.agent.skills.models import GraphCapabilities, Skill
+from k8s_incident_agent.agent.skills.policy import load_skill_policy, visible_skills
 
 
 def _skill(name: str) -> Skill:

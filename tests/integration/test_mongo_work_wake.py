@@ -3,8 +3,8 @@ from __future__ import annotations
 import asyncio
 import pytest
 
-from aiops_its.platform_kernel.mongo_wake import MongoWakeListener, QueueWatch
-from aiops_its.platform_kernel.work_wake import WorkKind
+from k8s_incident_agent.platform_kernel.mongo_wake import MongoWakeListener, QueueWatch
+from k8s_incident_agent.platform_kernel.work_wake import WorkKind
 
 
 @pytest.mark.asyncio

@@ -5,10 +5,10 @@ from __future__ import annotations
 from prometheus_client import generate_latest
 from prometheus_client.parser import text_string_to_metric_families
 
-from aiops_its.detection.smart.exporter import SmartAlarmView, SmartDecisionCollector, build_registry
-from aiops_its.detection.smart.lifecycle import new_alarm
-from aiops_its.detection.smart.models import AlarmPhase
-from aiops_its.detection.smart.repository import MonitorIdentity
+from k8s_incident_agent.detection.smart.exporter import SmartAlarmView, SmartDecisionCollector, build_registry
+from k8s_incident_agent.detection.smart.lifecycle import new_alarm
+from k8s_incident_agent.detection.smart.models import AlarmPhase
+from k8s_incident_agent.detection.smart.repository import MonitorIdentity
 from tests.unit.detection.smart.helpers import ready_result
 
 

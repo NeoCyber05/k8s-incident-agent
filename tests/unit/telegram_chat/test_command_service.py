@@ -6,17 +6,17 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 import pytest
 from tests.mongo_seed import seed, fetch, flush
-from aiops_its.platform_kernel.mongo import commit_unit
+from k8s_incident_agent.platform_kernel.mongo import commit_unit
 
-from aiops_its.actions.domain import (
+from k8s_incident_agent.actions.domain import (
     ActionProposalSource,
     ActionRequest,
     ActionRisk,
     ActionState,
     TargetRef,
 )
-from aiops_its.actions.repository import ActionRepository
-from aiops_its.chat_sessions.domain import (
+from k8s_incident_agent.actions.repository import ActionRepository
+from k8s_incident_agent.chat_sessions.domain import (
     ActorSource,
     BindingKind,
     ChatActor,
@@ -27,21 +27,21 @@ from aiops_its.chat_sessions.domain import (
     SessionStatus,
     TitleSource,
 )
-from aiops_its.chat_sessions.persistence import ChatSessionModel, IncidentCaseModel
-from aiops_its.chat_sessions.repository import SessionRepository
-from aiops_its.notifications.telegram import TelegramDeliveryReceipt
-from aiops_its.targets.models import OperationalTargetSummary
-from aiops_its.targets.resolver import OperationalTargetResolver
-from aiops_its.telegram_chat.action_models import TelegramActionCardModel
-from aiops_its.telegram_chat.action_repository import TelegramActionCardRepository
-from aiops_its.telegram_chat.commands import target_callback_token
-from aiops_its.telegram_chat.persistence import TelegramChatTargetModel, TelegramChatUpdateModel
-from aiops_its.telegram_chat.repository import TelegramChatRepository
-from aiops_its.telegram_chat.schemas import TelegramUpdateState
+from k8s_incident_agent.chat_sessions.persistence import ChatSessionModel, IncidentCaseModel
+from k8s_incident_agent.chat_sessions.repository import SessionRepository
+from k8s_incident_agent.notifications.telegram import TelegramDeliveryReceipt
+from k8s_incident_agent.targets.models import OperationalTargetSummary
+from k8s_incident_agent.targets.resolver import OperationalTargetResolver
+from k8s_incident_agent.telegram_chat.action_models import TelegramActionCardModel
+from k8s_incident_agent.telegram_chat.action_repository import TelegramActionCardRepository
+from k8s_incident_agent.telegram_chat.commands import target_callback_token
+from k8s_incident_agent.telegram_chat.persistence import TelegramChatTargetModel, TelegramChatUpdateModel
+from k8s_incident_agent.telegram_chat.repository import TelegramChatRepository
+from k8s_incident_agent.telegram_chat.schemas import TelegramUpdateState
 
 # Import TelegramCommandService (will fail in Step 2 before implementation)
 try:
-    from aiops_its.telegram_chat.command_service import TelegramCommandService
+    from k8s_incident_agent.telegram_chat.command_service import TelegramCommandService
 except ImportError:
     TelegramCommandService = None  # type: ignore
 
@@ -679,7 +679,7 @@ class FlakyTelegramClient(FakeTelegramClient):
 
 @pytest.mark.asyncio
 async def test_failed_command_delivery_raises_so_worker_retries(session_factory):
-    from aiops_its.telegram_chat.delivery import TelegramDeliveryError
+    from k8s_incident_agent.telegram_chat.delivery import TelegramDeliveryError
 
     service = TelegramCommandService(session_factory, FlakyTelegramClient(), FakeTargetResolver())
     update = make_update(text="/help")

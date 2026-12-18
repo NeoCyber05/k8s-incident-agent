@@ -4,11 +4,11 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from tests.mongo_seed import fetch, flush
-from aiops_its.platform_kernel.mongo import commit_unit
+from k8s_incident_agent.platform_kernel.mongo import commit_unit
 
-from aiops_its.telegram_chat.persistence import TelegramChatUpdateModel
-from aiops_its.telegram_chat.repository import TelegramChatRepository
-from aiops_its.telegram_chat.schemas import TelegramInboundMessage, TelegramUpdateState
+from k8s_incident_agent.telegram_chat.persistence import TelegramChatUpdateModel
+from k8s_incident_agent.telegram_chat.repository import TelegramChatRepository
+from k8s_incident_agent.telegram_chat.schemas import TelegramInboundMessage, TelegramUpdateState
 
 
 @pytest.fixture

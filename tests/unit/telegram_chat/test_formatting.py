@@ -2,7 +2,7 @@ from xml.etree import ElementTree
 
 import pytest
 
-from aiops_its.telegram_chat.formatting import telegram_html_chunks
+from k8s_incident_agent.telegram_chat.formatting import telegram_html_chunks
 
 
 def visible_text(chunk):

@@ -5,24 +5,23 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy import select
 
-from aiops_its.actions.domain import (
+from k8s_incident_agent.actions.domain import (
     ActionProposalSource,
     ActionRequest,
     ActionState,
     TargetRef,
 )
-from aiops_its.actions.models import ActionAuditModel, ActionRequestModel
-from aiops_its.actions.repository import ActionRepository
-from aiops_its.actions.service import ActionService
-from aiops_its.actions.transitions import (
+from k8s_incident_agent.actions.models import ActionAuditModel, ActionRequestModel
+from k8s_incident_agent.actions.repository import ActionRepository
+from k8s_incident_agent.actions.service import ActionService
+from k8s_incident_agent.actions.transitions import (
     ActionTransitionRecorder,
     NoopActionTransitionRecorder,
 )
 from tests.unit.actions.test_domain import make_request
 
-import aiops_its.actions.models  # noqa: F401
+import k8s_incident_agent.actions.models  # noqa: F401
 
 FROZEN_NOW = datetime(2026, 9, 10, 12, 0, tzinfo=timezone.utc)
 TARGET = TargetRef(
@@ -35,7 +34,7 @@ TARGET = TargetRef(
 
 @pytest.fixture
 async def session(mongo_session_factory, monkeypatch):
-    monkeypatch.setattr("aiops_its.actions.repository._utcnow", lambda: FROZEN_NOW)
+    monkeypatch.setattr("k8s_incident_agent.actions.repository._utcnow", lambda: FROZEN_NOW)
     factory = mongo_session_factory
     async with factory() as session:
         yield session

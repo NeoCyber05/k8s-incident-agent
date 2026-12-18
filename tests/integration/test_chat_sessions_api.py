@@ -5,19 +5,19 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import pytest
 from tests.mongo_seed import flush
-from aiops_its.platform_kernel.mongo import commit_unit
+from k8s_incident_agent.platform_kernel.mongo import commit_unit
 import httpx
 
-from aiops_its.agent.chat.provider import FakeChatModelProvider
-from aiops_its.agent.chat.schemas import ChatDecision
-from aiops_its.apps.api import create_app
-from aiops_its.chat_sessions.domain import (
+from k8s_incident_agent.agent.chat.provider import FakeChatModelProvider
+from k8s_incident_agent.agent.chat.schemas import ChatDecision
+from k8s_incident_agent.apps.api import create_app
+from k8s_incident_agent.chat_sessions.domain import (
     ScopeType,
     SessionKind,
     SessionScope,
     SessionStatus,
 )
-from aiops_its.chat_sessions.repository import SessionRepository
+from k8s_incident_agent.chat_sessions.repository import SessionRepository
 
 NOW = datetime(2026, 9, 14, 10, 0, tzinfo=timezone.utc)
 

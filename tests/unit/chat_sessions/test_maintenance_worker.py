@@ -6,11 +6,11 @@ from uuid import uuid4
 
 import pytest
 from tests.mongo_seed import seed, fetch, flush
-from aiops_its.platform_kernel.mongo import commit_unit
+from k8s_incident_agent.platform_kernel.mongo import commit_unit
 
-from aiops_its.alerts.domain import AlertStatus
-from aiops_its.alerts.persistence import AlertRecordModel
-from aiops_its.chat_sessions.domain import (
+from k8s_incident_agent.alerts.domain import AlertStatus
+from k8s_incident_agent.alerts.persistence import AlertRecordModel
+from k8s_incident_agent.chat_sessions.domain import (
     ActorSource,
     IncidentStatus,
     MessageRole,
@@ -21,21 +21,21 @@ from aiops_its.chat_sessions.domain import (
     TitleSource,
     TitleState,
 )
-from aiops_its.chat_sessions.persistence import (
+from k8s_incident_agent.chat_sessions.persistence import (
     ChatMessageModel,
     ChatSessionModel,
     IncidentAlertModel,
     IncidentCaseModel,
 )
-from aiops_its.chat_sessions.repository import SessionRepository
-from aiops_its.chat_sessions.worker import (
+from k8s_incident_agent.chat_sessions.repository import SessionRepository
+from k8s_incident_agent.chat_sessions.worker import (
     ChatSessionMaintenanceWorker,
     fallback_title,
 )
-import aiops_its.chat_sessions.worker as worker_module
-from aiops_its.llm.contracts import LlmExecutionSnapshot, ResolvedLlm
-from aiops_its.llm.runtime import LlmConnection
-from aiops_its.detection.smart.persistence import SmartMonitorStateModel
+import k8s_incident_agent.chat_sessions.worker as worker_module
+from k8s_incident_agent.llm.contracts import LlmExecutionSnapshot, ResolvedLlm
+from k8s_incident_agent.llm.runtime import LlmConnection
+from k8s_incident_agent.detection.smart.persistence import SmartMonitorStateModel
 
 SMART_IDENTITY = dict(
     source_id="its-sim",

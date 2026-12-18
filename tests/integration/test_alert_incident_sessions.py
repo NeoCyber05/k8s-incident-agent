@@ -7,10 +7,10 @@ from datetime import datetime, timezone
 import httpx
 import pytest
 
-from aiops_its.alerts.domain import AlertRecord, AlertStatus
-from aiops_its.alerts.repository import AlertRepository
-from aiops_its.apps.api import create_app
-from aiops_its.platform_kernel.config import settings
+from k8s_incident_agent.alerts.domain import AlertRecord, AlertStatus
+from k8s_incident_agent.alerts.repository import AlertRepository
+from k8s_incident_agent.apps.api import create_app
+from k8s_incident_agent.platform_kernel.config import settings
 
 NOW = datetime(2026, 9, 14, 10, 0, tzinfo=timezone.utc)
 

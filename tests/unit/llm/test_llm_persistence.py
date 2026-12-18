@@ -1,10 +1,11 @@
+from dataclasses import fields
 from datetime import datetime, timezone
 
-from aiops_its.chat_sessions.domain import ActorSource, ChatRun, ChatRunState, ChatSession, SessionScope, ScopeType
-from aiops_its.chat_sessions.persistence import ChatRunModel, ChatSessionModel
-from aiops_its.llm.models import LlmBindingModel, LlmConnectionModel
-from aiops_its.rca.domain import RcaRun, RcaState
-from aiops_its.rca.persistence import RcaRunModel
+from k8s_incident_agent.chat_sessions.domain import ActorSource, ChatRun, ChatRunState, ChatSession, SessionScope, ScopeType
+from k8s_incident_agent.chat_sessions.persistence import ChatRunModel, ChatSessionModel
+from k8s_incident_agent.llm.models import LlmBindingModel, LlmConnectionModel
+from k8s_incident_agent.rca.domain import RcaRun, RcaState
+from k8s_incident_agent.rca.persistence import RcaRunModel
 
 
 def _execution():
@@ -25,11 +26,11 @@ def _execution():
 
 
 def test_llm_profile_and_binding_models_match_migration_contract():
-    assert set(LlmConnectionModel.__table__.columns.keys()) >= {
+    assert {f.name for f in fields(LlmConnectionModel)} >= {
         "id", "name", "provider", "base_url", "model", "timeout_seconds",
         "encrypted_api_key", "api_key_hint", "enabled", "revision", "last_test", "model_catalog",
     }
-    assert set(LlmBindingModel.__table__.columns.keys()) >= {
+    assert {f.name for f in fields(LlmBindingModel)} >= {
         "purpose", "connection_id", "model", "revision", "updated_at",
     }
 
@@ -64,4 +65,4 @@ def test_rca_run_roundtrip_execution_metadata():
                            llm_execution=run.llm_execution).to_domain()
 
     assert restored.llm_execution == run.llm_execution
-    assert RcaRunModel.__table__.c.model.type.length == 256
+    assert {f.name for f in fields(RcaRunModel)} >= {"id", "alert_id", "analysis_version", "state", "llm_execution"}

@@ -18,7 +18,7 @@ from pymongo.errors import PyMongoError
 import pytest
 
 DEFAULT_TEST_URI = (
-    "mongodb://aiops_its:aiops_its_secret@localhost:27017/"
+    "mongodb://k8s_incident_agent:k8s_incident_agent_secret@localhost:27017/"
     "?directConnection=true&authSource=admin"
 )
 MONGO_FIXTURES = {"mongo_client", "mongo_db", "mongo_session_factory", "sync_mongo_db"}
@@ -39,8 +39,8 @@ def _isolate_process_mongo(monkeypatch):
     Every test gets its own throwaway name instead, and the client is reset so
     it is never shared across event loops.
     """
-    from aiops_its.platform_kernel import mongo as mongo_module
-    from aiops_its.platform_kernel.config import settings
+    from k8s_incident_agent.platform_kernel import mongo as mongo_module
+    from k8s_incident_agent.platform_kernel.config import settings
 
     uri = os.getenv("MONGODB_TEST_URI", DEFAULT_TEST_URI)
     name = f"aiops_test_proc_{uuid.uuid4().hex[:12]}"
@@ -85,7 +85,7 @@ async def mongo_client():
 
 @pytest.fixture
 async def mongo_db(mongo_client, monkeypatch):
-    from aiops_its.platform_kernel.config import settings
+    from k8s_incident_agent.platform_kernel.config import settings
 
     name = f"aiops_test_{uuid.uuid4().hex[:12]}"
     # Code that falls back to the process-wide client sees this same throwaway database.
@@ -160,7 +160,7 @@ def sync_mongo_db(_isolate_process_mongo):
     """
     from pymongo import MongoClient
 
-    from aiops_its.platform_kernel.config import settings
+    from k8s_incident_agent.platform_kernel.config import settings
 
     client: MongoClient = MongoClient(
         settings.MONGODB_URI, tz_aware=True, uuidRepresentation="standard", serverSelectionTimeoutMS=1500

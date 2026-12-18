@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from aiops_its.bff.api import summarize_alerts
+from k8s_incident_agent.bff.api import summarize_alerts
 
 
 def _alert(status: str, severity: str) -> SimpleNamespace:

@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from aiops_its.bff import telemetry
-from aiops_its.bff.api import get_canonical_signal_range
+from k8s_incident_agent.bff import telemetry
+from k8s_incident_agent.bff.api import get_canonical_signal_range
 
 
 @pytest.mark.asyncio

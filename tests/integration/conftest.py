@@ -3,14 +3,23 @@ import re
 import uuid
 
 import pytest
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+try:
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+except ImportError:
+    text = None
+    AsyncSession = None
+    async_sessionmaker = None
+    create_async_engine = None
 
 _SCHEMA_NAME_RE = re.compile(r"^test_wake_[0-9a-f]{32}$")
 _CHANNEL_NAME_RE = re.compile(r"^wake_[0-9a-f]{32}$")
 
 
 def _require_postgres_url() -> str:
+    if create_async_engine is None:
+        pytest.skip("SQLAlchemy not installed; skipping PostgreSQL-only tests")
     url = os.environ.get("AIOPS_TEST_POSTGRES_URL")
     if not url:
         pytest.skip("AIOPS_TEST_POSTGRES_URL not set; skipping PostgreSQL-only tests")
@@ -101,7 +110,7 @@ async def postgres_work_queue_env():
         echo=False,
         connect_args={"server_settings": {"search_path": schema}},
     )
-    from aiops_its.platform_kernel.database import Base
+    from k8s_incident_agent.platform_kernel.database import Base
 
     if getattr(Base, "metadata", None) is not None:
         async with engine.begin() as conn:

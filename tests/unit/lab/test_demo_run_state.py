@@ -4,15 +4,15 @@ from datetime import datetime, timezone
 
 import pytest
 
-from aiops_its.lab.domain import ObservationSnapshot, ObservedSample, ProgressEvent
-from aiops_its.lab.models import (
+from k8s_incident_agent.lab.domain import ObservationSnapshot, ObservedSample, ProgressEvent
+from k8s_incident_agent.lab.models import (
     InvalidLabRunTransition,
     LabRun,
     LabRunModel,
     LabRunState,
     RecoveryStatus,
 )
-from aiops_its.lab.repository import (
+from k8s_incident_agent.lab.repository import (
     ActiveLabRunConflictError,
     IdempotencyConflictError,
     LabRunRepository,

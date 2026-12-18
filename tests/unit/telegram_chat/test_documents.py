@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import uuid
 import pytest
 
-from aiops_its.telegram_chat.documents import (
+from k8s_incident_agent.telegram_chat.documents import (
     telegram_action_callback_from_document,
     telegram_action_callback_to_document,
     telegram_action_card_from_document,

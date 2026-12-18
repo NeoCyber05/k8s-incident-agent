@@ -1,7 +1,7 @@
 [project]
 name = "sample-service"
 version = "0.1.0"
-description = "Sample service with deterministic failure modes for aiops-its observability"
+description = "Sample service with deterministic failure modes for k8s-incident-agent observability"
 requires-python = ">=3.10"
 dependencies = [
     "fastapi>=0.110.0",

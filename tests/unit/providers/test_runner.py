@@ -13,20 +13,20 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from aiops_its.providers.contracts import (
+from k8s_incident_agent.providers.contracts import (
     InvocationContext,
     ProviderCapability,
     ProviderError,
     ProviderErrorCode,
 )
-from aiops_its.providers.runner import (
+from k8s_incident_agent.providers.runner import (
     BundleVerificationError,
     ProviderBundleVerifier,
     ProviderInstallManager,
     ProviderRunnerProtocol,
     SubprocessProviderInvoker,
 )
-from aiops_its.providers.schemas import ProviderManifest
+from k8s_incident_agent.providers.schemas import ProviderManifest
 
 
 @pytest.fixture

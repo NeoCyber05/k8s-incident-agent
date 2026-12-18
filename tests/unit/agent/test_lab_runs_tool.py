@@ -4,10 +4,10 @@ from datetime import datetime, timezone
 
 import pytest
 from tests.mongo_seed import seed, flush
-from aiops_its.platform_kernel.mongo import commit_unit
+from k8s_incident_agent.platform_kernel.mongo import commit_unit
 
-from aiops_its.agent.tools.lab_runs import InspectLabRunsTool
-from aiops_its.lab.models import LabRun, LabRunModel, LabRunState
+from k8s_incident_agent.agent.tools.lab_runs import InspectLabRunsTool
+from k8s_incident_agent.lab.models import LabRun, LabRunModel, LabRunState
 
 
 @pytest.mark.asyncio

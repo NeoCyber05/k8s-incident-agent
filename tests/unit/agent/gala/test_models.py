@@ -3,7 +3,7 @@ from typing import get_type_hints
 
 import pytest
 
-from aiops_its.agent.gala.models import (
+from k8s_incident_agent.agent.gala.models import (
     DependencyGraph,
     DiagnosticBundle,
     EdgeObservation,

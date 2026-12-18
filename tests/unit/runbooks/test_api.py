@@ -7,9 +7,9 @@ from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 import pytest
 
-from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.errors import AuthenticationError
-from aiops_its.runbooks import api as runbooks_api
+from k8s_incident_agent.platform_kernel.config import settings
+from k8s_incident_agent.platform_kernel.errors import AuthenticationError
+from k8s_incident_agent.runbooks import api as runbooks_api
 
 TOKEN = "runbooks-test-token"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}

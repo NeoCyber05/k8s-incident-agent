@@ -5,14 +5,14 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import pytest
 
-from aiops_its.actions.domain import (
+from k8s_incident_agent.actions.domain import (
     ActionProposalSource,
     ActionRequest,
     ActionRisk,
     ActionState,
     TargetRef,
 )
-from aiops_its.chat_sessions.domain import (
+from k8s_incident_agent.chat_sessions.domain import (
     ActorSource,
     ChatSession,
     ScopeType,
@@ -21,9 +21,9 @@ from aiops_its.chat_sessions.domain import (
     SessionStatus,
     TitleSource,
 )
-from aiops_its.targets.models import OperationalTargetSummary
-from aiops_its.telegram_chat.commands import target_callback_token
-from aiops_its.telegram_chat.menu_presenter import (
+from k8s_incident_agent.targets.models import OperationalTargetSummary
+from k8s_incident_agent.telegram_chat.commands import target_callback_token
+from k8s_incident_agent.telegram_chat.menu_presenter import (
     TelegramView,
     render_command_center,
     render_incident_list,
@@ -101,7 +101,7 @@ def test_command_center_with_selected_target():
     target = _sample_target()
     view = render_command_center(current_target=target, incident_count=2, pending_count=3)
 
-    assert "AIOps-ITS" in view.text
+    assert "K8s Incident Agent" in view.text
     assert "Trung tâm vận hành" in view.text
     assert target.target_id in view.text
     assert target.observed_state in view.text
@@ -125,7 +125,7 @@ def test_command_center_with_selected_target():
 def test_command_center_without_target():
     view = render_command_center(current_target=None, incident_count=0, pending_count=0)
 
-    assert "AIOps-ITS" in view.text
+    assert "K8s Incident Agent" in view.text
     assert "Chưa chọn mục tiêu" in view.text
     assert view.reply_markup == {
         "inline_keyboard": [

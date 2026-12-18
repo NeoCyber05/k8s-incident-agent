@@ -5,13 +5,13 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import pytest
 
-from aiops_its.agent.gala.bundles import (
+from k8s_incident_agent.agent.gala.bundles import (
     DiagnosticContext,
     build_diagnostic_bundle,
     bundle_to_evidence,
 )
-from aiops_its.agent.gala.config import GalaConfig
-from aiops_its.agent.gala.models import (
+from k8s_incident_agent.agent.gala.config import GalaConfig
+from k8s_incident_agent.agent.gala.models import (
     DependencyGraph,
     DiagnosticBundle,
     EdgeObservation,

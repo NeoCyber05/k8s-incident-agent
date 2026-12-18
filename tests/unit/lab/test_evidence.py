@@ -2,14 +2,14 @@ from datetime import datetime, timezone
 
 import pytest
 
-from aiops_its.alerts.domain import AlertRecord
-from aiops_its.lab.catalog import LabCatalog
-from aiops_its.lab.domain import LabScenario, LabSuite
-from aiops_its.lab.evidence import (
+from k8s_incident_agent.alerts.domain import AlertRecord
+from k8s_incident_agent.lab.catalog import LabCatalog
+from k8s_incident_agent.lab.domain import LabScenario, LabSuite
+from k8s_incident_agent.lab.evidence import (
     BenchmarkEvidenceConfigurationError,
     BenchmarkFixtureEvidenceProvider,
 )
-from aiops_its.rca.evidence import EvidenceCollector, EvidenceItem
+from k8s_incident_agent.rca.evidence import EvidenceCollector, EvidenceItem
 
 
 def _catalog() -> LabCatalog:

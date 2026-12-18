@@ -3,7 +3,7 @@ import json
 import pytest
 from unittest.mock import AsyncMock
 
-from aiops_its.bff.sse import SSEBroadcaster
+from k8s_incident_agent.bff.sse import SSEBroadcaster
 
 
 @pytest.mark.asyncio

@@ -1,4 +1,4 @@
-from aiops_its.logformats.multiline import infer_first_line_pattern, merge_records
+from k8s_incident_agent.logformats.multiline import infer_first_line_pattern, merge_records
 
 SPRING = """2026-10-11 10:00:01.123 ERROR 1 --- [main] c.e.PaymentService : Payment failed
 java.lang.IllegalStateException: boom

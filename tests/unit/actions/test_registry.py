@@ -3,8 +3,8 @@ from __future__ import annotations
 from pydantic import ValidationError
 import pytest
 
-from aiops_its.actions.domain import ActionMode, ActionRisk
-from aiops_its.actions.registry import ActionRegistry, build_default_action_registry
+from k8s_incident_agent.actions.domain import ActionMode, ActionRisk
+from k8s_incident_agent.actions.registry import ActionRegistry, build_default_action_registry
 
 EXPECTED_WRITES = {
     "restart_workload",
@@ -22,9 +22,6 @@ EXPECTED_WRITES = {
     "submit_benchmark_localization",
     "submit_benchmark_analysis",
     "submit_benchmark_mitigation",
-    "its_reset_poe_port",
-    "its_reboot_device",
-    "its_create_field_work_order",
 }
 
 

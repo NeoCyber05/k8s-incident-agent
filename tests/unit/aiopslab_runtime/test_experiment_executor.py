@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 import pytest
 
-from aiops_its.aiopslab_runtime.experiment import (
+from k8s_incident_agent.aiopslab_runtime.experiment import (
     BaselineValidationError,
     ExperimentExecutor,
 )

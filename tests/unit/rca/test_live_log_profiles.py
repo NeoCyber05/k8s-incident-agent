@@ -1,9 +1,9 @@
 from datetime import datetime, timezone
 
-from aiops_its.alerts.domain import AlertRecord, AlertStatus
-from aiops_its.rca import evidence
-from aiops_its.rca.evidence import EvidenceCollector, LokiEvidenceClient
-from aiops_its.rca.log_profiles import LogProfileRegistry, default_log_profiles_path, load_log_profiles, profile_from_mapping
+from k8s_incident_agent.alerts.domain import AlertRecord, AlertStatus
+from k8s_incident_agent.rca import evidence
+from k8s_incident_agent.rca.evidence import EvidenceCollector, LokiEvidenceClient
+from k8s_incident_agent.rca.log_profiles import LogProfileRegistry, default_log_profiles_path, load_log_profiles, profile_from_mapping
 
 TEMPLATES = {"error_logs": '{service="{service}", log_type="{log_type}"} | json'}
 

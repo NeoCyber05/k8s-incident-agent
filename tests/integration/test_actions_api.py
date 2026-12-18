@@ -3,12 +3,12 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from aiops_its.actions.domain import ActionProposalSource, TargetRef
-from aiops_its.actions.service import ActionService, PreconditionGateway
-from aiops_its.apps.api import create_app
-from aiops_its.platform_kernel.config import settings
+from k8s_incident_agent.actions.domain import ActionProposalSource, TargetRef
+from k8s_incident_agent.actions.service import ActionService, PreconditionGateway
+from k8s_incident_agent.apps.api import create_app
+from k8s_incident_agent.platform_kernel.config import settings
 
-import aiops_its.actions.models  # noqa: F401
+import k8s_incident_agent.actions.models  # noqa: F401
 
 TARGET = TargetRef(
     cluster="primary",
@@ -16,7 +16,7 @@ TARGET = TargetRef(
     resource_kind="Deployment",
     resource_name="api",
 )
-TOKEN = "aiops-its-actions-operator-local"
+TOKEN = "k8s-incident-agent-actions-operator-local"
 
 
 class FixedPreconditions(PreconditionGateway):

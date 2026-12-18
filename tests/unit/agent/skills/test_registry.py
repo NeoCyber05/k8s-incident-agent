@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from aiops_its.agent.skills.catalog import render_skill_catalog
-from aiops_its.agent.skills.models import Skill
-from aiops_its.agent.skills.registry import SkillRegistry
+from k8s_incident_agent.agent.skills.catalog import render_skill_catalog
+from k8s_incident_agent.agent.skills.models import Skill
+from k8s_incident_agent.agent.skills.registry import SkillRegistry
 
 
 def _write_skill(root: Path, name: str, description: str, body: str = "Checklist.\n") -> None:

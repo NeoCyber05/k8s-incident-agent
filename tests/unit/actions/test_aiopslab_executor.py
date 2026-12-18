@@ -5,9 +5,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from aiops_its.actions.domain import TargetRef
-from aiops_its.actions.executors.base import ExecutorRejected, ExecutorRequest
-from aiops_its.actions.executors.aiopslab import AIOpsLabActionExecutor
+from k8s_incident_agent.actions.domain import TargetRef
+from k8s_incident_agent.actions.executors.base import ExecutorRejected, ExecutorRequest
+from k8s_incident_agent.actions.executors.aiopslab import AIOpsLabActionExecutor
 
 TARGET = TargetRef(
     cluster="primary",

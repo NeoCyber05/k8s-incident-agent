@@ -4,11 +4,11 @@ import httpx
 import pytest
 import yaml
 
-from aiops_its.apps.api import create_app
-from aiops_its.lab.log_streamer import LokiLogStreamer
-from aiops_its.lab.catalog import LabCatalog
-from aiops_its.lab.runner import default_lab_suites_path
-from aiops_its.rca.log_profiles import default_log_profiles_path
+from k8s_incident_agent.apps.api import create_app
+from k8s_incident_agent.lab.log_streamer import LokiLogStreamer
+from k8s_incident_agent.lab.catalog import LabCatalog
+from k8s_incident_agent.lab.runner import default_lab_suites_path
+from k8s_incident_agent.rca.log_profiles import default_log_profiles_path
 
 
 @pytest.fixture
@@ -40,15 +40,15 @@ def env_names(service: dict) -> set[str]:
 
 def test_action_runner_and_worker_compose_boundaries():
     services = _compose_services()
-    assert services["aiops-its-action-runner"]["expose"] == ["8020"]
-    assert "ports" not in services["aiops-its-action-runner"]
-    assert services["aiops-its-action-worker"]["depends_on"]["postgres"]["condition"] == "service_healthy"
-    assert "ACTION_RUNNER_TOKEN" in env_names(services["aiops-its-action-runner"])
-    assert "ACTIONS_OPERATOR_TOKEN" not in env_names(services["aiops-its-action-runner"])
-    assert "ACTIONS_OPERATOR_TOKEN" in env_names(services["aiops-its-api"])
-    assert "ACTION_RUNNER_TOKEN" not in env_names(services["aiops-its-api"])
-    assert "KUBECONFIG" not in env_names(services["aiops-its-action-worker"])
-    assert "ACTION_RUNNER_URL" in env_names(services["aiops-its-action-worker"])
+    assert services["k8s-incident-agent-action-runner"]["expose"] == ["8020"]
+    assert "ports" not in services["k8s-incident-agent-action-runner"]
+    assert services["k8s-incident-agent-action-worker"]["depends_on"]["mongodb"]["condition"] == "service_healthy"
+    assert "ACTION_RUNNER_TOKEN" in env_names(services["k8s-incident-agent-action-runner"])
+    assert "ACTIONS_OPERATOR_TOKEN" not in env_names(services["k8s-incident-agent-action-runner"])
+    assert "ACTIONS_OPERATOR_TOKEN" in env_names(services["k8s-incident-agent-api"])
+    assert "ACTION_RUNNER_TOKEN" not in env_names(services["k8s-incident-agent-api"])
+    assert "KUBECONFIG" not in env_names(services["k8s-incident-agent-action-worker"])
+    assert "ACTION_RUNNER_URL" in env_names(services["k8s-incident-agent-action-worker"])
 
 
 @pytest.mark.asyncio
@@ -59,7 +59,7 @@ async def test_metrics_endpoint_returns_prometheus_format(app_client):
     assert "text/plain" in resp.headers["content-type"]
     text = resp.text
     assert "http_requests_total" in text
-    assert 'service="aiops-its-api"' in text
+    assert 'service="k8s-incident-agent-api"' in text
 
 
 @pytest.mark.asyncio

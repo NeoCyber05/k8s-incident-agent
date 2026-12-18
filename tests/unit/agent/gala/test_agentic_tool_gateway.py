@@ -6,9 +6,9 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from aiops_its.agent.gala.agentic.schemas import AgentToolCall
-from aiops_its.agent.gala.agentic.tool_gateway import INSPECT_BUNDLE_TOOL, ScopedToolGateway
-from aiops_its.agent.tools.base import AgentTool, ToolResult
+from k8s_incident_agent.agent.gala.agentic.schemas import AgentToolCall
+from k8s_incident_agent.agent.gala.agentic.tool_gateway import INSPECT_BUNDLE_TOOL, ScopedToolGateway
+from k8s_incident_agent.agent.tools.base import AgentTool, ToolResult
 from tests.unit.agent.gala.agentic_helpers import (
     EchoLogsTool,
     ScaleTool,

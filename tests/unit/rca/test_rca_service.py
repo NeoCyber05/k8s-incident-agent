@@ -3,22 +3,22 @@ import json
 from pathlib import Path
 import pytest
 
-from aiops_its.platform_kernel.mongo import commit_unit
+from k8s_incident_agent.platform_kernel.mongo import commit_unit
 
-from aiops_its.alerts.domain import AlertRecord
-from aiops_its.alerts.repository import AlertRepository
-from aiops_its.lab.evidence import BenchmarkFixtureEvidenceProvider
-from aiops_its.lab.runner import LabRunner, load_configured_lab_catalog
-from aiops_its.notifications.repository import NotificationRepository
-from aiops_its.platform_kernel.config import settings
-from aiops_its.platform_kernel.database import OutboxEventModel
-from aiops_its.rca.domain import EvidenceReference, RcaRun, RcaState
-from aiops_its.rca.evidence import EvidenceBundle, EvidenceCollector, EvidenceItem
-from aiops_its.rca.providers import FakeLlmProvider
-from aiops_its.rca.repository import RcaRepository
-from aiops_its.rca.schemas import RcaAnalysisResult
-from aiops_its.rca.service import RcaService
-from aiops_its.rca.trace import (
+from k8s_incident_agent.alerts.domain import AlertRecord
+from k8s_incident_agent.alerts.repository import AlertRepository
+from k8s_incident_agent.lab.evidence import BenchmarkFixtureEvidenceProvider
+from k8s_incident_agent.lab.runner import LabRunner, load_configured_lab_catalog
+from k8s_incident_agent.notifications.repository import NotificationRepository
+from k8s_incident_agent.platform_kernel.config import settings
+from k8s_incident_agent.platform_kernel.database import OutboxEventModel
+from k8s_incident_agent.rca.domain import EvidenceReference, RcaRun, RcaState
+from k8s_incident_agent.rca.evidence import EvidenceBundle, EvidenceCollector, EvidenceItem
+from k8s_incident_agent.rca.providers import FakeLlmProvider
+from k8s_incident_agent.rca.repository import RcaRepository
+from k8s_incident_agent.rca.schemas import RcaAnalysisResult
+from k8s_incident_agent.rca.service import RcaService
+from k8s_incident_agent.rca.trace import (
     TraceEventDraft,
     TraceEventKind,
     TraceEventStatus,

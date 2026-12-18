@@ -10,30 +10,30 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from aiops_its.alerts.domain import AlertRecord
-from aiops_its.alerts.persistence import AlertRecordModel
-from aiops_its.alerts.repository import AlertRepository
-from aiops_its.alerts.service import AlertService
-from aiops_its.apps.notification_worker import NotificationWorker
-from aiops_its.apps.rca_worker import RcaWorker
-from aiops_its.notifications.domain import (
+from k8s_incident_agent.alerts.domain import AlertRecord
+from k8s_incident_agent.alerts.persistence import AlertRecordModel
+from k8s_incident_agent.alerts.repository import AlertRepository
+from k8s_incident_agent.alerts.service import AlertService
+from k8s_incident_agent.apps.notification_worker import NotificationWorker
+from k8s_incident_agent.apps.rca_worker import RcaWorker
+from k8s_incident_agent.notifications.domain import (
     NotificationAttempt,
     NotificationChannel,
     NotificationPhase,
     NotificationState,
 )
-from aiops_its.notifications.persistence import NotificationAttemptModel, NotificationThreadModel
-from aiops_its.notifications.repository import NotificationRepository
-from aiops_its.notifications.service import NotificationService
-from aiops_its.notifications.telegram import TelegramDeliveryReceipt
-from aiops_its.platform_kernel.database import Base, OutboxEventModel
-from aiops_its.platform_kernel.work_wake import WorkKind
-from aiops_its.rca.domain import RcaReport, RcaRun, RcaState
-from aiops_its.rca.evidence import EvidenceBundle, EvidenceItem
-from aiops_its.rca.persistence import RcaRunModel
-from aiops_its.rca.providers import FakeLlmProvider
-from aiops_its.rca.repository import RcaRepository
-from aiops_its.rca.schemas import RcaAnalysisResult, RootCause
+from k8s_incident_agent.notifications.persistence import NotificationAttemptModel, NotificationThreadModel
+from k8s_incident_agent.notifications.repository import NotificationRepository
+from k8s_incident_agent.notifications.service import NotificationService
+from k8s_incident_agent.notifications.telegram import TelegramDeliveryReceipt
+from k8s_incident_agent.platform_kernel.database import Base, OutboxEventModel
+from k8s_incident_agent.platform_kernel.work_wake import WorkKind
+from k8s_incident_agent.rca.domain import RcaReport, RcaRun, RcaState
+from k8s_incident_agent.rca.evidence import EvidenceBundle, EvidenceItem
+from k8s_incident_agent.rca.persistence import RcaRunModel
+from k8s_incident_agent.rca.providers import FakeLlmProvider
+from k8s_incident_agent.rca.repository import RcaRepository
+from k8s_incident_agent.rca.schemas import RcaAnalysisResult, RootCause
 
 
 # =========================================================================

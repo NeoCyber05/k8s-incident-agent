@@ -1,17 +1,18 @@
 from datetime import datetime,timezone
 import pytest
+pytest.importorskip("sqlalchemy")
 from tests.mongo_seed import seed, flush
-from aiops_its.platform_kernel.mongo import commit_unit
+from k8s_incident_agent.platform_kernel.mongo import commit_unit
 
 
 @pytest.mark.asyncio
 async def test_open_incident_with_resolved_alert_is_context_only():
     from sqlalchemy.ext.asyncio import async_sessionmaker,create_async_engine
-    from aiops_its.platform_kernel.database import Base
-    from aiops_its.alerts.persistence import AlertRecordModel
-    from aiops_its.chat_sessions.persistence import IncidentCaseModel,IncidentAlertModel
-    from aiops_its.cloud_topology.catalog import load_cloud_catalog
-    from aiops_its.cloud_topology.incidents import IncidentCloudReader
+    from k8s_incident_agent.platform_kernel.database import Base
+    from k8s_incident_agent.alerts.persistence import AlertRecordModel
+    from k8s_incident_agent.chat_sessions.persistence import IncidentCaseModel,IncidentAlertModel
+    from k8s_incident_agent.cloud_topology.catalog import load_cloud_catalog
+    from k8s_incident_agent.cloud_topology.incidents import IncidentCloudReader
     c=load_cloud_catalog(); s=c.resolve_scope('hotel-reservation','benchmark','test-hotel-reservation'); at=datetime.now(timezone.utc)
     engine=create_async_engine('sqlite+aiosqlite:///:memory:')
     async with engine.begin() as conn: await conn.run_sync(Base.metadata.create_all)

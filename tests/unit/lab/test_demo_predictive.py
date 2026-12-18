@@ -2,9 +2,9 @@ from datetime import datetime, timezone
 import pytest
 from unittest.mock import AsyncMock, MagicMock
 
-from aiops_its.lab.domain import PredictionEvidence, PredictionRef
-from aiops_its.lab.models import LabRun, LabRunState, RecoveryStatus
-from aiops_its.lab.predictive import collect_prediction_evidence, is_early_prediction
+from k8s_incident_agent.lab.domain import PredictionEvidence, PredictionRef
+from k8s_incident_agent.lab.models import LabRun, LabRunState, RecoveryStatus
+from k8s_incident_agent.lab.predictive import collect_prediction_evidence, is_early_prediction
 
 
 def test_forecast_is_early_only_before_actual_limit():

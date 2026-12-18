@@ -1,6 +1,6 @@
-from aiops_its.agent.gala.hypotheses import build_investigation_hypotheses
-from aiops_its.agent.gala.models import InvestigationFinding, InvestigationMemory
-from aiops_its.rca.schemas import RcaAnalysisResult
+from k8s_incident_agent.agent.gala.hypotheses import build_investigation_hypotheses
+from k8s_incident_agent.agent.gala.models import InvestigationFinding, InvestigationMemory
+from k8s_incident_agent.rca.schemas import RcaAnalysisResult
 
 from tests.unit.agent.gala.agentic_helpers import cand, key
 

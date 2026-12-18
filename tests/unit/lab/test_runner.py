@@ -1,13 +1,9 @@
 from datetime import datetime, timezone
 
 import pytest
-from sqlalchemy import select
 
-from aiops_its.alerts.persistence import AlertRecordModel
-from aiops_its.lab.domain import LabScenario
-from aiops_its.lab.runner import LabProviderConfigurationError, LabRunner
-from aiops_its.lab.models import LabRunModel
-from aiops_its.rca.persistence import RcaRunModel
+from k8s_incident_agent.lab.domain import LabScenario
+from k8s_incident_agent.lab.runner import LabProviderConfigurationError, LabRunner
 
 
 def _scenario(execution_mode: str = "fixture") -> LabScenario:
@@ -49,20 +45,20 @@ async def test_fixture_runner_persists_benchmark_alert_and_queues_normal_rca(mon
     execution_mode = "fixture"
     factory = mongo_session_factory
 
-    async with factory() as session:
+    async with factory() as db:
         receipt = await LabRunner().start(
-            session,
+            db,
             _scenario(execution_mode),
             environment="staging",
         )
-        alert = (await session.execute(select(AlertRecordModel))).scalar_one()
-        run = (await session.execute(select(RcaRunModel))).scalar_one()
+        alert = await db["alerts"].find_one({})
+        run = await db["rca_runs"].find_one({})
 
     assert receipt.accepted == 1
-    assert receipt.run_id == alert.labels["benchmark_run_id"]
+    assert receipt.run_id == alert["labels"]["benchmark_run_id"]
     assert receipt.execution_mode == execution_mode
-    assert alert.environment == "staging"
-    assert alert.labels == {
+    assert alert["environment"] == "staging"
+    assert alert["labels"] == {
         "alertname": "AIOpsLabDatabaseFailure",
         "service": "checkout",
         "environment": "staging",
@@ -75,27 +71,27 @@ async def test_fixture_runner_persists_benchmark_alert_and_queues_normal_rca(mon
         "signal_family": "metrics_and_logs",
         **({"log_type": "application_json"} if execution_mode == "fixture" else {}),
     }
-    assert "expected_root_cause" not in alert.annotations
-    assert "private database password" not in str(alert.annotations)
-    assert run.alert_id == alert.id
-    assert run.state == "QUEUED"
+    assert "expected_root_cause" not in alert["annotations"]
+    assert "private database password" not in str(alert["annotations"])
+    assert run["alert_id"] == alert["_id"]
+    assert run["state"] == "QUEUED"
 
 
 @pytest.mark.asyncio
 async def test_telemetry_runner_queues_durable_run_without_manufacturing_alert(mongo_session_factory) -> None:
     factory = mongo_session_factory
 
-    async with factory() as session:
-        receipt = await LabRunner().start(session, _scenario("telemetry"), environment="staging")
-        alerts = (await session.execute(select(AlertRecordModel))).scalars().all()
-        rca_runs = (await session.execute(select(RcaRunModel))).scalars().all()
-        lab_run = (await session.execute(select(LabRunModel))).scalar_one()
+    async with factory() as db:
+        receipt = await LabRunner().start(db, _scenario("telemetry"), environment="staging")
+        alerts = await db["alerts"].find({}).to_list(length=10)
+        rca_runs = await db["rca_runs"].find({}).to_list(length=10)
+        lab_run = await db["lab_runs"].find_one({})
 
     assert receipt.execution_mode == "telemetry"
     assert alerts == []
     assert rca_runs == []
-    assert lab_run.id == receipt.run_id
-    assert lab_run.state == "QUEUED"
+    assert lab_run["_id"] == receipt.run_id
+    assert lab_run["state"] == "QUEUED"
 
 
 @pytest.mark.asyncio

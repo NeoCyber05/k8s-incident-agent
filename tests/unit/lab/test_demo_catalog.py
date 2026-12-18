@@ -15,8 +15,8 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from aiops_its.lab.catalog import LabCatalog, LabCatalogConfigurationError
-from aiops_its.lab.domain import (
+from k8s_incident_agent.lab.catalog import LabCatalog, LabCatalogConfigurationError
+from k8s_incident_agent.lab.domain import (
     CheckResult,
     LabScenario,
     ObservationSnapshot,
@@ -27,7 +27,7 @@ from aiops_its.lab.domain import (
     ScenarioExplanation,
     TargetRef,
 )
-from aiops_its.lab.runner import load_configured_lab_catalog
+from k8s_incident_agent.lab.runner import load_configured_lab_catalog
 
 
 def _write_yaml(path: Path, document: object) -> Path:
@@ -96,40 +96,6 @@ def _cloud_fixture_scenario(**overrides: object) -> dict:
     return data
 
 
-def _iot_telemetry_scenario(**overrides: object) -> dict:
-    data = {
-        "suite_id": "iot-suite",
-        "scenario_id": "device-offline",
-        "public_metadata": _public_metadata(
-            application="Field Cabinet A1", service="cabinet-a1"
-        ),
-        "execution_mode": "telemetry",
-        "signal_family": "metrics_and_logs",
-        "domain": "iot",
-        "runtime_kind": "its_simulator",
-        "target_ref": {"kind": "device", "node_id": "device-7"},
-        "simulator_scenario": "device_power_loss",
-        "expected_alert_names": ("device_offline",),
-        "expected_root_cause": "device power supply failed",
-    }
-    data.update(overrides)
-    return data
-
-
-# ---------------------------------------------------------------------------
-# Existing aiopslab catalog remains unchanged / cloud by default.
-# ---------------------------------------------------------------------------
-
-
-def test_legacy_catalog_remains_cloud() -> None:
-    scenario = load_configured_lab_catalog().get_scenario(
-        "aiopslab", "misconfig_app_hotel_res"
-    )
-    assert scenario.domain == "cloud"
-    assert scenario.runtime_kind == "aiopslab"
-    assert "expected_root_cause" not in scenario.to_public_dict()
-
-
 def test_checked_in_aiopslab_suite_still_loads_five_cloud_scenarios() -> None:
     catalog = load_configured_lab_catalog()
     scenarios = catalog.list_scenarios("aiopslab")
@@ -137,45 +103,6 @@ def test_checked_in_aiopslab_suite_still_loads_five_cloud_scenarios() -> None:
     assert len(scenarios) == 5
     assert all(scenario.domain == "cloud" for scenario in scenarios)
     assert all(scenario.runtime_kind == "aiopslab" for scenario in scenarios)
-
-
-# ---------------------------------------------------------------------------
-# New IoT scenario shape.
-# ---------------------------------------------------------------------------
-
-
-def test_iot_scenario_may_omit_application_id() -> None:
-    scenario = LabScenario.model_validate(_iot_telemetry_scenario())
-
-    assert scenario.application_id is None
-    assert scenario.domain == "iot"
-    assert scenario.runtime_kind == "its_simulator"
-    assert scenario.target_ref.kind == "device"
-    assert scenario.simulator_scenario == "device_power_loss"
-    assert scenario.expected_alert_names == ("device_offline",)
-
-
-def test_iot_telemetry_requires_target_ref() -> None:
-    data = _iot_telemetry_scenario()
-    del data["target_ref"]
-
-    with pytest.raises(ValidationError, match="target_ref"):
-        LabScenario.model_validate(data)
-
-
-def test_iot_telemetry_requires_simulator_scenario() -> None:
-    data = _iot_telemetry_scenario()
-    del data["simulator_scenario"]
-
-    with pytest.raises(ValidationError, match="simulator_scenario"):
-        LabScenario.model_validate(data)
-
-
-def test_iot_telemetry_requires_expected_alert_names() -> None:
-    data = _iot_telemetry_scenario(expected_alert_names=())
-
-    with pytest.raises(ValidationError, match="expected_alert_names"):
-        LabScenario.model_validate(data)
 
 
 def test_cloud_telemetry_still_requires_application_id() -> None:
@@ -187,41 +114,11 @@ def test_cloud_telemetry_still_requires_application_id() -> None:
         LabScenario.model_validate(data)
 
 
-# ---------------------------------------------------------------------------
-# Domain / runtime_kind mismatch rejection.
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("domain", "runtime_kind"),
-    [("cloud", "its_simulator"), ("iot", "aiopslab")],
-)
-def test_rejects_domain_runtime_mismatch(domain: str, runtime_kind: str) -> None:
-    data = _cloud_fixture_scenario(domain=domain, runtime_kind=runtime_kind)
-
-    with pytest.raises(ValidationError, match="runtime_kind"):
-        LabScenario.model_validate(data)
-
-
-# ---------------------------------------------------------------------------
-# TargetRef selector validation.
-# ---------------------------------------------------------------------------
-
-
-def test_device_target_requires_node_id_or_device_type() -> None:
-    with pytest.raises(ValidationError, match="device"):
+def test_target_ref_only_allows_application_kind() -> None:
+    target = TargetRef(kind="application")
+    assert target.kind == "application"
+    with pytest.raises(ValidationError):
         TargetRef(kind="device")
-
-
-def test_device_target_accepts_device_type_without_node_id() -> None:
-    target = TargetRef(kind="device", device_type="sensor-temp")
-    assert target.node_id is None
-
-
-def test_collector_target_may_omit_node_id() -> None:
-    target = TargetRef(kind="collector", site_id="site-1")
-    assert target.node_id is None
-    assert target.device_type is None
 
 
 # ---------------------------------------------------------------------------

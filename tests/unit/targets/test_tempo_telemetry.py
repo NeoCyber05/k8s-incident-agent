@@ -7,17 +7,17 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-from aiops_its.agent.gala.config import GalaConfig
-from aiops_its.agent.gala.identity import CanonicalIdentityResolver
-from aiops_its.agent.gala.models import IncidentScope
-from aiops_its.agent.gala.providers import TargetTraceProvider, parse_tempo_traces
-from aiops_its.agent.gala.snapshot import build_incident_snapshot
-from aiops_its.agent.gala.topology import TopologyBuilder, extract_trace_edges
-from aiops_its.lab.application_catalog import TelemetrySource, TelemetrySourceCatalog
-from aiops_its.rca.evidence import EvidenceBundle
-from aiops_its.rca.traces import TempoEvidenceClient
-from aiops_its.targets.telemetry import TargetTelemetryClient
-from aiops_its.telemetry.tempo import parse_otlp_trace
+from k8s_incident_agent.agent.gala.config import GalaConfig
+from k8s_incident_agent.agent.gala.identity import CanonicalIdentityResolver
+from k8s_incident_agent.agent.gala.models import IncidentScope
+from k8s_incident_agent.agent.gala.providers import TargetTraceProvider, parse_tempo_traces
+from k8s_incident_agent.agent.gala.snapshot import build_incident_snapshot
+from k8s_incident_agent.agent.gala.topology import TopologyBuilder, extract_trace_edges
+from k8s_incident_agent.lab.application_catalog import TelemetrySource, TelemetrySourceCatalog
+from k8s_incident_agent.rca.evidence import EvidenceBundle
+from k8s_incident_agent.rca.traces import TempoEvidenceClient
+from k8s_incident_agent.targets.telemetry import TargetTelemetryClient
+from k8s_incident_agent.telemetry.tempo import parse_otlp_trace
 
 
 TRACE_ID = "00000000000000000000000000000001"
@@ -146,7 +146,7 @@ def test_tempo_scope_is_required_by_config():
 
 @pytest.mark.parametrize("short", ["1", "8c380210b230c55", "6d3b8efbe5828da8"])
 def test_search_trace_ids_without_leading_zeroes_are_normalized(short):
-    from aiops_its.telemetry.tempo import _hex_id
+    from k8s_incident_agent.telemetry.tempo import _hex_id
     assert _hex_id(short, 16) == short.zfill(32)
 
 
@@ -210,7 +210,7 @@ def test_parser_skips_malformed_spans(field, value):
 
 @pytest.mark.asyncio
 async def test_routed_tempo_provider_builds_snapshot_and_citable_graph():
-    from aiops_its.lab.application_catalog import load_configured_application_catalog
+    from k8s_incident_agent.lab.application_catalog import load_configured_application_catalog
     catalog = load_configured_application_catalog()
     catalog.telemetry_sources = TelemetrySourceCatalog((source(),))
 
@@ -239,7 +239,7 @@ async def test_tempo_summary_snapshot_keeps_real_start_kind_and_scope():
     )
     bundle = EvidenceBundle(alert_id="alert", window={"start": START.isoformat(), "end": END.isoformat()}, items=items)
     alert = SimpleNamespace(id="alert", labels={"target_id": "hotel-reservation", "namespace": NAMESPACE}, service="frontend", environment="benchmark")
-    from aiops_its.rca.service_registry import load_configured_service_registry
+    from k8s_incident_agent.rca.service_registry import load_configured_service_registry
     snapshot = await build_incident_snapshot(alert, bundle, None, load_configured_service_registry(), GalaConfig())
     assert all(s.started_at == AT and s.source == "tempo" and s.kind == "server" for s in snapshot.traces)
     assert len(TopologyBuilder().build(snapshot).traversable_edges) == 1
@@ -250,9 +250,9 @@ async def test_tempo_summary_snapshot_keeps_real_start_kind_and_scope():
 @pytest.mark.asyncio
 async def test_tempo_catalog_selects_raw_provider_and_cloud_edges_keep_provenance(monkeypatch):
     from pathlib import Path
-    from aiops_its.cloud_topology.catalog import load_cloud_catalog
-    from aiops_its.cloud_topology.traces import TraceCloudProvider
-    from aiops_its.platform_kernel.config import settings
+    from k8s_incident_agent.cloud_topology.catalog import load_cloud_catalog
+    from k8s_incident_agent.cloud_topology.traces import TraceCloudProvider
+    from k8s_incident_agent.platform_kernel.config import settings
 
     path = Path(__file__).resolve().parents[3] / "config/lab/telemetry_sources.yaml"
     monkeypatch.setattr(settings, "TELEMETRY_SOURCES_PATH", str(path))
@@ -280,7 +280,7 @@ async def test_tempo_catalog_selects_raw_provider_and_cloud_edges_keep_provenanc
 @pytest.mark.asyncio
 async def test_real_collector_routes_alert_to_scoped_tempo_endpoint(monkeypatch):
     from pathlib import Path
-    from aiops_its.platform_kernel.config import settings
+    from k8s_incident_agent.platform_kernel.config import settings
 
     monkeypatch.setattr(settings, "TELEMETRY_SOURCES_PATH", str(Path(__file__).resolve().parents[3] / "config/lab/telemetry_sources.yaml"))
 
@@ -305,14 +305,14 @@ async def test_real_collector_routes_alert_to_scoped_tempo_endpoint(monkeypatch)
 
 @pytest.mark.asyncio
 async def test_local_alert_without_scope_labels_keeps_catalog_identity_in_snapshot():
-    from aiops_its.rca.service_registry import load_configured_service_registry
+    from k8s_incident_agent.rca.service_registry import load_configured_service_registry
 
     payload = trace_payload()
-    for batch, service in zip(payload["batches"], ("aiops-its-api", "sample-service")):
+    for batch, service in zip(payload["batches"], ("k8s-incident-agent-api", "sample-service")):
         for attr in batch["resource"]["attributes"]:
             attr["value"]["stringValue"] = {
                 "service.name": service, "service.namespace": "development",
-                "cloud.application": "aiops-its-local", "deployment.environment": "development",
+                "cloud.application": "k8s-incident-agent-local", "deployment.environment": "development",
             }[attr["key"]]
 
     def handler(request):
@@ -322,7 +322,7 @@ async def test_local_alert_without_scope_labels_keeps_catalog_identity_in_snapsh
     items = await TempoEvidenceClient(transport=httpx.MockTransport(handler)).collect_for_alert(alert, START, END)
     bundle = EvidenceBundle(alert_id="local", window={"start": START.isoformat(), "end": END.isoformat()}, items=items)
     snapshot = await build_incident_snapshot(alert, bundle, None, load_configured_service_registry(), GalaConfig())
-    assert snapshot.target_id == "aiops-its-local" and snapshot.namespace == "development"
+    assert snapshot.target_id == "k8s-incident-agent-local" and snapshot.namespace == "development"
     assert len(snapshot.traces) == 2
     assert len(TopologyBuilder().build(snapshot).traversable_edges) == 1
 

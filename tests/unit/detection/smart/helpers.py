@@ -10,8 +10,8 @@ from pathlib import Path
 
 import yaml
 
-from aiops_its.detection.smart.config import AnomalySpec, ForecastSpec, OutlierSpec, parse_monitor
-from aiops_its.detection.smart.models import DataStatus, EvaluationContext, EvaluationResult, Sample, Series, SeriesKey
+from k8s_incident_agent.detection.smart.config import AnomalySpec, ForecastSpec, OutlierSpec, parse_monitor
+from k8s_incident_agent.detection.smart.models import DataStatus, EvaluationContext, EvaluationResult, Sample, Series, SeriesKey
 
 _FIXTURES_DIR = Path(__file__).parent / "fixtures"
 

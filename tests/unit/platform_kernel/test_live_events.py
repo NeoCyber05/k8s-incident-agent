@@ -1,7 +1,7 @@
 import pytest
 
-from aiops_its.platform_kernel import live_events
-from aiops_its.platform_kernel.live_events import MAX_NOTIFY_BYTES, publish_live_event
+from k8s_incident_agent.platform_kernel import live_events
+from k8s_incident_agent.platform_kernel.live_events import MAX_NOTIFY_BYTES, publish_live_event
 
 
 @pytest.fixture(autouse=True)

@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import pytest
 
-from aiops_its.actions.domain import TargetRef
-from aiops_its.actions.policy import ActionPolicy
-from aiops_its.actions.registry import build_default_action_registry
+from k8s_incident_agent.actions.domain import TargetRef
+from k8s_incident_agent.actions.policy import ActionPolicy
+from k8s_incident_agent.actions.registry import build_default_action_registry
 
 REGISTRY = build_default_action_registry()
 RESTART = REGISTRY.get("restart_workload")

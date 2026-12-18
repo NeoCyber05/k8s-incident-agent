@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from aiops_its.agent.gala.agentic.prompts import build_decision_prompt
+from k8s_incident_agent.agent.gala.agentic.prompts import build_decision_prompt
 from tests.unit.agent.gala.agentic_helpers import bundle_builder, chain_graph, key
 
 

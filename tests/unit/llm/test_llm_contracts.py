@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from aiops_its.llm.contracts import LlmExecutionSnapshot, LlmSelection
+from k8s_incident_agent.llm.contracts import LlmExecutionSnapshot, LlmSelection
 
 
 def test_selection_does_not_accept_connection_credentials():

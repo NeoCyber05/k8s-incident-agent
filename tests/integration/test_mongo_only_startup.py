@@ -13,17 +13,17 @@ import httpx
 import pytest
 
 MODULES_TO_TEST = [
-    "aiops_its.mongo_bootstrap",
-    "aiops_its.apps.api",
-    "aiops_its.apps.action_worker",
-    "aiops_its.apps.rca_worker",
-    "aiops_its.apps.notification_worker",
-    "aiops_its.apps.telegram_chat_worker",
-    "aiops_its.apps.chat_session_worker",
-    "aiops_its.apps.integration_worker",
-    "aiops_its.apps.outbox_relay",
-    "aiops_its.apps.smart_alert_worker",
-    "aiops_its.lab.worker",
+    "k8s_incident_agent.mongo_bootstrap",
+    "k8s_incident_agent.apps.api",
+    "k8s_incident_agent.apps.action_worker",
+    "k8s_incident_agent.apps.rca_worker",
+    "k8s_incident_agent.apps.notification_worker",
+    "k8s_incident_agent.apps.telegram_chat_worker",
+    "k8s_incident_agent.apps.chat_session_worker",
+    "k8s_incident_agent.apps.integration_worker",
+    "k8s_incident_agent.apps.outbox_relay",
+    "k8s_incident_agent.apps.smart_alert_worker",
+    "k8s_incident_agent.lab.worker",
 ]
 
 
@@ -68,7 +68,7 @@ import {module_name}
 @pytest.mark.asyncio
 async def test_api_readiness_and_lifespan(mongo_db) -> None:
     """Verify API creates and responds to health endpoints using Mongo."""
-    from aiops_its.apps.api import create_app
+    from k8s_incident_agent.apps.api import create_app
 
     app = create_app(db=mongo_db)
     transport = httpx.ASGITransport(app=app)
@@ -88,11 +88,11 @@ async def test_api_readiness_and_lifespan(mongo_db) -> None:
 @pytest.mark.asyncio
 async def test_workers_single_tick_with_mongo(mongo_db) -> None:
     """Verify each worker can perform one execution iteration directly against MongoDB."""
-    from aiops_its.actions.worker import ActionWorker
-    from aiops_its.apps.integration_worker import IntegrationWorker
-    from aiops_its.apps.outbox_relay import OutboxRelayWorker
-    from aiops_its.chat_sessions.worker import ChatSessionMaintenanceWorker
-    from aiops_its.lab.worker import LabRunWorker
+    from k8s_incident_agent.actions.worker import ActionWorker
+    from k8s_incident_agent.apps.integration_worker import IntegrationWorker
+    from k8s_incident_agent.apps.outbox_relay import OutboxRelayWorker
+    from k8s_incident_agent.chat_sessions.worker import ChatSessionMaintenanceWorker
+    from k8s_incident_agent.lab.worker import LabRunWorker
 
     # Action worker
     action_worker = ActionWorker(db=mongo_db)

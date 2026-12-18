@@ -3,8 +3,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from aiops_its.actions.domain import ActionState
-from aiops_its.agent.benchmark import (
+from k8s_incident_agent.actions.domain import ActionState
+from k8s_incident_agent.agent.benchmark import (
     BenchmarkAction,
     BenchmarkCapabilities,
     BenchmarkProtocolError,

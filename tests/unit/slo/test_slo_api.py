@@ -3,9 +3,9 @@ from __future__ import annotations
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from aiops_its.lab.application_catalog import ApplicationCatalog, load_configured_application_catalog
-from aiops_its.slo.api import slo_router
-from aiops_its.telemetry.prometheus import PrometheusQueryError
+from k8s_incident_agent.lab.application_catalog import ApplicationCatalog, load_configured_application_catalog
+from k8s_incident_agent.slo.api import slo_router
+from k8s_incident_agent.telemetry.prometheus import PrometheusQueryError
 
 
 class Healthy:

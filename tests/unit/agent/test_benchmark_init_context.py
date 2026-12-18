@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from aiops_its.agent.benchmark import AiopsItsBenchmarkAgent, BenchmarkAction, BenchmarkProtocolError
+from k8s_incident_agent.agent.benchmark import AiopsItsBenchmarkAgent, BenchmarkAction, BenchmarkProtocolError
 
 
 @pytest.mark.asyncio

@@ -4,8 +4,8 @@ import shlex
 import pytest
 import yaml
 
-from aiops_its.logformats.snippets import SNIPPET_TARGETS, render_snippets
-from aiops_its.rca.log_profiles import LogProfileQueryError, profile_from_mapping
+from k8s_incident_agent.logformats.snippets import SNIPPET_TARGETS, render_snippets
+from k8s_incident_agent.rca.log_profiles import LogProfileQueryError, profile_from_mapping
 
 TEMPLATES = {"error_logs": '{service="{service}", log_type="{log_type}"} | json'}
 FIRST_LINE = r"^\d\d\d\d-\d\d-\d\d"
@@ -46,7 +46,7 @@ def test_otel_collector_yaml_is_valid_and_keeps_raw_pattern():
     assert receiver["multiline"]["line_start_pattern"] == FIRST_LINE
     actions = {item["key"]: item["value"] for item in config["processors"]["attributes/spring_app_payment_service"]["actions"]}
     assert actions["log_type"] == "spring_app" and actions["service"] == "payment_service"
-    assert config["exporters"]["otlphttp/aiops_its"]["endpoint"] == "http://alloy.example:4318"
+    assert config["exporters"]["otlphttp/k8s_incident_agent"]["endpoint"] == "http://alloy.example:4318"
 
 
 def test_fluent_bit_multiline_parser_and_https_port():

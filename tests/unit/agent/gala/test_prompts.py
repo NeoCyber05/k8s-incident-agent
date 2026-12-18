@@ -5,11 +5,11 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import pytest
 
-from aiops_its.agent.gala.config import GalaConfig
-from aiops_its.agent.gala.graph import (
+from k8s_incident_agent.agent.gala.config import GalaConfig
+from k8s_incident_agent.agent.gala.graph import (
     build_synthesis_prompt,
 )
-from aiops_its.agent.gala.models import (
+from k8s_incident_agent.agent.gala.models import (
     DependencyGraph,
     IncidentSnapshot,
     ServiceKey,
